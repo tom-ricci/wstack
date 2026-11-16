@@ -59,9 +59,16 @@ Envelope:
     "author_login": "someone",
     "edited": false
   },
-  "content": "<raw untrusted text>"
+  "content": {
+    "thread_title": "<untrusted>",
+    "body": "<untrusted>"
+  }
 }
 ```
+
+Everything under `content` is user-written and untrusted; everything under
+`provenance` comes from API metadata (the adapter also records `author_is_owner`,
+the notification `reason`, and the node type).
 
 GitHub adapter v1:
 - Polls the **bot's** notifications (respecting `X-Poll-Interval`), fetches the
@@ -192,6 +199,7 @@ Proposal schema (v1, will grow):
 5. Executor watcher in Verity's session.
 6. More sources. Long-running pieces get auto-started from the nexus deployment.
 
-Implementation: Python 3 standard library only (no dependencies; Python is already
-in the deployment). State (queues, cursors) lives under `~/.local/share/airlock/`,
-config under `~/.config/airlock/` — both outside the repo.
+Implementation: TypeScript on Bun (already in the deployment), no runtime
+dependencies — `bun:sqlite` for state, the `gh` CLI for GitHub (airlock never
+handles GitHub tokens itself). State (queues, cursors) lives under
+`~/.local/share/airlock/`, config under `~/.config/airlock/` — both outside the repo.

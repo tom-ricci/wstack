@@ -9,7 +9,7 @@ this repo holds the assistant's own code and designs.
 
 | Path | What |
 |------|------|
-| [`airlock/`](airlock/) | Safe path from untrusted outside events (GitHub mentions, …) to approved work. Design draft: [DESIGN.md](airlock/DESIGN.md) |
+| [`airlock/`](airlock/) | Safe path from untrusted outside events (GitHub mentions, …) to approved work. TypeScript/Bun. [README](airlock/README.md) · [DESIGN](airlock/DESIGN.md) |
 
 ## Contributing
 
