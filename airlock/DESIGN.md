@@ -79,6 +79,18 @@ GitHub adapter v1:
 - `edited` is conservative: any sign the comment was edited ⇒ `true`
   (users with write access can edit other people's comments).
 
+Verified on real data (2026-11-16):
+- A comment containing the mention → one `mention` notification; envelope
+  `author_is_owner: true`, `edited: false`.
+- A comment posted *without* the mention → no notification. Editing it to *add*
+  the mention → a `mention` notification pointing at that comment; GraphQL
+  reports `lastEditedAt`, `includesCreatedEdit: true`, `editor`; envelope
+  `edited: true`.
+- Known gap: an edit that does **not** add a new mention produces no
+  notification, so later edits to an already-processed comment aren't seen.
+  The executor must therefore treat the live thread it reads as data, and the
+  approved prompt (not the current comment text) as the instruction.
+
 ### 2. Intake agent (quarantined)
 
 - Reads envelopes, can chat with **Thomas only**, and has exactly one way to send
