@@ -21,6 +21,21 @@ CREATE TABLE IF NOT EXISTS proposals (
   hash        TEXT NOT NULL,  -- sha256 of payload
   status      TEXT NOT NULL DEFAULT 'pending'  -- pending | approved | denied
 );
+CREATE TABLE IF NOT EXISTS approvals (
+  id                  TEXT PRIMARY KEY,
+  proposal_id         TEXT NOT NULL UNIQUE REFERENCES proposals(id),
+  decision            TEXT NOT NULL,          -- approve | deny
+  proposal_hash       TEXT NOT NULL,
+  summary_original    TEXT NOT NULL,
+  prompt_final        TEXT,                   -- null for deny
+  prompt_edited       INTEGER NOT NULL DEFAULT 0,
+  decided_by_platform TEXT NOT NULL,
+  decided_by_id       TEXT NOT NULL,
+  interaction_id      TEXT NOT NULL,
+  decided_at          TEXT NOT NULL,
+  record_hash         TEXT NOT NULL,
+  status              TEXT NOT NULL           -- queued | delivered | closed (deny)
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -115,6 +130,43 @@ export class Store {
   proposal(id: string): ProposalRow | null {
     return this.db.query<ProposalRow, [string]>("SELECT * FROM proposals WHERE id = ?").get(id);
   }
+
+  // --- approval records (read side; writes live in approval.ts) ------------
+  /** What the executor may consume: approved records not yet delivered. */
+  approvedQueue(): ApprovalRow[] {
+    return this.db
+      .query<ApprovalRow, []>("SELECT * FROM approvals WHERE decision = 'approve' AND status = 'queued' ORDER BY decided_at")
+      .all();
+  }
+
+  approvals(): ApprovalRow[] {
+    return this.db.query<ApprovalRow, []>("SELECT * FROM approvals ORDER BY decided_at").all();
+  }
+
+  /** Executor takes an approved item: marks it delivered exactly once. */
+  takeApproved(id: string): ApprovalRow | null {
+    const res = this.db
+      .query("UPDATE approvals SET status = 'delivered' WHERE id = ? AND decision = 'approve' AND status = 'queued'")
+      .run(id);
+    if (res.changes !== 1) return null;
+    return this.db.query<ApprovalRow, [string]>("SELECT * FROM approvals WHERE id = ?").get(id);
+  }
+}
+
+export interface ApprovalRow {
+  id: string;
+  proposal_id: string;
+  decision: "approve" | "deny";
+  proposal_hash: string;
+  summary_original: string;
+  prompt_final: string | null;
+  prompt_edited: number;
+  decided_by_platform: string;
+  decided_by_id: string;
+  interaction_id: string;
+  decided_at: string;
+  record_hash: string;
+  status: string;
 }
 
 export interface ProposalRow {

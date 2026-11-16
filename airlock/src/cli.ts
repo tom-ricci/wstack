@@ -12,7 +12,12 @@ const USAGE = `usage: airlock <command>
   show <id>              print one envelope as JSON
   intake [--model M]     run the isolated intake on every new envelope
   proposals [--all]      list proposals (default: only pending ones)
-  proposal <id>          print one proposal's exact payload and hash`;
+  proposal <id>          print one proposal's exact payload and hash
+  approved               list approved items waiting for the executor
+  take <approval-id>     executor: claim one approved item (exactly once) and print it
+
+There is intentionally no approve/deny command: decisions are only possible
+through a Discord interaction from an owner (see src/approval.ts).`;
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -66,6 +71,23 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       console.log(JSON.stringify({ ...p, payload: JSON.parse(p.payload) }, null, 2));
+      return 0;
+    }
+    case "approved": {
+      for (const a of store.approvedQueue()) {
+        console.log(`${a.id}  approved ${a.decided_at} by ${a.decided_by_platform}:${a.decided_by_id}${a.prompt_edited ? "  (prompt edited)" : ""}`);
+        console.log(`    ${a.prompt_final}`);
+      }
+      return 0;
+    }
+    case "take": {
+      const a = rest[0] ? store.takeApproved(rest[0]) : null;
+      if (!a) {
+        console.error("not an approved, undelivered item");
+        return 1;
+      }
+      const proposal = store.proposal(a.proposal_id)!;
+      console.log(JSON.stringify({ approval: a, proposal: JSON.parse(proposal.payload) }, null, 2));
       return 0;
     }
     default:

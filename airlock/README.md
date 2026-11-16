@@ -10,8 +10,8 @@ A safe path from untrusted outside events to approved work. Design and threat mo
 | Intake isolation proven | ✅ |
 | GitHub adapter (notifications → envelopes) | ✅ v1 |
 | Single-shot intake (envelope → typed proposal) | ✅ v1 |
-| Approver (hash-bound; approval channel TBD) | next |
-| Discord intake chat + approvals | planned |
+| Approval logic (owner-only, hash-bound, editable prompt; tested) | ✅ v1 |
+| Discord bot: cards, review modal, intake chat | next (needs intake bot token) |
 | Executor watcher | planned |
 
 ## Setup
@@ -35,8 +35,14 @@ bun src/cli.ts show <id>             # one envelope as JSON
 bun src/cli.ts intake                # isolated triage of new envelopes → proposals
 bun src/cli.ts proposals [--all]     # list proposals
 bun src/cli.ts proposal <id>         # exact payload + hash
+bun src/cli.ts approved              # approved items waiting for the executor
+bun src/cli.ts take <approval-id>    # executor claims one approved item (exactly once)
+bun test
 bun run typecheck
 ```
+
+There is deliberately no approve/deny command — decisions only come from an owner's
+Discord interaction. See DESIGN.md → Approval mechanics / Hardening.
 
 State lives in `~/.local/share/airlock/airlock.db`. The intake needs its own Claude
 token in `~/.config/airlock/intake.token` (from `claude setup-token`) — never the

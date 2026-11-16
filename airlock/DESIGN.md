@@ -166,6 +166,49 @@ Proposal schema (v1, will grow):
 4. Provenance comes only from adapters; agents can't write or alter it.
 5. The intake agent has no secrets and no tools beyond chat-with-Thomas + `propose`.
 
+## Approval mechanics (v1, implemented in `src/approval.ts`)
+
+- Every proposal needs an explicit owner decision — including the owner's own
+  GitHub comments (no auto-approve path in v1).
+- The intake bot posts a code-rendered **card** (Components V2): facts from
+  provenance on top, the model's summary fenced below as untrusted text,
+  buttons **Review** / **Deny** / **Open on GitHub**. `allowed_mentions` is empty.
+- **Review** opens a **modal**: the same facts plus an **editable** prompt
+  (pre-filled with the summary). Discord's built-in *Submit* = approve;
+  *Cancel* decides nothing. What the owner submits is what Verity receives;
+  the record keeps both the original summary and the final prompt.
+- One entry point, `handleInteraction(interaction)`. It checks: owner's Discord
+  user ID (from the interaction, set by Discord), proposal still pending,
+  `sha256(payload)` equals the stored hash **and** the hash prefix carried in
+  the button's `custom_id`, and the interaction type matches the action.
+- Decisions are atomic (`UPDATE … WHERE status='pending'` + record insert in one
+  transaction); a second click gets "Already decided".
+- Approval records live in their own table with their own hash. The executor
+  reads only records (`approved`, `take` — exactly-once), never proposals.
+- **Announce on execute:** when Verity starts an approved item, it DMs the owner
+  one line ("Starting: … (approved HH:MM)"). An approval the owner never made
+  becomes visible immediately.
+- There is no `approve` CLI command and no exported helper taking a bare user ID.
+
+## Hardening (planned — v1 is not agent-proof)
+
+Inside one container, every process runs as the same Unix user. Verity could, in
+principle, write an approval row directly. v1 makes that a deliberate act
+(no tool for it, a standing rule in Verity's instructions never to touch the
+airlock DB or approval code) and makes it visible (announce-on-execute), but it
+is **not enforced**. The main risk is *laundering*: an injected session plants
+an approval that a later, clean session trusts as the owner's instruction.
+
+Real enforcement, later:
+1. **Separate container or Unix user for the approver** (via the nexus
+   deployment): only it can write the approvals store; Verity gets read-only
+   access to the approved queue.
+2. **Signed HTTP interactions:** Discord signs HTTP-delivered interactions with
+   Ed25519. Store the raw body + signature with each record and have the executor
+   verify it before acting, so no local process can forge an approval. Needs a
+   public HTTPS interactions endpoint (e.g. a Cloudflare Worker) that can answer
+   within ~3 s, including returning the review modal.
+
 ## Residual risks
 
 - Once approved, Verity reads the source material with tools available; a malicious
