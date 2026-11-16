@@ -1,0 +1,25 @@
+# secrets & local config — never commit
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+*.pem
+*.key
+id_*
+*_ed25519
+*_rsa
+hosts.yml
+access.json
+secrets/
+*.secret
+
+# runtime state
+state/
+queue/
+*.log
+
+# editor / OS
+.idea/
+.vscode/
+.DS_Store
