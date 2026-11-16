@@ -85,6 +85,35 @@ GitHub adapter v1:
   tools, no MCP servers except its own, no Discord plugin from shared settings,
   no CLAUDE.md / memory loaded.
 
+#### Isolation recipe (tested 2026-11-16, Claude Code 2.1.322)
+
+```bash
+cd <empty dir> && env -i PATH="$PATH" HOME=<empty dir> \
+  CLAUDE_CONFIG_DIR=<empty dir> \
+  CLAUDE_CODE_OAUTH_TOKEN=<token> \
+  CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 \
+  claude -p "<prompt>" --model haiku --tools "" --strict-mcp-config \
+    --mcp-config '{"mcpServers":{}}' --no-session-persistence \
+    --output-format stream-json --verbose
+```
+
+Results, judged from the `system/init` event (not from the model's self-report):
+- `tools: []`, `mcp_servers: []`; plugins: only Claude Code built-ins
+  (no Discord plugin from user settings); no advisor tool.
+- A canary planted in the real user `CLAUDE.md` and in auto-memory did not appear
+  anywhere in the output.
+- Asked to use WebFetch, the model could only emit tool-call-shaped *text*; no
+  `tool_use` occurred ("No such tool available").
+
+Notes:
+- `--bare` is not usable: it requires an API key, not an OAuth login.
+- Never copy the main `.credentials.json` into the intake: it holds a refresh
+  token, and a refresh in the intake could invalidate the main session's login.
+  Pass only an access token via `CLAUDE_CODE_OAUTH_TOKEN`. For production, use a
+  dedicated long-lived token from `claude setup-token`, kept outside the repo.
+- `env -i` + a fresh `HOME`/`CLAUDE_CONFIG_DIR` means the intake process sees no
+  gh tokens, SSH keys or Discord token even via its environment.
+
 ### 3. `propose` tool (type-checked)
 
 Proposal schema (v1, will grow):
@@ -152,9 +181,17 @@ Proposal schema (v1, will grow):
 
 ## Build plan
 
+0. ✅ Prove intake isolation (see recipe above).
 1. GitHub adapter + envelope queue (no agents yet) — verify provenance on real events.
-2. Approver + approved queue + terminal `approve/deny` — test hash binding.
-3. Intake agent process + `propose` tool — prove isolation.
-4. Discord channel for intake chat + approvals.
+2. **v1 intake is single-shot**: one isolated `claude -p --json-schema` call per
+   envelope that either proposes or doesn't; code validates the output and
+   attaches provenance. (Conversational intake + `propose` tool comes with the
+   Discord channel in step 4.)
+3. Approver + approved queue + terminal `approve/deny` — test hash binding.
+4. Discord channel for intake chat + approvals (needs the intake bot token).
 5. Executor watcher in Verity's session.
-6. More sources.
+6. More sources. Long-running pieces get auto-started from the nexus deployment.
+
+Implementation: Python 3 standard library only (no dependencies; Python is already
+in the deployment). State (queues, cursors) lives under `~/.local/share/airlock/`,
+config under `~/.config/airlock/` — both outside the repo.
