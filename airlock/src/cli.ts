@@ -2,13 +2,17 @@
 // Command line: bun src/cli.ts <command>
 import { loadConfig } from "./config";
 import { pollForever, pollOnce } from "./github-adapter";
+import { runIntake } from "./intake";
 import { Store } from "./store";
 
 const USAGE = `usage: airlock <command>
 
   poll-github [--loop]   poll GitHub notifications into envelopes
   envelopes [--all]      list envelopes (default: only new ones)
-  show <id>              print one envelope as JSON`;
+  show <id>              print one envelope as JSON
+  intake [--model M]     run the isolated intake on every new envelope
+  proposals [--all]      list proposals (default: only pending ones)
+  proposal <id>          print one proposal's exact payload and hash`;
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
@@ -37,6 +41,31 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       console.log(JSON.stringify(e, null, 2));
+      return 0;
+    }
+    case "intake": {
+      const i = rest.indexOf("--model");
+      const model = i >= 0 ? rest[i + 1] : undefined;
+      const c = await runIntake(store, model);
+      console.log(`proposed: ${c.proposed}  ignored: ${c.ignored}  failed: ${c.failed}`);
+      return c.failed ? 1 : 0;
+    }
+    case "proposals": {
+      for (const p of store.proposals(rest.includes("--all") ? null : "pending")) {
+        const d = JSON.parse(p.payload);
+        const who = `${d.requested_by.author_login}${d.requested_by.author_is_owner ? " (OWNER)" : ""}${d.requested_by.edited ? " EDITED" : ""}`;
+        console.log(`${p.id}  ${p.status.padEnd(8)} ${d.kind.padEnd(11)} ${d.target.repo}#${d.target.thread.number}  ${who}`);
+        console.log(`    ${d.summary}`);
+      }
+      return 0;
+    }
+    case "proposal": {
+      const p = rest[0] ? store.proposal(rest[0]) : null;
+      if (!p) {
+        console.error("no such proposal");
+        return 1;
+      }
+      console.log(JSON.stringify({ ...p, payload: JSON.parse(p.payload) }, null, 2));
       return 0;
     }
     default:

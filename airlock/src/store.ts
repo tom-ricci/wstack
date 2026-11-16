@@ -13,6 +13,14 @@ CREATE TABLE IF NOT EXISTS envelopes (
   content     TEXT NOT NULL,  -- JSON, untrusted
   status      TEXT NOT NULL DEFAULT 'new'
 );
+CREATE TABLE IF NOT EXISTS proposals (
+  id          TEXT PRIMARY KEY,
+  envelope_id TEXT NOT NULL REFERENCES envelopes(id),
+  created_at  TEXT NOT NULL,
+  payload     TEXT NOT NULL,  -- canonical JSON of what would be approved
+  hash        TEXT NOT NULL,  -- sha256 of payload
+  status      TEXT NOT NULL DEFAULT 'pending'  -- pending | approved | denied
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -84,6 +92,38 @@ export class Store {
     const row = this.db.query<Row, [string]>("SELECT * FROM envelopes WHERE id = ?").get(id);
     return row ? toEnvelope(row) : null;
   }
+
+  setEnvelopeStatus(id: string, status: string): void {
+    this.db.query("UPDATE envelopes SET status = ? WHERE id = ?").run(status, id);
+  }
+
+  // --- proposals ---------------------------------------------------------
+  addProposal(envelopeId: string, payload: string, hash: string): string {
+    const id = `p-${crypto.randomUUID()}`;
+    this.db
+      .query("INSERT INTO proposals(id, envelope_id, created_at, payload, hash) VALUES(?, ?, ?, ?, ?)")
+      .run(id, envelopeId, now(), payload, hash);
+    return id;
+  }
+
+  proposals(status: string | null = "pending"): ProposalRow[] {
+    return status
+      ? this.db.query<ProposalRow, [string]>("SELECT * FROM proposals WHERE status = ? ORDER BY created_at").all(status)
+      : this.db.query<ProposalRow, []>("SELECT * FROM proposals ORDER BY created_at").all();
+  }
+
+  proposal(id: string): ProposalRow | null {
+    return this.db.query<ProposalRow, [string]>("SELECT * FROM proposals WHERE id = ?").get(id);
+  }
+}
+
+export interface ProposalRow {
+  id: string;
+  envelope_id: string;
+  created_at: string;
+  payload: string;
+  hash: string;
+  status: string;
 }
 
 function toEnvelope(r: Row): Envelope {

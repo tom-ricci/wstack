@@ -9,8 +9,8 @@ A safe path from untrusted outside events to approved work. Design and threat mo
 |------|-------|
 | Intake isolation proven | ✅ |
 | GitHub adapter (notifications → envelopes) | ✅ v1 |
-| Single-shot intake (envelope → typed proposal) | next |
-| Approver (terminal approve/deny, hash-bound) | planned |
+| Single-shot intake (envelope → typed proposal) | ✅ v1 |
+| Approver (hash-bound; approval channel TBD) | next |
 | Discord intake chat + approvals | planned |
 | Executor watcher | planned |
 
@@ -32,7 +32,12 @@ bun src/cli.ts poll-github           # one poll of the bot's notifications
 bun src/cli.ts poll-github --loop    # keep polling (respects X-Poll-Interval)
 bun src/cli.ts envelopes [--all]     # list envelopes
 bun src/cli.ts show <id>             # one envelope as JSON
+bun src/cli.ts intake                # isolated triage of new envelopes → proposals
+bun src/cli.ts proposals [--all]     # list proposals
+bun src/cli.ts proposal <id>         # exact payload + hash
 bun run typecheck
 ```
 
-State lives in `~/.local/share/airlock/airlock.db`.
+State lives in `~/.local/share/airlock/airlock.db`. The intake needs its own Claude
+token in `~/.config/airlock/intake.token` (from `claude setup-token`) — never the
+main credentials file.
