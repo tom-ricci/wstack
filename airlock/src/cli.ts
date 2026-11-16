@@ -2,6 +2,7 @@
 // Command line: bun src/cli.ts <command>
 import { loadConfig } from "./config";
 import { pollForever, pollOnce } from "./github-adapter";
+import { runBot } from "./bot";
 import { runIntake } from "./intake";
 import { Store } from "./store";
 
@@ -15,6 +16,7 @@ const USAGE = `usage: airlock <command>
   proposal <id>          print one proposal's exact payload and hash
   approved               list approved items waiting for the executor
   take <approval-id>     executor: claim one approved item (exactly once) and print it
+  bot                    run the Airlock Discord bot (approval cards + buttons)
 
 There is intentionally no approve/deny command: decisions are only possible
 through a Discord interaction from an owner (see src/approval.ts).`;
@@ -72,6 +74,15 @@ async function main(argv: string[]): Promise<number> {
       }
       console.log(JSON.stringify({ ...p, payload: JSON.parse(p.payload) }, null, 2));
       return 0;
+    }
+    case "bot": {
+      try {
+        await runBot(store, loadConfig());
+      } catch (e) {
+        console.error(`bot stopped: ${e instanceof Error ? e.message : e}`);
+        return 1;
+      }
+      return 1; // runBot never returns normally
     }
     case "approved": {
       for (const a of store.approvedQueue()) {

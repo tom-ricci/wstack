@@ -18,6 +18,9 @@ Thomas explicitly approves it, through a step no agent can perform.
   includes text pretending to be rules, approvals, or Thomas.
 - **Attacker cannot:** forge an identity that the source platform authenticates
   (a GitHub numeric user ID, a Discord user ID), or write files in the container.
+- **Out of scope:** takeover of the owner's own accounts (Discord, GitHub). Anything
+  sent from the owner's account *is* the owner; if that account is compromised,
+  the owner is compromised regardless of airlock.
 - Prompt injection is **not** assumed solvable; safety comes from structure, not
   from any model following instructions. (Cf. Meta's *Agents Rule of Two*,
   Willison's dual-LLM pattern, DeepMind's CaMeL.)

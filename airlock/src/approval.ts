@@ -99,6 +99,31 @@ export function renderCard(proposal: ProposalRow) {
   };
 }
 
+/** The card after a decision: same facts, outcome line, no buttons. Display only. */
+export function renderDecided(proposal: ProposalRow, decision: { decision: string; decided_at: string; prompt_edited: number } | null) {
+  const p = JSON.parse(proposal.payload) as Payload;
+  const outcome = !decision
+    ? `**${proposal.status}**`
+    : decision.decision === "approve"
+      ? `✅ **Approved** at ${decision.decided_at}${decision.prompt_edited ? " (prompt edited)" : ""}`
+      : `❌ **Denied** at ${decision.decided_at}`;
+  return {
+    flags: IS_COMPONENTS_V2,
+    allowed_mentions: { parse: [] },
+    components: [
+      {
+        type: C.Container,
+        components: [
+          { type: C.TextDisplay, content: facts(p) },
+          { type: C.Separator },
+          { type: C.TextDisplay, content: `Intake summary (model-written, untrusted):\n${fence(p.summary)}` },
+          { type: C.TextDisplay, content: outcome },
+        ],
+      },
+    ],
+  };
+}
+
 /** The review modal: facts + editable prompt. Submit = approve. */
 export function renderReviewModal(proposal: ProposalRow) {
   const p = JSON.parse(proposal.payload) as Payload;

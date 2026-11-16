@@ -69,6 +69,10 @@ export class Store {
 
   constructor(path: string = join(stateDir(), "airlock.db")) {
     this.db = new Database(path, { create: true });
+    // The long-running bot and one-shot CLI commands share this file.
+    // WAL lets readers and a writer coexist; the busy timeout stays well under
+    // Discord's 3-second window for answering an interaction.
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 1000;");
     this.db.exec(SCHEMA);
   }
 
