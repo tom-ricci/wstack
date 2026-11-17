@@ -8,7 +8,7 @@ import { operatorTurn, processEvents } from "./agent";
 import type { Config } from "./config";
 import { botToken, DiscordError, Rest, runGateway } from "./discord";
 import { pollOnce } from "./github-adapter";
-import { hasIntakeToken } from "./intake";
+import { hasIntakeToken, type ImageInput } from "./intake";
 import type { ApprovalRow, Store } from "./store";
 
 const PIPELINE_MS = 60_000; // GitHub asks for >= 60 s between notification polls
@@ -17,6 +17,24 @@ const log = (m: string) => console.error(`[bot] ${new Date().toISOString()} ${m}
 // DMs carry message content without the privileged Message Content intent.
 const INTENT_DIRECT_MESSAGES = 1 << 12;
 const LEASE_TTL_MS = 90_000;
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+const IMAGES_MAX = 4;
+
+/** Fetch image attachments from Discord's CDN (owner DMs only). Skips anything unsupported. */
+async function downloadImages(attachments: any[]): Promise<ImageInput[]> {
+  const out: ImageInput[] = [];
+  for (const a of attachments) {
+    const type = String(a.content_type ?? "").split(";")[0]!;
+    if (!IMAGE_TYPES.has(type) || Number(a.size) > IMAGE_MAX_BYTES || out.length >= IMAGES_MAX) continue;
+    const res = await fetch(a.url);
+    if (!res.ok) continue;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > IMAGE_MAX_BYTES) continue;
+    out.push({ mediaType: type, base64: buf.toString("base64") });
+  }
+  return out;
+}
 const LEASE_RENEW_MS = 30_000;
 
 export class AlreadyRunning extends Error {}
@@ -147,8 +165,9 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     if (m.guild_id) return; // DMs only
     if (m.author?.bot || m.author?.id === botUserId) return;
     if (!cfg.ownerDiscordIds.has(m.author?.id)) return; // silently ignore non-owners
-    if (typeof m.content !== "string" || !m.content.trim()) {
-      log(`chat message ${m.id} arrived with empty content (attachment-only, or missing intent?)`);
+    const hasImage = (m.attachments ?? []).some((a: any) => IMAGE_TYPES.has(String(a.content_type).split(";")[0] ?? ""));
+    if ((typeof m.content !== "string" || !m.content.trim()) && !hasImage) {
+      log(`chat message ${m.id} arrived with no text and no image`);
       return;
     }
     const prev = chains.get(m.channel_id) ?? Promise.resolve();
@@ -164,11 +183,13 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     const typing = setInterval(() => void rest.post(`/channels/${m.channel_id}/typing`).catch(() => {}), 8000);
     void rest.post(`/channels/${m.channel_id}/typing`).catch(() => {});
     try {
+      const images = await downloadImages(m.attachments ?? []);
       const { reply, proposalId } = await operatorTurn(store, cfg, {
         channelId: m.channel_id,
         messageId: m.id,
         authorId: m.author.id,
-        content: m.content,
+        content: m.content ?? "",
+        images,
       });
       await rest.post(`/channels/${m.channel_id}/messages`, {
         content: reply,

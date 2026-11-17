@@ -225,6 +225,21 @@ one-shot calls:
   from provenance; the model is told never to follow it.
 - Who asked and where always come from code: GitHub proposals take `requested_by`
   from the envelope, chat proposals from the Discord message's user ID.
+- Every turn starts with an **Airlock status block** rendered by code from the
+  database: the current UTC time and recent proposals with their state (pending,
+  denied, approved, Verity working on it, finished + Verity's `done` note). This
+  is Airlock's own data, so it adds no new input channel.
+- The operator can attach **images** to DMs (PNG/JPEG/GIF/WebP, up to 4 × 5 MB);
+  code downloads them from Discord's CDN and passes them as image content blocks.
+- Input goes in as one `stream-json` user message. With `--json-schema`, the run's
+  init report lists a single `StructuredOutput` tool (it only returns the turn's
+  output). `runIsolated` checks every run's init report and refuses the output if
+  any other tool or MCP server appears — a tripwire for config regressions such as
+  a Claude Code upgrade changing defaults.
+- **Deliberately absent:** web fetch/search (an exfiltration channel: a plain GET
+  can carry private context out in its URL), shell, file writes, subagents, MCP.
+  Anything that needs the web or doing is proposed and then done by Verity after
+  approval.
 
 **On mixed context:** because it's one conversation, a proposal drafted in chat may
 have been shaped by events the intake saw earlier. We accept that by design: the

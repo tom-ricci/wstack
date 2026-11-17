@@ -37,6 +37,7 @@ bun src/cli.ts proposals [--all]     # list proposals
 bun src/cli.ts proposal <id>         # exact payload + hash
 bun src/cli.ts approved              # approved items waiting for the executor
 bun src/cli.ts take <approval-id>    # executor claims one approved item (exactly once)
+bun src/cli.ts done <approval-id> <note>  # executor records it as finished
 bun test
 bun run typecheck
 ```

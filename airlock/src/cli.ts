@@ -16,6 +16,7 @@ const USAGE = `usage: airlock <command>
   proposal <id>          print one proposal's exact payload and hash
   approved               list approved items waiting for the executor
   take <approval-id>     executor: claim one approved item (exactly once) and print it
+  done <approval-id> <note>  executor: record that an item is finished (e.g. a PR link)
   bot                    run the Airlock Discord bot (approval cards + buttons)
   wait-approved          block until the approved queue is non-empty, print ids, exit
                          (run in the background to wake the executor)
@@ -98,6 +99,20 @@ async function main(argv: string[]): Promise<number> {
         }
         await Bun.sleep(5000);
       }
+    }
+    case "done": {
+      const [id, ...noteParts] = rest;
+      const note = noteParts.join(" ").trim();
+      if (!id || !note) {
+        console.error("usage: airlock done <approval-id> <what was done, e.g. a link>");
+        return 2;
+      }
+      if (!store.finishApproved(id, note.slice(0, 500))) {
+        console.error("not a delivered, unfinished item");
+        return 1;
+      }
+      console.log("recorded");
+      return 0;
     }
     case "approved": {
       for (const a of store.approvedQueue()) {

@@ -48,7 +48,18 @@ export interface SessionOpts {
   systemPrompt: string;
 }
 
-export async function runIsolated(prompt: string, schema: object, model = "haiku", session?: SessionOpts): Promise<unknown> {
+export interface ImageInput {
+  mediaType: string; // image/png, image/jpeg, image/gif, image/webp
+  base64: string;
+}
+
+export async function runIsolated(
+  prompt: string,
+  schema: object,
+  model = "haiku",
+  session?: SessionOpts,
+  images: ImageInput[] = [],
+): Promise<unknown> {
   // One-shot runs get a throwaway sandbox; session runs keep theirs so the conversation persists.
   const sandbox = session?.dir ?? join(stateDir(), "intake-sandbox", crypto.randomUUID());
   const home = join(sandbox, "home");
@@ -59,14 +70,28 @@ export async function runIsolated(prompt: string, schema: object, model = "haiku
     const sessionArgs = session
       ? [session.resume ? "--resume" : "--session-id", session.id, "--system-prompt", session.systemPrompt]
       : ["--no-session-persistence"];
+    // The prompt (plus any images) always goes in as one stream-json user message on stdin.
+    // With --json-schema this shows up as a single "StructuredOutput" tool, which only
+    // returns the turn's output.
+    const message = {
+      type: "user",
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: prompt },
+          ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.base64 } })),
+        ],
+      },
+    };
     const proc = Bun.spawn(
       [
-        "claude", "-p", prompt,
+        "claude", "-p",
+        "--input-format", "stream-json",
+        "--output-format", "stream-json", "--verbose",
         "--model", model,
         "--tools", "",
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
         ...sessionArgs,
-        "--output-format", "json",
         "--json-schema", JSON.stringify(schema),
       ],
       {
@@ -79,6 +104,7 @@ export async function runIsolated(prompt: string, schema: object, model = "haiku
           CLAUDE_CODE_OAUTH_TOKEN: intakeToken(),
           CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
         },
+        stdin: new Blob([JSON.stringify(message) + "\n"]),
         stdout: "pipe",
         stderr: "pipe",
       },
@@ -94,12 +120,34 @@ export async function runIsolated(prompt: string, schema: object, model = "haiku
       proc.exited,
     ]).finally(() => clearTimeout(timer));
     if (timedOut) throw new Error(`intake timed out after ${RUN_TIMEOUT_MS / 1000}s`);
-    if (code !== 0) throw new Error(`intake exited ${code}: ${(err || out).slice(0, 300)}`);
-    const result = JSON.parse(out);
+    let result: any = null;
+    for (const line of out.split("\n")) {
+      if (!line.trim()) continue;
+      try {
+        const ev = JSON.parse(line);
+        if (ev.type === "system" && ev.subtype === "init") assertLockedDown(ev);
+        if (ev.type === "result") result = ev;
+      } catch (e) {
+        if (e instanceof LockdownError) throw e;
+      }
+    }
+    if (code !== 0 && !result) throw new Error(`intake exited ${code}: ${(err || out).slice(0, 300)}`);
+    if (!result) throw new Error("intake produced no result");
     if (result.is_error) throw new Error(`intake error: ${String(result.result).slice(0, 300)}`);
     return result.structured_output;
   } finally {
     if (!session) rmSync(sandbox, { recursive: true, force: true });
+  }
+}
+
+class LockdownError extends Error {}
+
+/** Refuse to use a run whose own init report shows anything beyond the schema tool. */
+function assertLockedDown(init: any): void {
+  const tools: string[] = init.tools ?? [];
+  const extra = tools.filter((t) => t !== "StructuredOutput");
+  if (extra.length || (init.mcp_servers ?? []).length) {
+    throw new LockdownError(`intake isolation violated: tools=${JSON.stringify(tools)} mcp=${JSON.stringify(init.mcp_servers)}`);
   }
 }
 

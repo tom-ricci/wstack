@@ -44,6 +44,11 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   message_id  TEXT,            -- Discord message id, when known
   created_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS results (
+  approval_id TEXT PRIMARY KEY REFERENCES approvals(id),
+  finished_at TEXT NOT NULL,
+  note        TEXT NOT NULL    -- what the executor did, e.g. a PR link
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -198,6 +203,39 @@ export class Store {
 
   approvals(): ApprovalRow[] {
     return this.db.query<ApprovalRow, []>("SELECT * FROM approvals ORDER BY decided_at").all();
+  }
+
+  /** Executor reports a delivered item as finished, with a short note (e.g. a link). */
+  finishApproved(id: string, note: string): boolean {
+    return this.db.transaction(() => {
+      const res = this.db
+        .query("UPDATE approvals SET status = 'completed' WHERE id = ? AND decision = 'approve' AND status = 'delivered'")
+        .run(id);
+      if (res.changes !== 1) return false;
+      this.db.query("INSERT INTO results(approval_id, finished_at, note) VALUES(?, ?, ?)").run(id, now(), note);
+      return true;
+    })();
+  }
+
+  /** Recent proposals with their decision and result, newest first — for the intake's status block. */
+  recentActivity(n: number): {
+    id: string;
+    created_at: string;
+    status: string;
+    payload: string;
+    decided_at: string | null;
+    approval_status: string | null;
+    note: string | null;
+  }[] {
+    return this.db
+      .query<any, [number]>(
+        `SELECT p.id, p.created_at, p.status, p.payload, a.decided_at, a.status AS approval_status, r.note
+           FROM proposals p
+           LEFT JOIN approvals a ON a.proposal_id = p.id
+           LEFT JOIN results r ON r.approval_id = a.id
+          ORDER BY p.created_at DESC LIMIT ?`,
+      )
+      .all(n);
   }
 
   /** Executor takes an approved item: marks it delivered exactly once. */
