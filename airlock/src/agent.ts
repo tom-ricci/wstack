@@ -208,7 +208,7 @@ function renderGithubEvent(env: Envelope): string {
   const p = env.provenance as unknown as GithubProvenance;
   const c = env.content as unknown as GithubContent;
   const tag = `untrusted-${randomBytes(8).toString("hex")}`;
-  const who = `${p.author_login ?? "unknown"} (${p.author_is_owner ? "the operator" : "NOT the operator"}${p.edited ? ", edited after posting" : ""})`;
+  const who = `${p.author_login ?? "unknown"} (${p.author_is_owner ? "the operator" : "NOT the operator"}${p.author_is_bot ? ", an automated account" : ""}${p.edited ? ", edited after posting" : ""})`;
   return [
     `[Event: GitHub ${p.node_type} in ${p.repo} ${p.thread.type} #${p.thread.number}, from ${who}, reason: ${p.reason}, link: ${p.url}]`,
     `<${tag}>`,

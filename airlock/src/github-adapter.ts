@@ -32,6 +32,7 @@ export interface GithubProvenance {
   author_id: number | null;
   author_login: string | null;
   author_is_owner: boolean;
+  author_is_bot?: boolean;
   edited: boolean;
   reason: string;
   created_at: string | null;
@@ -111,13 +112,6 @@ export async function pollOnce(store: Store, cfg: Config, log = console.error): 
     }
     const author = node.author ?? {};
     const authorId: number | null = author.databaseId ?? null;
-    // Automated accounts (CI, deploy previews, dependabot…) are never requests to Verity.
-    // Dropping them here means no adapter downstream has to recognize them.
-    if (isAutomated(author)) {
-      log(`skip ${repo} thread ${threadId}: automated author ${author.login}`);
-      await markRead(threadId);
-      continue;
-    }
     if (authorId === cfg.botUserId) {
       await markRead(threadId); // our own activity
       continue;
@@ -132,6 +126,8 @@ export async function pollOnce(store: Store, cfg: Config, log = console.error): 
       author_id: authorId,
       author_login: author.login ?? null,
       author_is_owner: authorId !== null && cfg.ownerGithubIds.has(authorId),
+      // Bots (CI, deploy previews…) are kept — they often carry useful info — but labeled.
+      author_is_bot: isAutomated(author),
       edited: isEdited(node),
       reason,
       created_at: node.createdAt ?? null,
