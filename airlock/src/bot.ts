@@ -160,7 +160,8 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     pipelineBusy = true;
     try {
       const n = await pollOnce(store, cfg, (m) => log(`github: ${m}`));
-      if (n) log(`github: ${n} new envelope(s)`);
+      if (n.created) log(`github: ${n.created} new envelope(s), ${n.trusted} trusted`);
+      if (n.trusted) signalWake(); // trusted events go straight to Verity
       if (hasIntakeToken()) {
         if (store.envelopes("new").some((e) => e.source === "gh")) {
           const c = await processEvents(store, notifyOwner, undefined, (m) => log(`intake: ${m}`));
@@ -236,7 +237,7 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     onDispatch: async (t, d) => {
       if (t === "READY") {
         botUserId = d.user?.id ?? null;
-        if (store.approvedQueue().length) signalWake(); // anything approved while we were down
+        if (store.approvedQueue().length || store.inbox().length) signalWake(); // anything waiting from before
         await pipeline();
       }
       if (t === "INTERACTION_CREATE") await onInteraction(d);

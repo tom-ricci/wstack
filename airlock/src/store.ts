@@ -170,6 +170,16 @@ export class Store {
     return row ? toEnvelope(row) : null;
   }
 
+  /** Trusted events waiting for Verity (owner activity), oldest first. */
+  inbox(): Envelope[] {
+    return this.envelopes("trusted");
+  }
+
+  /** Mark one inbox item handled, exactly once. */
+  ackInbox(id: string): boolean {
+    return this.db.query("UPDATE envelopes SET status = 'acked' WHERE id = ? AND status = 'trusted'").run(id).changes === 1;
+  }
+
   setEnvelopeStatus(id: string, status: string): void {
     this.db.query("UPDATE envelopes SET status = ? WHERE id = ?").run(status, id);
   }

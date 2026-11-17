@@ -18,8 +18,10 @@ const USAGE = `usage: airlock <command>
   take <approval-id>     executor: claim one approved item (exactly once) and print it
   done <approval-id> <note>  executor: record that an item is finished (e.g. a PR link)
   bot                    run the Airlock Discord bot (approval cards + buttons)
-  wait-approved          block until the approved queue is non-empty, print ids, exit
+  wait-approved          block until approved work or trusted events are waiting, print ids
                          (run in the background to wake the executor)
+  inbox                  trusted events for Verity (owner activity on GitHub)
+  ack <envelope-id>      mark one inbox item as handled (exactly once)
 
 There is intentionally no approve/deny command: decisions are only possible
 through a Discord interaction from an owner (see src/approval.ts).`;
@@ -32,7 +34,8 @@ async function main(argv: string[]): Promise<number> {
     case "poll-github": {
       const cfg = loadConfig();
       if (rest.includes("--loop")) await pollForever(store, cfg);
-      console.log(`new envelopes: ${await pollOnce(store, cfg)}`);
+      const r = await pollOnce(store, cfg);
+      console.log(`new envelopes: ${r.created} (${r.trusted} trusted)`);
       return 0;
     }
     case "envelopes": {
@@ -91,14 +94,37 @@ async function main(argv: string[]): Promise<number> {
       return 1; // runBot never returns normally
     }
     case "wait-approved": {
+      // Returns when anything is waiting for Verity: approved work or trusted events.
       for (;;) {
         const q = store.approvedQueue();
-        if (q.length) {
-          for (const a of q) console.log(a.id);
+        const t = store.inbox();
+        if (q.length || t.length) {
+          for (const a of q) console.log(`approved ${a.id}`);
+          for (const e of t) console.log(`inbox ${e.id}`);
           return 0;
         }
         await Bun.sleep(5000);
       }
+    }
+    case "inbox": {
+      // Trusted events (owner-authored, unedited by others). Only code-generated
+      // metadata and the owner's own text are printed — never other people's text.
+      for (const e of store.inbox()) {
+        const p = e.provenance as any;
+        console.log(`${e.id}  ${e.received_at}  ${p.repo} ${p.thread?.type} #${p.thread?.number}: ${p.action} by ${p.author_login}`);
+        console.log(`    ${p.url}`);
+        const body = String((e.content as any).body ?? "").trim();
+        if (body) console.log(body.split("\n").map((l: string) => `    | ${l}`).join("\n"));
+      }
+      return 0;
+    }
+    case "ack": {
+      if (!rest[0] || !store.ackInbox(rest[0])) {
+        console.error("not an unacknowledged inbox item");
+        return 1;
+      }
+      console.log("acked");
+      return 0;
     }
     case "done": {
       const [id, ...noteParts] = rest;
