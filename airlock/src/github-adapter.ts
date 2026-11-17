@@ -5,6 +5,7 @@
 // user wrote; everything user-written goes in `content` and is untrusted.
 import { type Config, repoAllowed } from "./config";
 import * as gh from "./gh";
+import { ingest } from "./router";
 import type { Store } from "./store";
 
 const ACTOR = "__typename login ... on User { databaseId } ... on Bot { databaseId }";
@@ -46,8 +47,7 @@ export interface GithubProvenance {
   edited: boolean;
   /** What happened: a comment/body, or a state change by `author_*` (the actor). */
   action?: "comment" | "body" | "merged" | "closed" | "reopened";
-  /** Owner acted/wrote it and nobody else edited it — goes straight to Verity, not intake. */
-  trusted?: boolean;
+
   reason: string;
   created_at: string | null;
 }
@@ -74,13 +74,6 @@ export function isEdited(node: any): boolean {
 /** GitHub App / bot accounts: typename Bot, or the "[bot]" login suffix. */
 export function isAutomated(author: { __typename?: string; login?: string } | null | undefined): boolean {
   return author?.__typename === "Bot" || Boolean(author?.login?.endsWith("[bot]"));
-}
-
-/** Trusted = acted/written by an owner, and every editor (if any) is an owner too.
- *  The bot has write access and could edit an owner's comment, so a bot edit untrusts it. */
-export function isTrusted(owners: Set<number>, actorId: number | null, editorIds: (number | null)[]): boolean {
-  if (actorId === null || !owners.has(actorId)) return false;
-  return editorIds.every((id) => id !== null && owners.has(id));
 }
 
 /** For an Issue/PR node: the state change this notification is about, if any. */
@@ -166,7 +159,6 @@ export async function pollOnce(store: Store, cfg: Config, log = console.error): 
     const editorIds: (number | null)[] = change
       ? []
       : (node.userContentEdits?.nodes ?? []).map((e: any) => e?.editor?.databaseId ?? null);
-    const trusted = isTrusted(cfg.ownerGithubIds, actorId, editorIds);
 
     const provenance: GithubProvenance = {
       repo,
@@ -183,18 +175,24 @@ export async function pollOnce(store: Store, cfg: Config, log = console.error): 
       reason,
       created_at: change ? change.at : (node.createdAt ?? null),
       action: change ? change.action : isThread ? "body" : "comment",
-      trusted,
     };
     const content: GithubContent = { thread_title: subject.title ?? "", body: change ? "" : (node.body ?? "") };
     // Each state change and each edit of a text gets its own envelope.
     const dedupe = change
       ? `github:${rest.node_id}:${change.action}:${change.at}`
       : `github:${rest.node_id}:${node.lastEditedAt ?? node.createdAt}`;
-    const id = store.addEnvelope("gh", dedupe, provenance, content, trusted ? "trusted" : "new");
-    if (id) {
+    // The router (not this adapter) decides the lane.
+    const stored = ingest(store, cfg, {
+      source: "gh",
+      dedupeKey: dedupe,
+      identity: { platform: "github", actor_id: actorId, editor_ids: editorIds },
+      provenance,
+      content,
+    });
+    if (stored) {
       result.created++;
-      if (trusted) result.trusted++;
-      log(`envelope ${id} ${provenance.action} by ${actor.login} (${reason}${trusted ? ", trusted" : ""})`);
+      if (stored.lane === "direct") result.trusted++;
+      log(`envelope ${stored.id} ${provenance.action} by ${actor.login} (${reason}, ${stored.lane})`);
     }
     await markRead(threadId);
   }

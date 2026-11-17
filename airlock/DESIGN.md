@@ -27,19 +27,25 @@ Thomas explicitly approves it, through a step no agent can perform.
 
 ## Pipeline
 
+airlock is **the front door for everything that reaches Verity from outside**. It has
+two lanes:
+
 ```
- source ──► adapter ──► envelope ──► intake agent ◄──chat──► Thomas
- (GitHub)   (code)      (queue)     (quarantined)
-                                         │ propose(payload)  ← typed tool, schema-checked
-                                         ▼
-                                   proposals queue
-                                         │
-                                         ▼
-                                     approver (code) ──renders──► Thomas: accept / deny
-                                         │ accept (verified user ID + payload hash)
-                                         ▼
-                                   approved queue ──► watcher ──► Verity (executor)
+ sources (adapters) ──► router (code) ──► direct lane ─────────────► Verity's inbox
+ GitHub, Grok, …         one rule,     └► quarantine lane ─► intake ─► owner's card ─► Verity
+                         by identity
 ```
+
+- **Adapters** only report what happened and **who did it** — an identity verified by
+  the platform (`{platform, actor_id, editor_ids}`). They never decide trust and
+  never set an envelope's lane or status; they call `router.ingest()`.
+- **The router** (`src/router.ts`) is the only place trust is decided: **direct** if a
+  configured trusted identity for that platform acted and every editor is trusted
+  too; otherwise **quarantine**. Unknown platforms are never trusted. New adapters
+  get this for free.
+- **Direct** envelopes land in Verity's inbox (`inbox` / `ack`) and wake Verity.
+  **Quarantine** envelopes go to the intake agent, which can message the owner and
+  propose; only the owner's click on a card lets a proposal through.
 
 ### 1. Source adapters (deterministic code)
 

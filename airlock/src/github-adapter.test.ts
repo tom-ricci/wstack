@@ -10,22 +10,8 @@ describe("isAutomated", () => {
   });
 });
 
-import { isTrusted, stateChange } from "./github-adapter";
+import { stateChange } from "./github-adapter";
 import { Store } from "./store";
-
-describe("isTrusted", () => {
-  const owners = new Set([42]);
-  test("owner, unedited or only self-edited → trusted", () => {
-    expect(isTrusted(owners, 42, [])).toBe(true);
-    expect(isTrusted(owners, 42, [42, 42])).toBe(true);
-  });
-  test("anyone else, or edited by someone else (incl. the bot) → not trusted", () => {
-    expect(isTrusted(owners, 7, [])).toBe(false);
-    expect(isTrusted(owners, null, [])).toBe(false);
-    expect(isTrusted(owners, 42, [42, 99])).toBe(false); // e.g. the bot edited it
-    expect(isTrusted(owners, 42, [null])).toBe(false); // unknown editor
-  });
-});
 
 describe("stateChange", () => {
   const owner = { __typename: "User", login: "owner", databaseId: 42 };
