@@ -9,10 +9,9 @@ A safe path from untrusted outside events to approved work. Design and threat mo
 |------|-------|
 | Intake isolation proven | ✅ |
 | GitHub adapter (notifications → envelopes) | ✅ v1 |
-| Single-shot intake (envelope → typed proposal) | ✅ v1 |
+| Intake agent: one persistent locked-down session for events + operator chat | ✅ |
 | Approval logic (owner-only, hash-bound, editable prompt; tested) | ✅ v1 |
 | Discord bot: cards, review modal, GitHub+intake pipeline | ✅ v1 |
-| Intake chat in Discord | next |
 | Executor wake-up (`wait-approved`) | ✅ stopgap |
 
 ## Setup
@@ -33,7 +32,7 @@ bun src/cli.ts poll-github           # one poll of the bot's notifications
 bun src/cli.ts poll-github --loop    # keep polling (respects X-Poll-Interval)
 bun src/cli.ts envelopes [--all]     # list envelopes
 bun src/cli.ts show <id>             # one envelope as JSON
-bun src/cli.ts intake                # isolated triage of new envelopes → proposals
+bun src/cli.ts intake                # feed new GitHub envelopes to the intake session
 bun src/cli.ts proposals [--all]     # list proposals
 bun src/cli.ts proposal <id>         # exact payload + hash
 bun src/cli.ts approved              # approved items waiting for the executor

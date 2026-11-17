@@ -4,11 +4,11 @@
 //
 // Intents: DIRECT_MESSAGES only, for intake chat. Interactions arrive regardless.
 import { handleInteraction, renderCard, renderDecided } from "./approval";
-import { chatTurn } from "./chat";
+import { operatorTurn, processEvents } from "./agent";
 import type { Config } from "./config";
 import { botToken, DiscordError, Rest, runGateway } from "./discord";
 import { pollOnce } from "./github-adapter";
-import { hasIntakeToken, runIntake } from "./intake";
+import { hasIntakeToken } from "./intake";
 import type { ApprovalRow, Store } from "./store";
 
 const PIPELINE_MS = 60_000; // GitHub asks for >= 60 s between notification polls
@@ -54,6 +54,13 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     const ch = await rest.post("/users/@me/channels", { recipient_id: owner });
     store.set("discord.owner_dm", ch.id);
     return ch.id;
+  }
+
+  /** The intake speaking up on its own (e.g. about a new event). */
+  async function notifyOwner(message: string): Promise<void> {
+    const channel = await ownerDm();
+    await rest.post(`/channels/${channel}/messages`, { content: message, allowed_mentions: { parse: [] } });
+    log("intake: sent a message to the owner");
   }
 
   /** Post a card for every pending proposal that doesn't have one yet. */
@@ -117,9 +124,9 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
       const n = await pollOnce(store, cfg, (m) => log(`github: ${m}`));
       if (n) log(`github: ${n} new envelope(s)`);
       if (hasIntakeToken()) {
-        if (store.envelopes("new").length) {
-          const c = await runIntake(store, undefined, (m) => log(`intake: ${m}`));
-          log(`intake: proposed ${c.proposed}, ignored ${c.ignored}, failed ${c.failed}`);
+        if (store.envelopes("new").some((e) => e.source === "gh")) {
+          const c = await processEvents(store, notifyOwner, undefined, (m) => log(`intake: ${m}`));
+          log(`intake: proposed ${c.proposed}, quiet ${c.quiet}, failed ${c.failed}`);
         }
       } else if (!warnedNoToken) {
         log("intake: no intake token yet; envelopes will wait (run `claude setup-token`)");
@@ -157,7 +164,7 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     const typing = setInterval(() => void rest.post(`/channels/${m.channel_id}/typing`).catch(() => {}), 8000);
     void rest.post(`/channels/${m.channel_id}/typing`).catch(() => {});
     try {
-      const { reply, proposalId } = await chatTurn(store, cfg, {
+      const { reply, proposalId } = await operatorTurn(store, cfg, {
         channelId: m.channel_id,
         messageId: m.id,
         authorId: m.author.id,

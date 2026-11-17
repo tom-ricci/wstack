@@ -205,25 +205,32 @@ Proposal schema (v1, will grow):
   becomes visible immediately.
 - There is no `approve` CLI command and no exported helper taking a bare user ID.
 
-## Intake chat (v1, implemented in `src/chat.ts`)
+## Intake agent (implemented in `src/agent.ts`)
 
-- The owner DMs the Airlock bot. Each turn is one isolated, toolless run (the same
-  `runIsolated` recipe as triage, with a hard timeout) returning
-  `{message, kind, summary}` under a JSON schema; code validates it strictly.
-- `kind != "none"` → code records the chat message as an envelope (`source:
-  discord`, status `chat`) and creates a **v2 proposal**: target = the chat message,
-  `requested_by` = the Discord user ID of that message, both from code. The card and
-  approval flow are unchanged; the card says "intake chat".
-- The summary must be a self-contained instruction: the executor gets only the
-  approved prompt, not the chat.
-- The bot handles DMs from owners only (others are ignored), one turn at a time per
-  channel, and logs ids only.
-- **Context rule:** in v1 the chat context contains only the owner's messages and the
-  intake's replies — **no envelope content from anyone else**. Otherwise a
-  stranger's text could shape a proposal whose card says "requested by owner"
-  (laundering). When chat is later allowed to discuss envelopes, the payload records
-  which envelopes were in the context (`context_envelopes`, always `[]` in v1) and
-  the card shows "⚠️ context included N outside message(s)".
+The intake is **one persistent, locked-down Claude session**, not a series of
+one-shot calls:
+
+- Every input arrives as a turn in the same conversation: the operator's DMs to the
+  Airlock bot ("Operator: …") and every incoming event ("[Event: …]", GitHub today,
+  other adapters later). It remembers context like a normal agent and can speak up
+  on its own about events.
+- Each turn is an isolated run (`runIsolated` with session resume): no tools, no MCP
+  servers, its own HOME/config directory (persistent, under the state dir), a
+  minimal environment, a per-turn system prompt, a JSON schema and a hard timeout.
+  Turns are strictly serialized.
+- Output per turn: `{message, kind, summary}`. The message goes to the operator (event
+  turns may stay silent); `kind != "none"` becomes a proposal. The summary must be a
+  self-contained instruction, because the executor sees only the approved prompt.
+- Event text is fenced in per-turn nonce tags and labeled with its verified sender
+  from provenance; the model is told never to follow it.
+- Who asked and where always come from code: GitHub proposals take `requested_by`
+  from the envelope, chat proposals from the Discord message's user ID.
+
+**On mixed context:** because it's one conversation, a proposal drafted in chat may
+have been shaped by events the intake saw earlier. We accept that by design: the
+operator sees, and can edit, the exact prompt on every card before approving, and
+the approval is the gate. (Tracking per-proposal influence was considered and
+dropped as not worth the complexity.)
 
 ## Hardening (planned — v1 is not agent-proof)
 
@@ -268,10 +275,8 @@ Real enforcement, later:
 
 0. ✅ Prove intake isolation (see recipe above).
 1. GitHub adapter + envelope queue (no agents yet) — verify provenance on real events.
-2. **v1 intake is single-shot**: one isolated `claude -p --json-schema` call per
-   envelope that either proposes or doesn't; code validates the output and
-   attaches provenance. (Conversational intake + `propose` tool comes with the
-   Discord channel in step 4.)
+2. ✅ Intake: first single-shot triage, now a persistent locked-down session (see
+   "Intake agent").
 3. Approver + approved queue + terminal `approve/deny` — test hash binding.
 4. Discord channel for intake chat + approvals (needs the intake bot token).
 5. Executor watcher in Verity's session.

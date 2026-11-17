@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { customId, handleInteraction, renderCard, renderReviewModal } from "./approval";
-import { validateChat } from "./chat";
+import { validateTurn } from "./agent";
 import type { Config } from "./config";
 import { canonical, sha256 } from "./intake";
 import { Store } from "./store";
@@ -14,10 +14,11 @@ const cfg: Config = {
   ownerDiscordIds: new Set([OWNER]),
 };
 
-describe("validateChat", () => {
+describe("validateTurn", () => {
   test("accepts a plain reply and a proposal", () => {
-    expect(validateChat({ message: "hi!", kind: "none", summary: "" }).kind).toBe("none");
-    expect(validateChat({ message: "card coming", kind: "change_code", summary: "In owner/repo, fix the typo." }).summary).toContain("typo");
+    const op = { allowEmptyMessage: false };
+    expect(validateTurn({ message: "hi!", kind: "none", summary: "" }, op).kind).toBe("none");
+    expect(validateTurn({ message: "card coming", kind: "change_code", summary: "In owner/repo, fix the typo." }, op).summary).toContain("typo");
   });
   test("rejects malformed output", () => {
     for (const bad of [
@@ -29,8 +30,19 @@ describe("validateChat", () => {
       { message: "x", kind: "other", summary: "y".repeat(1501) },
       null,
     ]) {
-      expect(() => validateChat(bad)).toThrow();
+      expect(() => validateTurn(bad, { allowEmptyMessage: false })).toThrow();
     }
+  });
+});
+
+describe("event turns", () => {
+  test("may stay silent, but a proposal still needs a task", () => {
+    const ev = { allowEmptyMessage: true };
+    expect(validateTurn({ message: "", kind: "none", summary: "" }, ev).message).toBe("");
+    expect(() => validateTurn({ message: "", kind: "reply", summary: "" }, ev)).toThrow();
+  });
+  test("operator turns may not be silent", () => {
+    expect(() => validateTurn({ message: "  ", kind: "none", summary: "" }, { allowEmptyMessage: false })).toThrow();
   });
 });
 

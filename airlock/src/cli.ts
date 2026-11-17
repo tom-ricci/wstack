@@ -3,7 +3,7 @@
 import { loadConfig } from "./config";
 import { pollForever, pollOnce } from "./github-adapter";
 import { runBot } from "./bot";
-import { runIntake } from "./intake";
+import { processEvents } from "./agent";
 import { Store } from "./store";
 
 const USAGE = `usage: airlock <command>
@@ -11,7 +11,7 @@ const USAGE = `usage: airlock <command>
   poll-github [--loop]   poll GitHub notifications into envelopes
   envelopes [--all]      list envelopes (default: only new ones)
   show <id>              print one envelope as JSON
-  intake [--model M]     run the isolated intake on every new envelope
+  intake [--model M]     feed new GitHub envelopes to the intake session
   proposals [--all]      list proposals (default: only pending ones)
   proposal <id>          print one proposal's exact payload and hash
   approved               list approved items waiting for the executor
@@ -55,8 +55,8 @@ async function main(argv: string[]): Promise<number> {
     case "intake": {
       const i = rest.indexOf("--model");
       const model = i >= 0 ? rest[i + 1] : undefined;
-      const c = await runIntake(store, model);
-      console.log(`proposed: ${c.proposed}  ignored: ${c.ignored}  failed: ${c.failed}`);
+      const c = await processEvents(store, async (m) => console.log(`[intake → owner] ${m}`), model);
+      console.log(`proposed: ${c.proposed}  quiet: ${c.quiet}  failed: ${c.failed}`);
       return c.failed ? 1 : 0;
     }
     case "proposals": {
