@@ -5,7 +5,9 @@
 // Intents: DIRECT_MESSAGES only, for intake chat. Interactions arrive regardless.
 import { handleInteraction, renderCard, renderDecided } from "./approval";
 import { operatorTurn, processEvents } from "./agent";
-import type { Config } from "./config";
+import { type Config, stateDir } from "./config";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { botToken, DiscordError, Rest, runGateway } from "./discord";
 import { pollOnce } from "./github-adapter";
 import { hasIntakeToken, type ImageInput } from "./intake";
@@ -17,6 +19,21 @@ const log = (m: string) => console.error(`[bot] ${new Date().toISOString()} ${m}
 // DMs carry message content without the privileged Message Content intent.
 const INTENT_DIRECT_MESSAGES = 1 << 12;
 const LEASE_TTL_MS = 90_000;
+
+/**
+ * Tell the host that approved work is waiting. A systemd path unit on the host
+ * (nexus airlock.nix) watches this file and types a fixed "check the airlock
+ * queue" prompt into Verity's session. The file's content is never read by
+ * anything that reaches a model — only its change matters.
+ */
+export function signalWake(): void {
+  try {
+    writeFileSync(join(stateDir(), "wake"), `${new Date().toISOString()}\n`);
+    log("wake signalled");
+  } catch (e) {
+    log(`wake signal failed: ${e instanceof Error ? e.message : e}`);
+  }
+}
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const IMAGES_MAX = 4;
@@ -129,7 +146,10 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
       log(`interaction ${i.id} callback FAILED: ${body}`);
     }
     const pid = /^al:\w+:(p-[0-9a-f-]{36}):/.exec(i.data?.custom_id ?? "")?.[1];
-    if (pid) await refreshCard(pid);
+    if (pid) {
+      await refreshCard(pid);
+      if (store.proposal(pid)?.status === "approved") signalWake();
+    }
   }
 
   /** GitHub → envelopes → (isolated intake) → proposals → cards. */
@@ -216,6 +236,7 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     onDispatch: async (t, d) => {
       if (t === "READY") {
         botUserId = d.user?.id ?? null;
+        if (store.approvedQueue().length) signalWake(); // anything approved while we were down
         await pipeline();
       }
       if (t === "INTERACTION_CREATE") await onInteraction(d);
