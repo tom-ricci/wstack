@@ -88,6 +88,26 @@ export class Store {
       .run(key, value);
   }
 
+  // --- single-instance lease ---------------------------------------------
+  /**
+   * Take or renew a named lease. Succeeds if nobody holds it, it's ours, or the
+   * holder hasn't renewed within `ttlMs`. Works across containers sharing this
+   * database file (PIDs don't, which is why this isn't a PID file).
+   */
+  acquireLease(name: string, holder: string, ttlMs: number): boolean {
+    return this.db.transaction(() => {
+      const key = `lease:${name}`;
+      const cur = this.get(key);
+      const nowMs = Date.now();
+      if (cur) {
+        const { holder: h, at } = JSON.parse(cur) as { holder: string; at: number };
+        if (h !== holder && nowMs - at < ttlMs) return false;
+      }
+      this.set(key, JSON.stringify({ holder, at: nowMs }));
+      return true;
+    }).immediate();
+  }
+
   // --- envelopes ---------------------------------------------------------
   /** Insert an envelope; returns its id, or null if it was already stored. */
   addEnvelope(source: string, dedupeKey: string, provenance: object, content: object): string | null {

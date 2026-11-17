@@ -14,7 +14,25 @@ import type { ApprovalRow, Store } from "./store";
 const PIPELINE_MS = 60_000; // GitHub asks for >= 60 s between notification polls
 const log = (m: string) => console.error(`[bot] ${new Date().toISOString()} ${m}`);
 
+const LEASE_TTL_MS = 90_000;
+const LEASE_RENEW_MS = 30_000;
+
+export class AlreadyRunning extends Error {}
+
 export async function runBot(store: Store, cfg: Config): Promise<never> {
+  // Only one bot may run at a time: two gateway connections would post duplicate cards.
+  const holder = `${process.env.HOSTNAME ?? "host"}:${process.pid}:${crypto.randomUUID().slice(0, 8)}`;
+  if (!store.acquireLease("bot", holder, LEASE_TTL_MS)) {
+    throw new AlreadyRunning("another airlock bot holds the lease; not starting");
+  }
+  setInterval(() => {
+    if (!store.acquireLease("bot", holder, LEASE_TTL_MS)) {
+      log("lost the bot lease to another instance; exiting");
+      process.exit(3);
+    }
+  }, LEASE_RENEW_MS);
+  log(`holding bot lease as ${holder}`);
+
   const token = botToken();
   const rest = new Rest(token);
   const [owner, ...extra] = [...cfg.ownerDiscordIds];

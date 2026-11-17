@@ -152,6 +152,18 @@ describe("decisions", () => {
   });
 });
 
+describe("bot lease", () => {
+  test("only one holder at a time; stale lease can be taken over", () => {
+    expect(store.acquireLease("bot", "A", 90_000)).toBe(true);
+    expect(store.acquireLease("bot", "B", 90_000)).toBe(false);
+    expect(store.acquireLease("bot", "A", 90_000)).toBe(true); // renew
+    // make A's lease stale
+    store.set("lease:bot", JSON.stringify({ holder: "A", at: Date.now() - 91_000 }));
+    expect(store.acquireLease("bot", "B", 90_000)).toBe(true);
+    expect(store.acquireLease("bot", "A", 90_000)).toBe(false);
+  });
+});
+
 describe("rendering", () => {
   test("custom_ids and modal text fit Discord limits", () => {
     for (const a of ["review", "deny", "submit"] as const) expect(customId(a, proposal).length).toBeLessThanOrEqual(100);
