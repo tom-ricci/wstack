@@ -7,9 +7,11 @@
 import { handleInteraction, renderCard, renderDecided } from "./approval";
 import type { Config } from "./config";
 import { botToken, DiscordError, Rest, runGateway } from "./discord";
+import { pollOnce } from "./github-adapter";
+import { hasIntakeToken, runIntake } from "./intake";
 import type { ApprovalRow, Store } from "./store";
 
-const CARD_SCAN_MS = 15_000;
+const PIPELINE_MS = 60_000; // GitHub asks for >= 60 s between notification polls
 const log = (m: string) => console.error(`[bot] ${new Date().toISOString()} ${m}`);
 
 export async function runBot(store: Store, cfg: Config): Promise<never> {
@@ -78,13 +80,39 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     if (pid) await refreshCard(pid);
   }
 
-  setInterval(() => void postCards(), CARD_SCAN_MS);
+  /** GitHub → envelopes → (isolated intake) → proposals → cards. */
+  let pipelineBusy = false;
+  let warnedNoToken = false;
+  async function pipeline(): Promise<void> {
+    if (pipelineBusy) return;
+    pipelineBusy = true;
+    try {
+      const n = await pollOnce(store, cfg, (m) => log(`github: ${m}`));
+      if (n) log(`github: ${n} new envelope(s)`);
+      if (hasIntakeToken()) {
+        if (store.envelopes("new").length) {
+          const c = await runIntake(store, undefined, (m) => log(`intake: ${m}`));
+          log(`intake: proposed ${c.proposed}, ignored ${c.ignored}, failed ${c.failed}`);
+        }
+      } else if (!warnedNoToken) {
+        log("intake: no intake token yet; envelopes will wait (run `claude setup-token`)");
+        warnedNoToken = true;
+      }
+      await postCards();
+    } catch (e) {
+      log(`pipeline error: ${e instanceof Error ? e.message : e}`);
+    } finally {
+      pipelineBusy = false;
+    }
+  }
+
+  setInterval(() => void pipeline(), PIPELINE_MS);
   return runGateway({
     token,
     intents: 0,
     log: (m) => log(`gateway: ${m}`),
     onDispatch: async (t, d) => {
-      if (t === "READY") await postCards();
+      if (t === "READY") await pipeline();
       if (t === "INTERACTION_CREATE") await onInteraction(d);
     },
   });

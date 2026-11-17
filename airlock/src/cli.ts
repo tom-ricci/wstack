@@ -17,6 +17,8 @@ const USAGE = `usage: airlock <command>
   approved               list approved items waiting for the executor
   take <approval-id>     executor: claim one approved item (exactly once) and print it
   bot                    run the Airlock Discord bot (approval cards + buttons)
+  wait-approved          block until the approved queue is non-empty, print ids, exit
+                         (run in the background to wake the executor)
 
 There is intentionally no approve/deny command: decisions are only possible
 through a Discord interaction from an owner (see src/approval.ts).`;
@@ -83,6 +85,16 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       return 1; // runBot never returns normally
+    }
+    case "wait-approved": {
+      for (;;) {
+        const q = store.approvedQueue();
+        if (q.length) {
+          for (const a of q) console.log(a.id);
+          return 0;
+        }
+        await Bun.sleep(5000);
+      }
     }
     case "approved": {
       for (const a of store.approvedQueue()) {

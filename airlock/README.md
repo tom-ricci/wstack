@@ -11,8 +11,9 @@ A safe path from untrusted outside events to approved work. Design and threat mo
 | GitHub adapter (notifications → envelopes) | ✅ v1 |
 | Single-shot intake (envelope → typed proposal) | ✅ v1 |
 | Approval logic (owner-only, hash-bound, editable prompt; tested) | ✅ v1 |
-| Discord bot: cards, review modal, intake chat | next (needs intake bot token) |
-| Executor watcher | planned |
+| Discord bot: cards, review modal, GitHub+intake pipeline | ✅ v1 |
+| Intake chat in Discord | next |
+| Executor wake-up (`wait-approved`) | ✅ stopgap |
 
 ## Setup
 

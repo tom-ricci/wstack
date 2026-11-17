@@ -43,6 +43,15 @@ You have no tools, and your output is only a proposal: a human decides whether i
 
 /** Credentials for the intake. Production: a dedicated long-lived token from
  *  `claude setup-token`, stored outside the repo. Never the main credentials file. */
+export function hasIntakeToken(): boolean {
+  try {
+    intakeToken();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function intakeToken(): string {
   const file = join(configPath(), "..", "intake.token");
   if (existsSync(file)) return readFileSync(file, "utf8").trim();
