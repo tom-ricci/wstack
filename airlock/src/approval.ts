@@ -52,24 +52,37 @@ function fence(text: string): string {
   return "```\n" + text.replaceAll("```", "ˋˋˋ") + "\n```";
 }
 
+/** v1: GitHub-sourced. v2: intake chat (Discord). */
 interface Payload {
   version: number;
   envelope_id: string;
   kind: string;
   summary: string;
-  target: { source: string; repo: string; thread: { type: string; number: number | null }; url: string | null };
-  requested_by: { author_id: number | null; author_login: string | null; author_is_owner: boolean; edited: boolean };
+  target:
+    | { source: "gh"; repo: string; thread: { type: string; number: number | null }; url: string | null }
+    | { source: "discord"; channel_id: string; message_id: string; url: string };
+  requested_by:
+    | { author_id: number | null; author_login: string | null; author_is_owner: boolean; edited: boolean }
+    | { platform: "discord"; user_id: string; is_owner: boolean; edited: boolean };
+  context_envelopes?: string[];
 }
 
 /** Facts written by code from provenance — the trusted part of every view. */
 function facts(p: Payload): string {
   const rb = p.requested_by;
-  const where = `${p.target.repo} ${p.target.thread.type} #${p.target.thread.number}`;
-  return [
-    `**Proposal:** \`${p.kind}\``,
-    `**Where:** ${p.target.url ? `[${where}](${p.target.url})` : where}`,
-    `**Requested by:** ${rb.author_login ?? "unknown"} — ${rb.author_is_owner ? "✅ owner" : "⚠️ not owner"}${rb.edited ? " — ⚠️ comment was edited" : ""}`,
-  ].join("\n");
+  const owner = ("author_is_owner" in rb ? rb.author_is_owner : rb.is_owner) ? "✅ owner" : "⚠️ not owner";
+  const edited = rb.edited ? " — ⚠️ comment was edited" : "";
+  const lines = [`**Proposal:** \`${p.kind}\``];
+  if (p.target.source === "discord") {
+    lines.push(`**Where:** [intake chat](${p.target.url})`);
+    lines.push(`**Requested by:** you in intake chat — ${owner}${edited}`);
+  } else {
+    const where = `${p.target.repo} ${p.target.thread.type} #${p.target.thread.number}`;
+    lines.push(`**Where:** ${p.target.url ? `[${where}](${p.target.url})` : where}`);
+    lines.push(`**Requested by:** ${"author_login" in rb ? (rb.author_login ?? "unknown") : "unknown"} — ${owner}${edited}`);
+  }
+  if (p.context_envelopes?.length) lines.push(`**⚠️ Context included ${p.context_envelopes.length} outside message(s)**`);
+  return lines.join("\n");
 }
 
 /** The DM card posted for a new proposal (Components V2 message body). */
@@ -90,7 +103,9 @@ export function renderCard(proposal: ProposalRow) {
             components: [
               { type: C.Button, style: ButtonStyle.Primary, label: "Review", emoji: { name: "🔍" }, custom_id: customId("review", proposal) },
               { type: C.Button, style: ButtonStyle.Danger, label: "Deny", emoji: { name: "❌" }, custom_id: customId("deny", proposal) },
-              ...(p.target.url ? [{ type: C.Button, style: ButtonStyle.Link, label: "Open on GitHub", url: p.target.url }] : []),
+              ...(p.target.url && p.target.source !== "discord"
+                ? [{ type: C.Button, style: ButtonStyle.Link, label: "Open on GitHub", url: p.target.url }]
+                : []),
             ],
           },
         ],

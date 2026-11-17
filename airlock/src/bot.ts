@@ -2,9 +2,9 @@
 // handles button clicks / modal submits. All decisions go through
 // approval.handleInteraction — this file only moves bytes to and from Discord.
 //
-// Intents: 0. Interactions arrive regardless of intents. (DIRECT_MESSAGES gets
-// added when intake chat is built.)
+// Intents: DIRECT_MESSAGES only, for intake chat. Interactions arrive regardless.
 import { handleInteraction, renderCard, renderDecided } from "./approval";
+import { chatTurn } from "./chat";
 import type { Config } from "./config";
 import { botToken, DiscordError, Rest, runGateway } from "./discord";
 import { pollOnce } from "./github-adapter";
@@ -14,6 +14,8 @@ import type { ApprovalRow, Store } from "./store";
 const PIPELINE_MS = 60_000; // GitHub asks for >= 60 s between notification polls
 const log = (m: string) => console.error(`[bot] ${new Date().toISOString()} ${m}`);
 
+// DMs carry message content without the privileged Message Content intent.
+const INTENT_DIRECT_MESSAGES = 1 << 12;
 const LEASE_TTL_MS = 90_000;
 const LEASE_RENEW_MS = 30_000;
 
@@ -31,6 +33,13 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
       process.exit(3);
     }
   }, LEASE_RENEW_MS);
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      store.releaseLease("bot", holder);
+      log(`${sig}: released lease, exiting`);
+      process.exit(0);
+    });
+  }
   log(`holding bot lease as ${holder}`);
 
   const token = botToken();
@@ -124,14 +133,65 @@ export async function runBot(store: Store, cfg: Config): Promise<never> {
     }
   }
 
+  /** Intake chat: owner DMs only, one turn at a time per channel. Logs carry ids only. */
+  const chains = new Map<string, Promise<void>>();
+  let botUserId: string | null = null;
+  function onMessage(m: any): void {
+    if (m.guild_id) return; // DMs only
+    if (m.author?.bot || m.author?.id === botUserId) return;
+    if (!cfg.ownerDiscordIds.has(m.author?.id)) return; // silently ignore non-owners
+    if (typeof m.content !== "string" || !m.content.trim()) {
+      log(`chat message ${m.id} arrived with empty content (attachment-only, or missing intent?)`);
+      return;
+    }
+    const prev = chains.get(m.channel_id) ?? Promise.resolve();
+    const next = prev.then(() => chatOnce(m)).catch((e) => log(`chat ${m.id} failed: ${e instanceof Error ? e.message : e}`));
+    chains.set(m.channel_id, next);
+  }
+
+  async function chatOnce(m: any): Promise<void> {
+    if (!hasIntakeToken()) {
+      await rest.post(`/channels/${m.channel_id}/messages`, { content: "Intake isn't set up yet (no intake token).", allowed_mentions: { parse: [] } });
+      return;
+    }
+    const typing = setInterval(() => void rest.post(`/channels/${m.channel_id}/typing`).catch(() => {}), 8000);
+    void rest.post(`/channels/${m.channel_id}/typing`).catch(() => {});
+    try {
+      const { reply, proposalId } = await chatTurn(store, cfg, {
+        channelId: m.channel_id,
+        messageId: m.id,
+        authorId: m.author.id,
+        content: m.content,
+      });
+      await rest.post(`/channels/${m.channel_id}/messages`, {
+        content: reply,
+        allowed_mentions: { parse: [] },
+        message_reference: { message_id: m.id, fail_if_not_exists: false },
+      });
+      log(`chat ${m.id}: replied${proposalId ? `, proposal ${proposalId}` : ""}`);
+      if (proposalId) await postCards();
+    } catch (e) {
+      log(`chat ${m.id} turn error: ${e instanceof Error ? e.message : e}`);
+      await rest
+        .post(`/channels/${m.channel_id}/messages`, { content: "Sorry, intake hit an error on that one. Try again?", allowed_mentions: { parse: [] } })
+        .catch(() => {});
+    } finally {
+      clearInterval(typing);
+    }
+  }
+
   setInterval(() => void pipeline(), PIPELINE_MS);
   return runGateway({
     token,
-    intents: 0,
+    intents: INTENT_DIRECT_MESSAGES,
     log: (m) => log(`gateway: ${m}`),
     onDispatch: async (t, d) => {
-      if (t === "READY") await pipeline();
+      if (t === "READY") {
+        botUserId = d.user?.id ?? null;
+        await pipeline();
+      }
       if (t === "INTERACTION_CREATE") await onInteraction(d);
+      if (t === "MESSAGE_CREATE") onMessage(d);
     },
   });
 }

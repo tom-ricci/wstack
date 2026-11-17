@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS approvals (
   record_hash         TEXT NOT NULL,
   status              TEXT NOT NULL           -- queued | delivered | closed (deny)
 );
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id  TEXT NOT NULL,
+  role        TEXT NOT NULL,   -- owner | intake
+  content     TEXT NOT NULL,
+  message_id  TEXT,            -- Discord message id, when known
+  created_at  TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -108,15 +116,40 @@ export class Store {
     }).immediate();
   }
 
+  /** Release a lease we hold (clean shutdown), so the next instance can start at once. */
+  releaseLease(name: string, holder: string): void {
+    const key = `lease:${name}`;
+    const cur = this.get(key);
+    if (cur && (JSON.parse(cur) as { holder: string }).holder === holder) {
+      this.db.query("DELETE FROM kv WHERE key = ?").run(key);
+    }
+  }
+
+  // --- intake chat history -------------------------------------------------
+  addChatMessage(channelId: string, role: "owner" | "intake", content: string, messageId?: string): void {
+    this.db
+      .query("INSERT INTO chat_messages(channel_id, role, content, message_id, created_at) VALUES(?, ?, ?, ?, ?)")
+      .run(channelId, role, content, messageId ?? null, now());
+  }
+
+  /** The last `n` messages of a channel, oldest first. */
+  recentChat(channelId: string, n: number): { role: string; content: string; created_at: string }[] {
+    return this.db
+      .query<{ role: string; content: string; created_at: string }, [string, number]>(
+        "SELECT role, content, created_at FROM (SELECT * FROM chat_messages WHERE channel_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
+      )
+      .all(channelId, n);
+  }
+
   // --- envelopes ---------------------------------------------------------
   /** Insert an envelope; returns its id, or null if it was already stored. */
-  addEnvelope(source: string, dedupeKey: string, provenance: object, content: object): string | null {
+  addEnvelope(source: string, dedupeKey: string, provenance: object, content: object, status = "new"): string | null {
     const id = `${source}-${crypto.randomUUID()}`;
     const res = this.db
       .query(
-        "INSERT OR IGNORE INTO envelopes(id, source, dedupe_key, received_at, provenance, content) VALUES(?, ?, ?, ?, ?, ?)",
+        "INSERT OR IGNORE INTO envelopes(id, source, dedupe_key, received_at, provenance, content, status) VALUES(?, ?, ?, ?, ?, ?, ?)",
       )
-      .run(id, source, dedupeKey, now(), JSON.stringify(provenance), JSON.stringify(content));
+      .run(id, source, dedupeKey, now(), JSON.stringify(provenance), JSON.stringify(content), status);
     return res.changes > 0 ? id : null;
   }
 

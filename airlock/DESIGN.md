@@ -205,6 +205,26 @@ Proposal schema (v1, will grow):
   becomes visible immediately.
 - There is no `approve` CLI command and no exported helper taking a bare user ID.
 
+## Intake chat (v1, implemented in `src/chat.ts`)
+
+- The owner DMs the Airlock bot. Each turn is one isolated, toolless run (the same
+  `runIsolated` recipe as triage, with a hard timeout) returning
+  `{message, kind, summary}` under a JSON schema; code validates it strictly.
+- `kind != "none"` → code records the chat message as an envelope (`source:
+  discord`, status `chat`) and creates a **v2 proposal**: target = the chat message,
+  `requested_by` = the Discord user ID of that message, both from code. The card and
+  approval flow are unchanged; the card says "intake chat".
+- The summary must be a self-contained instruction: the executor gets only the
+  approved prompt, not the chat.
+- The bot handles DMs from owners only (others are ignored), one turn at a time per
+  channel, and logs ids only.
+- **Context rule:** in v1 the chat context contains only the owner's messages and the
+  intake's replies — **no envelope content from anyone else**. Otherwise a
+  stranger's text could shape a proposal whose card says "requested by owner"
+  (laundering). When chat is later allowed to discuss envelopes, the payload records
+  which envelopes were in the context (`context_envelopes`, always `[]` in v1) and
+  the card shows "⚠️ context included N outside message(s)".
+
 ## Hardening (planned — v1 is not agent-proof)
 
 Inside one container, every process runs as the same Unix user. Verity could, in

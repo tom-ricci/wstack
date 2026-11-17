@@ -98,15 +98,21 @@ function renderPrompt(env: Envelope): { prompt: string } {
   return { prompt: SYSTEM_PROMPT.replace("NONCE", nonce) + "\n\n" + prompt };
 }
 
-/** Run the isolated intake process for one envelope. */
-export async function decide(env: Envelope, model = "haiku"): Promise<Decision> {
+const RUN_TIMEOUT_MS = 120_000;
+
+/**
+ * The ONE place an isolated model process is started (DESIGN.md → "Isolation recipe").
+ * No tools, no MCP servers, empty HOME/config dir, minimal environment, a JSON schema
+ * for the output, and a hard timeout that kills the process. Returns the raw
+ * structured output — callers must validate it.
+ */
+export async function runIsolated(prompt: string, schema: object, model = "haiku"): Promise<unknown> {
   const sandbox = join(stateDir(), "intake-sandbox", crypto.randomUUID());
   const home = join(sandbox, "home");
   const cfgDir = join(sandbox, "cfg");
   mkdirSync(home, { recursive: true });
   mkdirSync(cfgDir, { recursive: true });
   try {
-    const { prompt } = renderPrompt(env);
     const proc = Bun.spawn(
       [
         "claude", "-p", prompt,
@@ -115,7 +121,7 @@ export async function decide(env: Envelope, model = "haiku"): Promise<Decision> 
         "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
         "--no-session-persistence",
         "--output-format", "json",
-        "--json-schema", JSON.stringify(DECISION_SCHEMA),
+        "--json-schema", JSON.stringify(schema),
       ],
       {
         cwd: home,
@@ -131,18 +137,29 @@ export async function decide(env: Envelope, model = "haiku"): Promise<Decision> 
         stderr: "pipe",
       },
     );
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      proc.kill("SIGKILL");
+    }, RUN_TIMEOUT_MS);
     const [out, err, code] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
       proc.exited,
-    ]);
+    ]).finally(() => clearTimeout(timer));
+    if (timedOut) throw new Error(`intake timed out after ${RUN_TIMEOUT_MS / 1000}s`);
     if (code !== 0) throw new Error(`intake exited ${code}: ${(err || out).slice(0, 300)}`);
     const result = JSON.parse(out);
     if (result.is_error) throw new Error(`intake error: ${String(result.result).slice(0, 300)}`);
-    return validateDecision(result.structured_output);
+    return result.structured_output;
   } finally {
     rmSync(sandbox, { recursive: true, force: true });
   }
+}
+
+/** Run the isolated intake process for one envelope. */
+export async function decide(env: Envelope, model = "haiku"): Promise<Decision> {
+  return validateDecision(await runIsolated(renderPrompt(env).prompt, DECISION_SCHEMA, model));
 }
 
 /** Canonical JSON (sorted keys) so the same proposal always hashes the same. */
@@ -160,7 +177,8 @@ export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex"
 /** Process every new envelope. Returns counts. */
 export async function runIntake(store: Store, model?: string, log = console.error) {
   const counts = { proposed: 0, ignored: 0, failed: 0 };
-  for (const env of store.envelopes("new")) {
+  // Only GitHub envelopes go through single-shot triage; chat envelopes are created already decided.
+  for (const env of store.envelopes("new").filter((e) => e.source === "gh")) {
     try {
       const d = await decide(env, model);
       if (d.kind === "none") {

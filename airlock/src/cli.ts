@@ -62,8 +62,11 @@ async function main(argv: string[]): Promise<number> {
     case "proposals": {
       for (const p of store.proposals(rest.includes("--all") ? null : "pending")) {
         const d = JSON.parse(p.payload);
-        const who = `${d.requested_by.author_login}${d.requested_by.author_is_owner ? " (OWNER)" : ""}${d.requested_by.edited ? " EDITED" : ""}`;
-        console.log(`${p.id}  ${p.status.padEnd(8)} ${d.kind.padEnd(11)} ${d.target.repo}#${d.target.thread.number}  ${who}`);
+        const rb = d.requested_by;
+        const owner = rb.author_is_owner ?? rb.is_owner;
+        const who = `${rb.author_login ?? `discord:${rb.user_id}`}${owner ? " (OWNER)" : ""}${rb.edited ? " EDITED" : ""}`;
+        const where = d.target.source === "discord" ? "intake-chat" : `${d.target.repo}#${d.target.thread.number}`;
+        console.log(`${p.id}  ${p.status.padEnd(8)} ${d.kind.padEnd(11)} ${where}  ${who}`);
         console.log(`    ${d.summary}`);
       }
       return 0;
