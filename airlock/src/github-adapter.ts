@@ -7,7 +7,7 @@ import { type Config, repoAllowed } from "./config";
 import * as gh from "./gh";
 import type { Store } from "./store";
 
-const AUTHOR = "author { login ... on User { databaseId } ... on Bot { databaseId } }";
+const AUTHOR = "author { __typename login ... on User { databaseId } ... on Bot { databaseId } }";
 const EDIT = "createdAt lastEditedAt includesCreatedEdit editor { login }";
 
 // One query covers every kind of node a notification can point at.
@@ -54,6 +54,11 @@ function threadNumber(subjectUrl: string | null | undefined): number | null {
  *  other people's comments, so an edited comment can't be trusted as its author's. */
 export function isEdited(node: any): boolean {
   return Boolean(node?.lastEditedAt || node?.includesCreatedEdit || node?.editor);
+}
+
+/** GitHub App / bot accounts: typename Bot, or the "[bot]" login suffix. */
+export function isAutomated(author: { __typename?: string; login?: string } | null | undefined): boolean {
+  return author?.__typename === "Bot" || Boolean(author?.login?.endsWith("[bot]"));
 }
 
 const markRead = (threadId: string) => gh.api(`notifications/threads/${threadId}`, { method: "PATCH" });
@@ -106,6 +111,13 @@ export async function pollOnce(store: Store, cfg: Config, log = console.error): 
     }
     const author = node.author ?? {};
     const authorId: number | null = author.databaseId ?? null;
+    // Automated accounts (CI, deploy previews, dependabot…) are never requests to Verity.
+    // Dropping them here means no adapter downstream has to recognize them.
+    if (isAutomated(author)) {
+      log(`skip ${repo} thread ${threadId}: automated author ${author.login}`);
+      await markRead(threadId);
+      continue;
+    }
     if (authorId === cfg.botUserId) {
       await markRead(threadId); // our own activity
       continue;
