@@ -1,0 +1,56 @@
+#!/usr/bin/env bun
+/**
+ * The Claude Code hook. It tells the record when the session starts and stops working, which is
+ * what the presence in Discord shows, and at the end of a turn it stops the agent from going
+ * idle while a message from a person still has no outcome.
+ *
+ * Wired to SessionStart, UserPromptSubmit and Stop (see hooks/hooks.json). It reads the hook's
+ * JSON on stdin and answers on stdout the way Claude Code's hooks expect.
+ */
+
+import { existsSync } from 'fs'
+import { join } from 'path'
+import { loadConfig } from './config.ts'
+import { excerpt, place } from './format.ts'
+import { Store } from './store.ts'
+
+type HookInput = { hook_event_name?: string; stop_hook_active?: boolean }
+
+async function main(): Promise<void> {
+  let input: HookInput = {}
+  try {
+    input = JSON.parse(await Bun.stdin.text()) as HookInput
+  } catch {}
+  const config = loadConfig()
+  const path = join(config.stateDir, 'record.sqlite')
+  if (!existsSync(path)) return
+  const store = new Store(path)
+  const now = Date.now()
+  const event = input.hook_event_name ?? process.argv[2] ?? ''
+  store.setFact('hook_seen', String(now))
+
+  if (event !== 'Stop') {
+    const state = event === 'UserPromptSubmit' ? 'working' : 'idle'
+    store.setFact('session', JSON.stringify({ state, at: now, hook: true }))
+    return
+  }
+
+  // the turn is ending. messages from people that were handed over and have no outcome yet,
+  // and that the agent has not been reminded of, are a reason to keep going once
+  const open = store.open().filter(r => (r.kind === 'admin' || r.kind === 'member') && r.nudges === 0)
+  if (open.length > 0 && !input.stop_hook_active) {
+    for (const row of open) store.countNudge(row.id)
+    const lines = open.map(
+      r => `- ${r.authorName} in ${place(store.channel(r.channelId))}: "${excerpt(r.content, 160)}" (chat_id ${r.channelId}, message_id ${r.id})`,
+    )
+    const reason =
+      `Before you stop: ${open.length === 1 ? 'this message from a person has' : 'these messages from people have'} no outcome on Discord yet.\n` +
+      lines.join('\n') +
+      '\nReply to each, or call mark with "done" or "no_reply_needed", so the sender can see it was handled. If you are still working on one, say so in a short reply.'
+    console.log(JSON.stringify({ decision: 'block', reason }))
+    return
+  }
+  store.setFact('session', JSON.stringify({ state: 'idle', at: now, hook: true }))
+}
+
+await main().catch(() => {})

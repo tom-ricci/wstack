@@ -1,0 +1,7 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts SessionStart" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts UserPromptSubmit" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts Stop" }] }]
+  }
+}

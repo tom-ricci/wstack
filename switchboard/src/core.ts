@@ -1,0 +1,694 @@
+/**
+ * The core: what happens to a message between the chat platform and the agent's session.
+ *
+ * Every message heard is recorded. Each one is classified (who sent it, who it was for), then
+ * either handed to the session, held a little so the agent sees what others answered first, or
+ * kept as context for the next delivery. A delivered message stays open until it has an outcome
+ * (a reply, or the agent marking it), and people see where it is from the reactions on it.
+ *
+ * Nothing here talks to Discord or to Claude Code directly: the transport and `emit` do, so the
+ * whole of it runs in tests with a fake transport and a clock that is moved by hand.
+ */
+
+import { join } from 'path'
+import type { Config } from './config.ts'
+import { attr, chunk, clock, contextLine, deliveryText, excerpt, place, roleWord, rowText } from './format.ts'
+import { idAfter, textOf, type Row, type Store } from './store.ts'
+import type {
+  Addressed, ChannelInfo, MessageState, Msg, Notification, Outcome, PermissionRequest, Presence,
+  Reaction, SenderKind, Transport,
+} from './types.ts'
+
+/** "yes abcde" / "no abcde": an answer to a permission prompt, as Claude Code's relay defines it. */
+export const PERMISSION_REPLY = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
+
+/** How long a conversation between two parties is taken to continue without naming anyone. */
+const CONTINUITY_MS = 10 * 60_000
+/** Most missed messages per channel delivered on their own after downtime; older ones become context. */
+const MISSED_DELIVERIES = 10
+/** How often the presence shown in the member list may change. */
+const PRESENCE_EVERY_MS = 20_000
+/** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
+const ASSUMED_WORK_MS = 90_000
+
+export type Session = { state: 'working' | 'idle'; at: number; hook: boolean }
+
+export type CoreOptions = {
+  config: Config
+  store: Store
+  transport: Transport
+  emit: (notification: Notification) => void
+  permissionAnswer?: (requestId: string, allow: boolean) => void
+  now?: () => number
+  log?: (line: string) => void
+}
+
+/** A simple stable hash, so every agent computes the same answering order for a message. */
+function hash(text: string): number {
+  let h = 2166136261
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return h >>> 0
+}
+
+export class Switchboard {
+  private config: Config
+  private store: Store
+  private transport: Transport
+  private emit: (notification: Notification) => void
+  private permissionAnswer: (requestId: string, allow: boolean) => void
+  private now: () => number
+  private log: (line: string) => void
+  private presence: { value: string; at: number } = { value: '', at: 0 }
+  private lastActivity = 0
+
+  constructor(options: CoreOptions) {
+    this.config = options.config
+    this.store = options.store
+    this.transport = options.transport
+    this.emit = options.emit
+    this.permissionAnswer = options.permissionAnswer ?? (() => {})
+    this.now = options.now ?? Date.now
+    this.log = options.log ?? (() => {})
+  }
+
+  private get selfId(): string {
+    return this.transport.me().id
+  }
+
+  // ---------------------------------------------------------------- starting up
+
+  /** Connects, then reads everything said while this agent was not listening. */
+  async start(): Promise<void> {
+    await this.transport.start({
+      onMessage: msg => void this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`)),
+      onEdit: msg => void this.onEdit(msg).catch(e => this.log(`edit ${msg.id} failed: ${e}`)),
+      onDelete: (channelId, messageId) => this.onDelete(channelId, messageId),
+      onReaction: reaction => void this.onReaction(reaction).catch(e => this.log(`reaction failed: ${e}`)),
+      onPermissionAnswer: (requestId, allow, userId) => {
+        if (this.config.admins.includes(userId)) this.permissionAnswer(requestId, allow)
+      },
+    })
+    // a DM with each person on the team exists from the start, so the agent can write first and
+    // so DMs sent while it was down are found when catching up
+    for (const userId of [...this.config.admins, ...this.config.members]) {
+      try {
+        const info = await this.transport.channel(await this.transport.openDm(userId))
+        if (info) this.store.saveChannel(info)
+      } catch (e) {
+        this.log(`no DM with ${userId}: ${e}`)
+      }
+    }
+    await this.catchUp()
+  }
+
+  /**
+   * For every channel listened in: fetch what came after the last message recorded, in order.
+   * A channel never seen before gets its recent history recorded without being delivered, so
+   * the first start does not replay old conversations at the agent.
+   */
+  async catchUp(): Promise<{ channels: number; missed: number }> {
+    let missed = 0
+    const channels = await this.transport.listChannels()
+    // the platform does not list DMs: the ones this agent has had are in its record
+    for (const dm of this.store.channels()) {
+      if (dm.kind === 'dm' && !channels.some(c => c.id === dm.id)) channels.push(dm)
+    }
+    for (const channel of channels) {
+      this.store.saveChannel(channel)
+      const last = this.store.lastSeen(channel.id)
+      try {
+        if (!last) {
+          const recent = await this.transport.history(channel.id, { limit: 30 })
+          for (const msg of recent) this.record(msg, 'recorded', null, false)
+          continue
+        }
+        const found: Msg[] = []
+        let after = last
+        while (found.length < this.config.timing.catchUpLimit) {
+          const page = await this.transport.history(channel.id, { after, limit: 100 })
+          if (page.length === 0) break
+          found.push(...page)
+          after = page[page.length - 1]!.id
+          if (page.length < 100) break
+        }
+        const fresh = found.filter(m => !this.store.has(m.id))
+        // only the newest few are delivered on their own; the rest are context for them
+        const own = fresh.filter(m => m.authorId !== this.selfId)
+        const keep = new Set(own.slice(-MISSED_DELIVERIES).map(m => m.id))
+        for (const msg of fresh) {
+          await this.onMessage(msg, { missed: true, contextOnly: !keep.has(msg.id) })
+          missed++
+        }
+      } catch (e) {
+        this.log(`catch-up of ${channel.id} failed: ${e}`)
+      }
+    }
+    this.log(`caught up: ${channels.length} channels, ${missed} missed messages`)
+    return { channels: channels.length, missed }
+  }
+
+  async stop(): Promise<void> {
+    await this.transport.stop()
+  }
+
+  // ---------------------------------------------------------------- classifying
+
+  kindOf(authorId: string, isBot: boolean): SenderKind {
+    if (authorId === this.selfId) return 'self'
+    if (this.config.agents.includes(authorId)) return 'agent'
+    if (isBot) return 'stranger'
+    if (this.config.admins.includes(authorId)) return 'admin'
+    if (this.config.members.includes(authorId)) return 'member'
+    return 'stranger'
+  }
+
+  addressedOf(msg: Msg, channel: ChannelInfo | null): Addressed {
+    if (channel?.kind === 'dm') return 'you'
+    if (msg.mentions.some(m => m.id === this.selfId)) return 'you'
+    let repliedTo = msg.replyToAuthorId
+    if (!repliedTo && msg.replyToId) repliedTo = this.store.get(msg.replyToId)?.authorId
+    if (repliedTo === this.selfId) return 'you'
+    if (msg.mentionEveryone) return 'everyone'
+    if (msg.mentionRoleIds.length > 0 && channel?.serverId) {
+      const mine = this.transport.me().roleIds(channel.serverId)
+      if (msg.mentionRoleIds.some(id => mine.includes(id))) return 'everyone'
+      return 'someone_else'
+    }
+    if (msg.mentions.some(m => m.id !== msg.authorId)) return 'someone_else'
+    if (repliedTo && repliedTo !== msg.authorId) return 'someone_else'
+    return 'nobody'
+  }
+
+  /**
+   * When a message names nobody, who it most likely continues talking to: the agents the same
+   * person addressed just before, or the agent that spoke last. Empty when there is no telling.
+   */
+  likelyFor(msg: Msg): string[] {
+    const recent = this.store.recent(msg.channelId, 12).filter(r => r.kind !== 'stranger' && r.id !== msg.id && r.createdAt <= msg.createdAt && idAfter(msg.id, r.id))
+    const last = recent[recent.length - 1]
+    if (!last || msg.createdAt - last.createdAt > CONTINUITY_MS) return []
+    const agents = [this.selfId, ...this.config.agents]
+    if (last.authorId === msg.authorId) {
+      const named = (JSON.parse(last.mentions) as { id: string }[]).map(m => m.id).filter(id => agents.includes(id))
+      if (named.length > 0) return named
+      if (last.replyToId) {
+        const target = this.store.get(last.replyToId)
+        if (target && agents.includes(target.authorId)) return [target.authorId]
+      }
+      return []
+    }
+    return agents.includes(last.authorId) ? [last.authorId] : []
+  }
+
+  /** This agent's place in the order agents answer a message nobody in particular was asked. */
+  rank(msg: Msg): number {
+    const likely = this.likelyFor(msg)
+    const others = [this.selfId, ...this.config.agents.filter(id => id !== this.selfId)]
+    const order = others
+      .map(id => ({ id, key: (likely.includes(id) ? 0 : 1) * 2 ** 33 + hash(msg.id + ':' + id) }))
+      .sort((a, b) => a.key - b.key)
+    return order.findIndex(o => o.id === this.selfId)
+  }
+
+  private record(msg: Msg, state: MessageState, dueAt: number | null, missed: boolean, channel?: ChannelInfo | null): Row | null {
+    if (this.store.has(msg.id)) return null
+    const info = channel === undefined ? this.store.channel(msg.channelId) : channel
+    const kind = this.kindOf(msg.authorId, msg.authorIsBot)
+    this.store.insert(msg, kind, this.addressedOf(msg, info), state, dueAt, missed)
+    this.store.sawMessage(msg.channelId, msg.id)
+    return this.store.get(msg.id)
+  }
+
+  private async channelOf(id: string): Promise<ChannelInfo | null> {
+    const known = this.store.channel(id)
+    if (known && known.name) return known
+    const info = await this.transport.channel(id)
+    if (info) this.store.saveChannel(info)
+    return info
+  }
+
+  // ---------------------------------------------------------------- hearing
+
+  async onMessage(msg: Msg, options: { missed?: boolean; contextOnly?: boolean } = {}): Promise<void> {
+    if (this.store.has(msg.id)) return
+    const channel = await this.channelOf(msg.channelId)
+    const kind = this.kindOf(msg.authorId, msg.authorIsBot)
+    const addressed = this.addressedOf(msg, channel)
+    const now = this.now()
+    const missed = options.missed ?? false
+
+    // an admin answering a permission prompt in words
+    const permission = PERMISSION_REPLY.exec(msg.content)
+    if (permission && kind === 'admin') {
+      this.record(msg, 'resolved', null, missed, channel)
+      if (!missed) this.permissionAnswer(permission[2]!.toLowerCase(), permission[1]!.toLowerCase().startsWith('y'))
+      return
+    }
+
+    let state: MessageState = 'recorded'
+    let dueAt: number | null = null
+    if (kind === 'self' || kind === 'stranger') {
+      state = 'recorded'
+    } else if (channel?.kind === 'dm' && kind === 'agent') {
+      state = 'recorded' // agents do not DM each other
+    } else if (addressed === 'someone_else' || options.contextOnly) {
+      state = addressed === 'you' ? 'queued' : 'context'
+      if (state === 'queued') dueAt = now
+    } else if (addressed === 'you') {
+      state = 'queued'
+      dueAt = now
+    } else {
+      // everyone, or nobody in particular. From a person it always reaches the agent. From a
+      // fellow agent it does only when it continues a conversation with this agent or calls on
+      // everyone, and not once agents have talked among themselves for too long; otherwise it
+      // waits as context for the next delivery, so one answer does not wake every agent
+      const fromAgent = kind === 'agent'
+      const forMe = addressed === 'everyone' || this.likelyFor(msg).includes(this.selfId)
+      const longRun = fromAgent && this.store.agentRun(msg.channelId) >= this.config.timing.maxAgentRun
+      if (fromAgent && (!forMe || longRun)) state = 'context'
+      else {
+        state = 'queued'
+        dueAt = missed ? now : now + this.rank(msg) * this.config.timing.staggerMs
+      }
+    }
+    this.record(msg, state, dueAt, missed, channel)
+    if (kind === 'self') {
+      // this agent spoke here by some other route than the reply tool: that is still an answer
+      const target = msg.replyToId ? this.store.get(msg.replyToId) : null
+      const settled = target ? (target.state === 'delivered' ? [target] : []) : this.store.open(msg.channelId).filter(r => r.createdAt <= msg.createdAt)
+      for (const row of settled) await this.settle(row, 'replied')
+    }
+    if (state === 'queued' && dueAt !== null && dueAt <= now) await this.tick()
+  }
+
+  async onEdit(msg: Msg): Promise<void> {
+    const row = this.store.get(msg.id)
+    if (!row) return this.onMessage(msg)
+    const text = textOf(msg)
+    if (text === row.content) return
+    const channel = await this.channelOf(msg.channelId)
+    const addressed = this.addressedOf(msg, channel)
+    this.store.updateContent(msg.id, text, msg.editedAt ?? this.now(), addressed)
+    if (row.kind === 'self' || row.kind === 'stranger') return
+    if (row.state === 'queued') return // not handed over yet: it will go out with the new text
+    if (row.state === 'context' || row.state === 'recorded') {
+      // an edit can turn a message into one for this agent
+      if (addressed === 'you' && row.addressed !== 'you') {
+        this.store.setState(msg.id, 'queued', this.now())
+        await this.tick()
+      }
+      return
+    }
+    // already handed over: tell the agent what it says now
+    const fresh = this.store.get(msg.id)!
+    this.emit({
+      content: `[Edited. It now reads:]\n${rowText(fresh, id => this.store.channel(id)?.name ?? null)}`,
+      meta: { ...this.metaOf(fresh, channel), edited: 'true', kind: 'edit' },
+    })
+    this.active()
+  }
+
+  onDelete(_channelId: string, messageId: string): void {
+    const row = this.store.get(messageId)
+    if (!row) return
+    this.store.markDeleted(messageId)
+    if (row.state === 'delivered' || row.state === 'queued') this.store.resolve(messageId, 'deleted', this.now())
+  }
+
+  /** A person reacting to one of this agent's messages is told to the agent; nothing else is. */
+  async onReaction(reaction: Reaction): Promise<void> {
+    if (reaction.userIsBot) return
+    const kind = this.kindOf(reaction.userId, false)
+    if (kind !== 'admin' && kind !== 'member') return
+    const row = this.store.get(reaction.messageId)
+    if (!row || row.kind !== 'self') return
+    const channel = await this.channelOf(reaction.channelId)
+    this.emit({
+      content: `${reaction.userName} reacted ${reaction.emoji} to your message: "${excerpt(row.content, 200)}"`,
+      meta: {
+        chat_id: reaction.channelId,
+        message_id: reaction.messageId,
+        kind: 'reaction',
+        sender: attr(reaction.userName, 60),
+        sender_role: roleWord(kind),
+        user_id: reaction.userId,
+        where: attr(place(channel), 120),
+      },
+    })
+    this.active()
+  }
+
+  // ---------------------------------------------------------------- handing over
+
+  private metaOf(row: Row, channel: ChannelInfo | null): Record<string, string> {
+    const meta: Record<string, string> = {
+      chat_id: row.channelId,
+      message_id: row.id,
+      sender: attr(row.authorName, 60),
+      sender_role: roleWord(row.kind),
+      user_id: row.authorId,
+      addressed: row.addressed,
+      where: attr(place(channel), 120),
+      ts: new Date(row.createdAt).toISOString(),
+    }
+    if (channel?.serverName) meta.server = attr(channel.serverName, 60)
+    if (row.replyToId) {
+      meta.reply_to_id = row.replyToId
+      const target = this.store.get(row.replyToId)
+      if (target) {
+        meta.reply_to_sender = target.kind === 'self' ? 'you' : attr(target.authorName, 60)
+        meta.reply_to_text = attr(target.content, 200)
+      }
+    }
+    const mentions = (JSON.parse(row.mentions) as { id: string; name: string }[]).map(m => (m.id === this.selfId ? 'you' : m.name))
+    if (mentions.length > 0) meta.mentions = attr(mentions.join(', '), 200)
+    const attachments = JSON.parse(row.attachments) as { name: string; type: string; size: number }[]
+    if (attachments.length > 0) {
+      meta.attachment_count = String(attachments.length)
+      meta.attachments = attr(attachments.map(a => `${a.name} (${a.type}, ${Math.ceil(a.size / 1024)}KB)`).join('; '), 400)
+    }
+    if (row.missed) meta.missed = 'true'
+    if (row.editedAt) meta.edited = 'true'
+    return meta
+  }
+
+  /**
+   * Hands every message whose time has come to the session, reminds the agent of messages from
+   * people left without an outcome, and keeps the presence current. Called on a timer and
+   * whenever something is due at once.
+   */
+  async tick(): Promise<void> {
+    const now = this.now()
+    for (const row of this.store.due(now)) {
+      // shown meanwhile as context of another delivery
+      const current = this.store.get(row.id)
+      if (!current || current.state !== 'queued') continue
+      await this.deliver(current)
+    }
+    this.remind(now)
+    await this.showPresence(now)
+  }
+
+  private async deliver(row: Row): Promise<void> {
+    const channel = await this.channelOf(row.channelId)
+    const name = (id: string) => this.store.channel(id)?.name ?? null
+    const limit = this.config.timing.contextLimit
+    const before = this.store.unshown(row.channelId, row.createdAt, limit).filter(r => r.state === 'context')
+    // what fellow agents said since: the reason a broadcast waits its turn
+    const after = this.store
+      .recent(row.channelId, 60)
+      .filter(r => r.createdAt > row.createdAt && r.id !== row.id && r.deleted === 0)
+      .filter(r => r.kind === 'agent' && r.addressed !== 'you' && (r.state === 'context' || r.state === 'queued'))
+      .slice(-limit)
+
+    const meta = this.metaOf(row, channel)
+    if (row.addressed === 'nobody' || row.addressed === 'everyone') {
+      const likely = this.likelyForRow(row)
+      if (likely) meta.likely_for = likely
+    }
+    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name), meta })
+    const now = this.now()
+    this.store.markDelivered(row.id, now)
+    for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'recorded')
+    const shown = [...before, row, ...after]
+    this.store.setShownThrough(row.channelId, Math.max(...shown.map(r => r.createdAt)))
+    this.active()
+
+    // agents' chatter needs no outcome; anything from a person, and anything said to this agent, does
+    const needsOutcome = row.kind === 'admin' || row.kind === 'member' || row.addressed === 'you'
+    if (!needsOutcome) this.store.resolve(row.id, 'no_reply_needed', now)
+    else if (row.kind !== 'agent') {
+      await this.signal(row, this.config.reactions.seen, true)
+      void this.transport.typing(row.channelId).catch(() => {})
+    }
+  }
+
+  private likelyForRow(row: Row): string | null {
+    const msg = { id: row.id, channelId: row.channelId, authorId: row.authorId, createdAt: row.createdAt } as Msg
+    const ids = this.likelyFor(msg)
+    if (ids.length === 0) return null
+    const names = ids.map(id => {
+      if (id === this.selfId) return 'you'
+      const known = this.store.recent(row.channelId, 40).find(r => r.authorId === id)
+      return known?.authorName ?? 'another agent'
+    })
+    return attr(names.join(', '), 120)
+  }
+
+  private async signal(row: Row, emoji: string, on: boolean): Promise<void> {
+    if (!emoji) return
+    try {
+      if (on) await this.transport.react(row.channelId, row.id, emoji)
+      else await this.transport.unreact(row.channelId, row.id, emoji)
+    } catch (e) {
+      this.log(`reaction on ${row.id} failed: ${e}`)
+    }
+  }
+
+  private remind(now: number): void {
+    const session = this.session(now)
+    if (session.state === 'working') return
+    for (const row of this.store.open()) {
+      if (row.kind !== 'admin' && row.kind !== 'member') continue
+      if (row.nudges > 0 || !row.deliveredAt || now - row.deliveredAt < this.config.timing.nudgeAfterMs) continue
+      this.store.countNudge(row.id)
+      const minutes = Math.round((now - row.deliveredAt) / 60_000)
+      this.emit({
+        content:
+          `[Reminder] This message from ${row.authorName} has had no outcome for ${minutes} minutes:\n` +
+          `"${excerpt(row.content, 300)}"\n` +
+          `Reply to it, or call mark with message_id ${row.id} (done, or no_reply_needed) so they can see it was handled.`,
+        meta: { ...this.metaOf(row, this.store.channel(row.channelId)), kind: 'reminder' },
+      })
+      this.active()
+    }
+  }
+
+  // ---------------------------------------------------------------- the session
+
+  /** Notes that the session was just given something to do, or did something. */
+  private active(): void {
+    this.lastActivity = this.now()
+    const known = this.readSession()
+    if (!known || known.state !== 'working') this.store.setFact('session', JSON.stringify({ state: 'working', at: this.lastActivity, hook: false }))
+  }
+
+  private readSession(): Session | null {
+    const raw = this.store.getFact('session')
+    if (!raw) return null
+    try {
+      return JSON.parse(raw) as Session
+    } catch {
+      return null
+    }
+  }
+
+  /** Whether the agent is working, from what the hook last reported, else from recent activity. */
+  session(now: number): Session {
+    const hookSeen = this.store.getFact('hook_seen') !== null
+    const known = this.readSession()
+    if (known && hookSeen) return known
+    const at = Math.max(known?.at ?? 0, this.lastActivity)
+    return { state: now - at < ASSUMED_WORK_MS ? 'working' : 'idle', at, hook: false }
+  }
+
+  private async showPresence(now: number): Promise<void> {
+    const session = this.session(now)
+    const waiting = this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member').length
+    let presence: Presence
+    if (session.state === 'working') presence = { status: 'dnd', text: waiting > 1 ? `Working · ${waiting} messages open` : 'Working' }
+    else if (waiting > 0) presence = { status: 'idle', text: `${waiting} message${waiting === 1 ? '' : 's'} open` }
+    else presence = { status: 'online', text: 'Available' }
+    const value = `${presence.status}|${presence.text}`
+    if (value === this.presence.value || now - this.presence.at < PRESENCE_EVERY_MS) return
+    this.presence = { value, at: now }
+    try {
+      await this.transport.setPresence(presence)
+    } catch (e) {
+      this.log(`presence failed: ${e}`)
+    }
+  }
+
+  // ---------------------------------------------------------------- what the agent can do
+
+  /** Whether the agent may send to a chat: a channel it listens in, or a DM with someone on the team. */
+  private async allowed(chatId: string): Promise<ChannelInfo> {
+    const channel = await this.channelOf(chatId)
+    if (!channel) throw new Error(`chat ${chatId} is not one this agent listens in`)
+    if (channel.kind === 'dm') {
+      const user = channel.dmUserId ?? ''
+      if (!this.config.admins.includes(user) && !this.config.members.includes(user)) {
+        throw new Error('DMs are only for people on the team')
+      }
+    }
+    return channel
+  }
+
+  private async settle(row: Row, outcome: Outcome): Promise<void> {
+    if (row.state !== 'delivered') return
+    this.store.resolve(row.id, outcome, this.now())
+    if (row.kind === 'agent') return
+    await this.signal(row, this.config.reactions.seen, false)
+    if (outcome === 'done') await this.signal(row, this.config.reactions.done, true)
+    if (outcome === 'no_reply_needed') await this.signal(row, this.config.reactions.noted, true)
+  }
+
+  /**
+   * Sends text to a chat. A reply to a named message settles that message; a plain message
+   * settles everything open in the chat, since the agent has now spoken there.
+   */
+  async reply(chatId: string, text: string, replyTo?: string, files: string[] = []): Promise<string> {
+    await this.allowed(chatId)
+    if (!text.trim() && files.length === 0) throw new Error('nothing to send')
+    for (const file of files) {
+      if (file.startsWith(this.config.stateDir) && !file.startsWith(join(this.config.stateDir, 'inbox'))) {
+        throw new Error(`refusing to send harness state: ${file}`)
+      }
+    }
+    const parts = chunk(text)
+    const ids: string[] = []
+    for (let i = 0; i < parts.length; i++) {
+      ids.push(
+        await this.transport.send(chatId, {
+          text: parts[i]!,
+          replyTo: i === 0 ? replyTo : undefined,
+          files: i === 0 ? files : undefined,
+        }),
+      )
+    }
+    this.active()
+    const target = replyTo ? this.store.get(replyTo) : null
+    const settled = target && target.state === 'delivered' ? [target] : target ? [] : this.store.open(chatId)
+    for (const row of settled) await this.settle(row, 'replied')
+    const left = this.store.open(chatId).length
+    const sent = ids.length === 1 ? `sent (id: ${ids[0]})` : `sent ${ids.length} parts (ids: ${ids.join(', ')})`
+    return left > 0 ? `${sent}. ${left} other message${left === 1 ? '' : 's'} in this chat still open.` : sent
+  }
+
+  /** Gives messages an outcome without a reply, so the people who sent them can see it. */
+  async mark(chatId: string, outcome: 'done' | 'no_reply_needed', messageId?: string): Promise<string> {
+    const rows = messageId ? [this.store.get(messageId)].filter((r): r is Row => r !== null) : this.store.open(chatId)
+    const open = rows.filter(r => r.state === 'delivered')
+    if (open.length === 0) return messageId ? `message ${messageId} has no open outcome to set` : 'nothing open in this chat'
+    for (const row of open) await this.settle(row, outcome)
+    this.active()
+    return `marked ${open.length} message${open.length === 1 ? '' : 's'} ${outcome}`
+  }
+
+  async react(chatId: string, messageId: string, emoji: string): Promise<string> {
+    await this.allowed(chatId)
+    await this.transport.react(chatId, messageId, emoji)
+    return 'reacted'
+  }
+
+  async editMessage(chatId: string, messageId: string, text: string): Promise<string> {
+    await this.allowed(chatId)
+    await this.transport.edit(chatId, messageId, text)
+    return `edited (id: ${messageId})`
+  }
+
+  /** Reads a chat's history from Discord, with who replied to what and the names behind the ids. */
+  async fetchMessages(chatId: string, query: { limit?: number; before?: string; after?: string; around?: string }): Promise<string> {
+    const channel = await this.allowed(chatId)
+    const limit = Math.max(1, Math.min(query.limit ?? 20, 100))
+    const messages = await this.transport.history(chatId, { ...query, limit })
+    if (messages.length === 0) return '(no messages)'
+    const byId = new Map(messages.map(m => [m.id, m]))
+    const lines = messages.map(m => {
+      const kind = this.kindOf(m.authorId, m.authorIsBot)
+      const who = kind === 'self' ? 'you' : `${m.authorName} (${roleWord(kind)})`
+      let reply = ''
+      if (m.replyToId) {
+        const target = byId.get(m.replyToId)
+        const name = m.replyToAuthorName ?? target?.authorName
+        reply = ` ↩ ${name ? name + ': ' : ''}"${excerpt(m.replyToText ?? target?.content ?? '…', 60)}"`
+      }
+      const names = m.mentions.reduce((text, x) => text.replaceAll(`<@${x.id}>`, `@${x.name}`), textOf(m))
+      const attachments = m.attachments.length > 0 ? ` +${m.attachments.length}att` : ''
+      const edited = m.editedAt ? ' (edited)' : ''
+      return `[${new Date(m.createdAt).toISOString()}] ${who}${reply}: ${names.replace(/[\r\n]+/g, ' ⏎ ')}${edited}  (id: ${m.id}${attachments})`
+    })
+    const first = messages[0]!.id
+    const lastId = messages[messages.length - 1]!.id
+    lines.push(`(${place(channel)}; older: before=${first}; newer: after=${lastId})`)
+    return lines.join('\n')
+  }
+
+  /** Searches the record this agent has kept, which Discord itself does not let a bot do. */
+  searchMessages(text: string, chatId?: string, limit = 20): string {
+    const rows = this.store.search(text, chatId, Math.max(1, Math.min(limit, 50)))
+    if (rows.length === 0) return `(nothing in the record matches "${text}")`
+    const name = (id: string) => this.store.channel(id)?.name ?? null
+    return rows
+      .map(r => `[${new Date(r.createdAt).toISOString()}] ${place(this.store.channel(r.channelId))} ${contextLine(r, this.selfId, name).slice(6)}  (id: ${r.id}, chat: ${r.channelId})`)
+      .join('\n')
+  }
+
+  /** What is open, what is waiting its turn, and where this agent listens. */
+  async status(): Promise<string> {
+    const now = this.now()
+    const open = this.store.open()
+    const lines: string[] = []
+    const session = this.session(now)
+    lines.push(`Session: ${session.state}${session.hook ? '' : ' (estimated: no hook is reporting)'}`)
+    lines.push(open.length === 0 ? 'Open messages: none' : `Open messages: ${open.length}`)
+    for (const row of open) {
+      const age = Math.round((now - (row.deliveredAt ?? now)) / 60_000)
+      lines.push(`  ${row.authorName} in ${place(this.store.channel(row.channelId))}, ${age} min ago: "${excerpt(row.content, 100)}" (id: ${row.id}, chat: ${row.channelId})`)
+    }
+    const queued = this.store.due(Number.MAX_SAFE_INTEGER)
+    if (queued.length > 0) lines.push(`Waiting their turn: ${queued.length}`)
+    const channels = this.store.channels().filter(c => c.name)
+    lines.push(`Listening in ${channels.length} chats:`)
+    for (const c of channels.slice(0, 60)) lines.push(`  ${place(c)} (${c.kind}, chat: ${c.id})`)
+    return lines.join('\n')
+  }
+
+  async createThread(chatId: string, name: string, messageId?: string): Promise<string> {
+    await this.allowed(chatId)
+    const id = await this.transport.createThread(chatId, name, messageId)
+    const info = await this.transport.channel(id)
+    if (info) this.store.saveChannel(info)
+    return `thread created (chat: ${id}). Reply there with that chat id.`
+  }
+
+  async createForumPost(chatId: string, title: string, text: string, tags: string[] = []): Promise<string> {
+    await this.allowed(chatId)
+    const id = await this.transport.createForumPost(chatId, title, chunk(text)[0] ?? '', tags)
+    const info = await this.transport.channel(id)
+    if (info) this.store.saveChannel(info)
+    return `forum post created (chat: ${id}). Reply there with that chat id.`
+  }
+
+  /** Opens a DM with someone on the team, so the agent can start a private conversation. */
+  async openDm(userId: string): Promise<string> {
+    if (!this.config.admins.includes(userId) && !this.config.members.includes(userId)) {
+      throw new Error('DMs are only for people on the team')
+    }
+    const id = await this.transport.openDm(userId)
+    const info = await this.transport.channel(id)
+    if (info) this.store.saveChannel(info)
+    return `DM open (chat: ${id}). Send with reply.`
+  }
+
+  async download(chatId: string, messageId: string): Promise<string> {
+    await this.allowed(chatId)
+    const paths = await this.transport.download(chatId, messageId, join(this.config.stateDir, 'inbox'))
+    return paths.length === 0 ? 'message has no attachments' : `downloaded ${paths.length} attachment(s):\n${paths.map(p => '  ' + p).join('\n')}`
+  }
+
+  /** Passes a permission prompt on to the admins, who alone may answer it. */
+  async askPermission(request: PermissionRequest): Promise<void> {
+    await this.transport.askPermission(this.config.admins, request)
+  }
+
+  /** What the Stop hook asks: messages from people still open, as a reason not to stop yet. */
+  openForPeople(): Row[] {
+    return this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member')
+  }
+}
+
+export { clock, idAfter }

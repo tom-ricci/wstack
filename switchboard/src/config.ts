@@ -1,0 +1,154 @@
+/**
+ * Configuration. One JSON file (see config.example.json), found through SWITCHBOARD_CONFIG or
+ * at ~/.config/switchboard/config.json. Secrets and ids live there, never in this repo.
+ *
+ * With no such file, the configuration is derived from the stock Discord channel plugin's state
+ * (~/.claude/channels/discord: the token in .env, the admins and channels in access.json), so
+ * switchboard can take the stock plugin's place without anything being rewritten.
+ */
+
+import { existsSync, readFileSync } from 'fs'
+import { homedir } from 'os'
+import { join } from 'path'
+
+export type Timing = {
+  /** How long a broadcast waits per place in the answering order, so later agents see earlier answers. */
+  staggerMs: number
+  /** How long a message from a person may sit without an outcome before the agent is reminded. */
+  nudgeAfterMs: number
+  /** After this many agent messages in a row with no person speaking, unaddressed agent messages become context only. */
+  maxAgentRun: number
+  /** Most messages fetched per channel when catching up after downtime. */
+  catchUpLimit: number
+  /** Most earlier messages shown as context with one delivery. */
+  contextLimit: number
+}
+
+export type Reactions = {
+  /** Handed to the agent's session. Empty string turns a signal off. */
+  seen: string
+  /** The agent replied, or did what was asked. */
+  done: string
+  /** The agent read it and has nothing to add. */
+  noted: string
+}
+
+export type Config = {
+  token: string
+  /** Where the message record, downloads and session state are kept. */
+  stateDir: string
+  /** User ids of the administrative identity. */
+  admins: string[]
+  /** User ids of other people on the team. */
+  members: string[]
+  /** User ids of fellow agents' bots. */
+  agents: string[]
+  /** Server ids: every channel this bot can see there is listened in. */
+  servers: string[]
+  /** Channel ids listened in, with their threads and forum posts. */
+  channels: string[]
+  timing: Timing
+  reactions: Reactions
+}
+
+export const DEFAULT_TIMING: Timing = {
+  staggerMs: 12_000,
+  nudgeAfterMs: 5 * 60_000,
+  maxAgentRun: 40,
+  catchUpLimit: 300,
+  contextLimit: 15,
+}
+
+export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
+
+function readJson(path: string): unknown {
+  return JSON.parse(readFileSync(path, 'utf8'))
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+function envFile(path: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  try {
+    for (const line of readFileSync(path, 'utf8').split('\n')) {
+      const m = line.match(/^(\w+)=(.*)$/)
+      if (m) out[m[1]!] = m[2]!
+    }
+  } catch {}
+  return out
+}
+
+/** The configuration, from a switchboard config file. */
+function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
+  const raw = readJson(path) as Record<string, unknown>
+  const stateDir = (raw.stateDir as string | undefined) ?? join(homedir(), '.local', 'state', 'switchboard')
+  const token = env.DISCORD_BOT_TOKEN ?? (raw.token as string | undefined) ?? ''
+  return {
+    token,
+    stateDir,
+    admins: strings(raw.admins),
+    members: strings(raw.members),
+    agents: strings(raw.agents),
+    servers: strings(raw.servers),
+    channels: strings(raw.channels),
+    timing: { ...DEFAULT_TIMING, ...((raw.timing as Partial<Timing> | undefined) ?? {}) },
+    reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
+  }
+}
+
+/**
+ * The configuration, from the stock plugin's state directory. Its access.json lists who may DM
+ * (the admins) and, per channel, who is heard: those who are not admins are fellow agents, unless
+ * SWITCHBOARD_AGENTS_FILE names a JSON list of the agents' bot ids.
+ */
+function fromStockPlugin(dir: string, env: NodeJS.ProcessEnv): Config {
+  const access = (existsSync(join(dir, 'access.json')) ? readJson(join(dir, 'access.json')) : {}) as {
+    allowFrom?: unknown
+    groups?: Record<string, { allowFrom?: unknown }>
+  }
+  const admins = strings(access.allowFrom)
+  const channels = Object.keys(access.groups ?? {})
+  const heard = new Set<string>()
+  for (const group of Object.values(access.groups ?? {})) for (const id of strings(group.allowFrom)) heard.add(id)
+
+  let agents: string[]
+  const agentsFile = env.SWITCHBOARD_AGENTS_FILE
+  if (agentsFile && existsSync(agentsFile)) agents = strings(readJson(agentsFile))
+  else agents = [...heard].filter(id => !admins.includes(id))
+
+  return {
+    token: env.DISCORD_BOT_TOKEN ?? envFile(join(dir, '.env')).DISCORD_BOT_TOKEN ?? '',
+    stateDir: join(dir, 'switchboard'),
+    admins,
+    members: [...heard].filter(id => !admins.includes(id) && !agents.includes(id)),
+    agents,
+    servers: [],
+    channels,
+    timing: DEFAULT_TIMING,
+    reactions: DEFAULT_REACTIONS,
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const explicit = env.SWITCHBOARD_CONFIG
+  const standard = join(homedir(), '.config', 'switchboard', 'config.json')
+  let config: Config
+  if (explicit) config = fromFile(explicit, env)
+  else if (existsSync(standard)) config = fromFile(standard, env)
+  else config = fromStockPlugin(env.DISCORD_STATE_DIR ?? join(homedir(), '.claude', 'channels', 'discord'), env)
+  if (env.SWITCHBOARD_STATE_DIR) config.stateDir = env.SWITCHBOARD_STATE_DIR
+  return config
+}
+
+/** What is wrong with a configuration, in words, or nothing. */
+export function configProblems(config: Config): string[] {
+  const problems: string[] = []
+  if (!config.token) problems.push('no bot token (DISCORD_BOT_TOKEN, or "token" in the config file)')
+  if (config.admins.length === 0) problems.push('no admins: nobody could reach the agent or approve anything')
+  if (config.channels.length === 0 && config.servers.length === 0) {
+    problems.push('no servers or channels: the agent would only hear DMs')
+  }
+  return problems
+}
