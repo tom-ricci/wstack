@@ -83,11 +83,15 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
   delivered, resolved.
 - **Catch-up at every start**: for each chat, fetch what came after the last recorded id, up to
   300 messages. The newest 10 per chat are delivered (marked `missed`), older ones become
-  context for them. A chat seen for the first time has its last 30 messages recorded, not
-  delivered, so a new agent is not handed old conversations.
+  context for them. If more than 300 were missed, the middle is skipped and the newest are
+  read. A chat seen for the first time has its last 30 messages recorded, not delivered, so a
+  new agent is not handed old conversations; but a thread or forum post opened while the agent
+  was down is treated as missed.
+- **Catch-up also runs after a reconnect** that could not resume, and live messages are held
+  back while it runs so they cannot move a chat's read position past what was missed.
 - **Delivery into the session is still unacknowledged.** Claude Code gives no receipt. What
-  covers the gap: an open message from a person brings a reminder after 5 minutes, and with the
-  hook installed the agent cannot end a turn with one it has seen and not settled.
+  covers the gap: an open message from a person brings a reminder after 5 minutes, again after
+  10 and 20, then no more; and with the hook installed the agent cannot end a turn with one it has seen and not settled.
 - The record is never pruned yet.
 
 ### One bot process per agent, or a shared router?
@@ -169,14 +173,30 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 
 | Tested | How |
 | --- | --- |
-| Classification, turn-taking, context blocks, outcomes, reminders, presence, catch-up, edits, deletes, reactions, permission answers, DMs, long-run guard, message splitting | 25 unit tests against an in-memory server, with several agents sharing it |
+| Classification, turn-taking, context blocks, outcomes, reminders, presence, catch-up, edits, deletes, reactions, permission answers, DMs, long-run guard, upload refusal, forged labels, message splitting | 34 unit tests against an in-memory server, with several agents sharing it |
 | The whole path with a real Claude Code session: delivery, the instructions, `reply`, `mark`, the Stop hook, reactions and presence | One scripted run |
 | Connecting to Discord, listing channels and forum posts, recording, catch-up through the history API | Shadow mode on a live server, read-only |
+| A real DM from a person, and the agent answering by another route: delivered, 👀 set, then cleared when the answer appeared | Shadow mode on a live server, overnight |
+| Creating a thread, sending, replying, reacting and removing a reaction, editing, typing, paged history, presence, opening a DM | A scripted check against a live server, in a thread of its own |
 
 | Not tested | Why it matters |
 | --- | --- |
-| Sending, reacting, presence, forum posts, DMs and permission prompts against real Discord | Only the read paths have run live. The write paths type-check against discord.js and nothing more. |
+| Forum posts with tags, attachments in both directions, and permission prompts against real Discord | These type-check against discord.js and nothing more. |
 | A real restart of a real session | Catch-up is tested, but not together with Claude Code's own `--continue`. |
 | Several real agents at once | Turn-taking is tested with fakes only. |
 | Loading as a plugin | Only the bare-server route was run. |
+| Whether Claude Code escapes a closing channel tag inside message text | The harness defuses such text itself, but what Claude Code does with it was not checked. |
+| A session that ends a turn without the Stop hook firing | It is treated as still working for up to two hours, during which reminders are held back. |
 | Rate limits, large servers, long outages | Nothing bounds reaction or history calls beyond what discord.js queues. |
+
+## Review
+
+An independent review of the first commit found fifteen defects, all in places the first tests
+did not reach. They are fixed, with a test each where a test was possible: catch-up being
+skipped when a message arrived during start, a crash on replies to half-cached messages,
+catch-up stopping early or keeping the wrong end, new threads taken for old history, edits of
+old messages delivered as new, forwards read as replies, context dropped around a broadcast,
+replies settling messages they did not answer, strangers' text reaching the agent through reply
+attributes and history, a weak check on uploads, reminders that stopped after one, a double
+delivery under concurrent ticks, ordinary words taken for permission answers, and text that
+could imitate the harness's own labels.

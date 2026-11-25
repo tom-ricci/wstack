@@ -49,7 +49,7 @@ async function main(): Promise<void> {
     .filter(r => (r.kind === 'admin' || r.kind === 'member') && r.nudges === 0)
     .filter(r => (r.deliveredAt ?? 0) <= turnStart + 2000)
   if (open.length > 0 && !input.stop_hook_active) {
-    for (const row of open) store.countNudge(row.id)
+    for (const row of open) store.countNudge(row.id, now)
     const lines = open.map(
       r => `- ${r.authorName} in ${place(store.channel(r.channelId))}: "${excerpt(r.content, 160)}" (chat_id ${r.channelId}, message_id ${r.id})`,
     )

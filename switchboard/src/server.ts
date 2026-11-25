@@ -251,6 +251,14 @@ process.stdin.on('close', shutdown)
 process.on('SIGTERM', shutdown)
 process.on('SIGINT', shutdown)
 
+// wait until Claude Code has finished setting the connection up: a message handed over before
+// that could be dropped, and it would already be marked as delivered
+await new Promise<void>(resolve => {
+  if (mcp.getClientCapabilities()) return resolve()
+  mcp.oninitialized = () => resolve()
+  setTimeout(resolve, 10_000)
+})
+
 core
   .start()
   .then(() => {

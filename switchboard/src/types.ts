@@ -69,6 +69,8 @@ export type Msg = {
   attachments: Attachment[]
   /** Text recovered from things that are not plain content: forwards, embeds, polls. */
   extra?: string
+  /** A notice from the platform itself (a pin, a join), not something anyone said. */
+  system?: boolean
 }
 
 export type Reaction = {
@@ -100,6 +102,8 @@ export type TransportHandlers = {
   onDelete(channelId: string, messageId: string): void
   onReaction(reaction: Reaction): void
   onPermissionAnswer(requestId: string, allow: boolean, userId: string): void
+  /** The connection was lost and made anew, so messages may have been missed in between. */
+  onReconnect?(): void
 }
 
 /** Everything the core needs from the chat platform. */

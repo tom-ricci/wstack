@@ -31,13 +31,17 @@ export type Row = {
   /** Arrived while this agent was not listening, found when catching up. */
   missed: number
   nudges: number
+  /** When the agent was last reminded of it. */
+  nudgedAt: number | null
+  /** Shown to the session as context of another delivery. */
+  shown: number
   deleted: number
 }
 
 const COLUMNS = `id, channel_id AS channelId, author_id AS authorId, author_name AS authorName, kind,
   addressed, content, created_at AS createdAt, edited_at AS editedAt, reply_to_id AS replyToId,
   mentions, attachments, state, due_at AS dueAt, delivered_at AS deliveredAt, outcome,
-  outcome_at AS outcomeAt, missed, nudges, deleted`
+  outcome_at AS outcomeAt, missed, nudges, nudged_at AS nudgedAt, shown, deleted`
 
 /** Snowflake ids are numbers too long for a JS number: compare by length, then text. */
 export function idAfter(a: string, b: string): boolean {
@@ -58,7 +62,7 @@ export class Store {
         edited_at INTEGER, reply_to_id TEXT, mentions TEXT NOT NULL DEFAULT '[]',
         attachments TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL, due_at INTEGER, delivered_at INTEGER,
         outcome TEXT, outcome_at INTEGER, missed INTEGER NOT NULL DEFAULT 0, nudges INTEGER NOT NULL DEFAULT 0,
-        deleted INTEGER NOT NULL DEFAULT 0
+        deleted INTEGER NOT NULL DEFAULT 0, nudged_at INTEGER, shown INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS messages_channel ON messages (channel_id, created_at);
       CREATE INDEX IF NOT EXISTS messages_state ON messages (state);
@@ -67,6 +71,12 @@ export class Store {
       );
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
+    // records made before these columns existed
+    for (const column of ['nudged_at INTEGER', 'shown INTEGER NOT NULL DEFAULT 0']) {
+      try {
+        this.db.exec(`ALTER TABLE messages ADD COLUMN ${column}`)
+      } catch {}
+    }
   }
 
   close(): void {
@@ -117,8 +127,8 @@ export class Store {
     this.db.query('UPDATE messages SET deleted = 1 WHERE id = ?').run(id)
   }
 
-  countNudge(id: string): void {
-    this.db.query('UPDATE messages SET nudges = nudges + 1 WHERE id = ?').run(id)
+  countNudge(id: string, at: number): void {
+    this.db.query('UPDATE messages SET nudges = nudges + 1, nudged_at = ? WHERE id = ?').run(at, id)
   }
 
   /** Queued messages whose time has come, oldest first. */
@@ -138,18 +148,27 @@ export class Store {
   }
 
   /**
-   * Messages in a channel the session has not been shown yet (context, or still queued for
-   * later), newer than what was last shown and older than `before`, oldest first.
+   * Context the session has not been shown yet: messages of this chat kept as context, plus,
+   * after the given message, fellow agents' messages still waiting their turn. Oldest first,
+   * split into what came before the message and what came after it.
    */
-  unshown(channelId: string, before: number, limit: number): Row[] {
-    const through = this.shownThrough(channelId)
+  around(row: Row, limit: number): { before: Row[]; after: Row[] } {
     const rows = this.db
       .query(
-        `SELECT ${COLUMNS} FROM messages WHERE channel_id = ? AND created_at > ? AND created_at < ? AND deleted = 0
-           AND kind != 'stranger' AND state IN ('context', 'queued', 'recorded') ORDER BY created_at DESC, id DESC LIMIT ?`,
+        `SELECT ${COLUMNS} FROM messages WHERE channel_id = ? AND id != ? AND deleted = 0 AND shown = 0
+           AND kind != 'stranger' AND kind != 'self'
+           AND (state = 'context' OR (state = 'queued' AND kind = 'agent' AND addressed != 'you'))
+         ORDER BY created_at DESC, id DESC LIMIT 400`,
       )
-      .all(channelId, through, before, limit) as Row[]
-    return rows.reverse()
+      .all(row.channelId, row.id) as Row[]
+    const isBefore = (r: Row) => r.createdAt < row.createdAt || (r.createdAt === row.createdAt && idAfter(row.id, r.id))
+    const before = rows.filter(r => isBefore(r) && r.state === 'context').slice(0, limit).reverse()
+    const after = rows.filter(r => !isBefore(r)).reverse().slice(-limit)
+    return { before, after }
+  }
+
+  markShown(ids: string[]): void {
+    for (const id of ids) this.db.query('UPDATE messages SET shown = 1 WHERE id = ?').run(id)
   }
 
   /** The last messages of a channel from the record, oldest first. */
@@ -212,15 +231,6 @@ export class Store {
     this.db
       .query(`INSERT INTO channels (id, info, last_seen_id) VALUES (?, '{}', ?) ON CONFLICT (id) DO UPDATE SET last_seen_id = excluded.last_seen_id`)
       .run(channelId, messageId)
-  }
-
-  shownThrough(channelId: string): number {
-    const row = this.db.query('SELECT shown_through FROM channels WHERE id = ?').get(channelId) as { shown_through: number } | null
-    return row?.shown_through ?? 0
-  }
-
-  setShownThrough(channelId: string, createdAt: number): void {
-    this.db.query('UPDATE channels SET shown_through = MAX(shown_through, ?) WHERE id = ?').run(createdAt, channelId)
   }
 
   // small facts

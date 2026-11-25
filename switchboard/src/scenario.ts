@@ -43,6 +43,7 @@ export function loadScenario(path: string, stateDir: string) {
     channels: file.channels.filter(c => c.kind !== 'dm').map(c => c.id),
     timing: { ...DEFAULT_TIMING, ...(file.timing ?? {}) },
     reactions: DEFAULT_REACTIONS,
+    protectedPaths: [],
   }
   const transport = new FakeTransport(server, server.users.get(file.self)!)
 

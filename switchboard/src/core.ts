@@ -10,9 +10,11 @@
  * whole of it runs in tests with a fake transport and a clock that is moved by hand.
  */
 
-import { join } from 'path'
+import { realpathSync } from 'fs'
+import { homedir } from 'os'
+import { join, sep } from 'path'
 import type { Config } from './config.ts'
-import { attr, chunk, clock, contextLine, deliveryText, excerpt, place, roleWord, rowText } from './format.ts'
+import { attr, bodyText, chunk, clock, contextLine, deliveryText, excerpt, place, roleWord } from './format.ts'
 import { idAfter, textOf, type Row, type Store } from './store.ts'
 import type {
   Addressed, ChannelInfo, MessageState, Msg, Notification, Outcome, PermissionRequest, Presence,
@@ -28,6 +30,10 @@ const CONTINUITY_MS = 10 * 60_000
 const MISSED_DELIVERIES = 10
 /** How often the presence shown in the member list may change. */
 const PRESENCE_EVERY_MS = 20_000
+/** A reminder is repeated this many times at most, each after twice the wait of the one before. */
+const MAX_NUDGES = 3
+/** A session reported as working for longer than this without any sign of life is taken to have ended without saying so. */
+const STALE_WORK_MS = 2 * 60 * 60_000
 /** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
 const ASSUMED_WORK_MS = 90_000
 
@@ -63,6 +69,12 @@ export class Switchboard {
   private log: (line: string) => void
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
+  /** While catching up, live messages wait here so they cannot move a chat's read position past what was missed. */
+  private held: Msg[] | null = null
+  private ticking: Promise<void> = Promise.resolve()
+  private sending = 0
+  private sentIds = new Set<string>()
+  private pendingPermissions = new Set<string>()
 
   constructor(options: CoreOptions) {
     this.config = options.config
@@ -82,13 +94,20 @@ export class Switchboard {
 
   /** Connects, then reads everything said while this agent was not listening. */
   async start(): Promise<void> {
+    this.held = []
     await this.transport.start({
-      onMessage: msg => void this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`)),
+      onMessage: msg => {
+        if (this.held) this.held.push(msg)
+        else void this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`))
+      },
+      onReconnect: () => void this.reconnected().catch(e => this.log(`catch-up after reconnect failed: ${e}`)),
       onEdit: msg => void this.onEdit(msg).catch(e => this.log(`edit ${msg.id} failed: ${e}`)),
       onDelete: (channelId, messageId) => this.onDelete(channelId, messageId),
       onReaction: reaction => void this.onReaction(reaction).catch(e => this.log(`reaction failed: ${e}`)),
       onPermissionAnswer: (requestId, allow, userId) => {
-        if (this.config.admins.includes(userId)) this.permissionAnswer(requestId, allow)
+        if (!this.config.admins.includes(userId)) return
+        this.pendingPermissions.delete(requestId.toLowerCase())
+        this.permissionAnswer(requestId, allow)
       },
     })
     // a DM with each person on the team exists from the start, so the agent can write first and
@@ -102,6 +121,35 @@ export class Switchboard {
       }
     }
     await this.catchUp()
+    await this.release()
+  }
+
+  /** Handles the live messages that arrived during a catch-up. */
+  private async release(): Promise<void> {
+    const held = this.held ?? []
+    this.held = null
+    for (const msg of held) await this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`))
+  }
+
+  /** The connection was made anew: whatever was said in between has to be fetched. */
+  private async reconnected(): Promise<void> {
+    if (this.held) return
+    this.held = []
+    this.presence = { value: '', at: 0 }
+    try {
+      await this.catchUp()
+    } finally {
+      await this.release()
+    }
+  }
+
+  /** Whether a missed message would be handed to the session on its own, not just kept as context. */
+  private wouldDeliver(msg: Msg, channel: ChannelInfo | null): boolean {
+    if (msg.system) return false
+    const kind = this.kindOf(msg.authorId, msg.authorIsBot)
+    const addressed = this.addressedOf(msg, channel)
+    if (kind === 'admin' || kind === 'member') return addressed !== 'someone_else'
+    return kind === 'agent' && addressed === 'you' && channel?.kind !== 'dm'
   }
 
   /**
@@ -116,28 +164,43 @@ export class Switchboard {
     for (const dm of this.store.channels()) {
       if (dm.kind === 'dm' && !channels.some(c => c.id === dm.id)) channels.push(dm)
     }
+    // when this agent was last known to be running: anything newer in a chat it has no record
+    // of (a thread or forum post opened while it was down) was missed, not old history
+    const aliveAt = Number(this.store.getFact('alive_at') ?? 0)
     for (const channel of channels) {
       this.store.saveChannel(channel)
       const last = this.store.lastSeen(channel.id)
       try {
+        let fresh: Msg[]
         if (!last) {
           const recent = await this.transport.history(channel.id, { limit: 30 })
-          for (const msg of recent) this.record(msg, 'recorded', null, false)
-          continue
+          const old = aliveAt === 0 ? recent : recent.filter(m => m.createdAt <= aliveAt)
+          for (const msg of old) this.record(msg, 'recorded', null, false)
+          fresh = recent.filter(m => !old.includes(m))
+        } else {
+          const found: Msg[] = []
+          let after = last
+          let more = true
+          while (more && found.length < this.config.timing.catchUpLimit) {
+            const page = await this.transport.history(channel.id, { after, limit: 100 })
+            if (page.length === 0) break
+            found.push(...page)
+            after = page[page.length - 1]!.id
+            more = page.length >= 100
+          }
+          if (more) {
+            // too much was missed to read it all: skip to the newest, which matters most
+            const newest = await this.transport.history(channel.id, { limit: 100 })
+            const have = new Set(found.map(m => m.id))
+            const skipped = newest.filter(m => !have.has(m.id) && idAfter(m.id, after))
+            if (skipped.length > 0) this.log(`catch-up of ${channel.id}: more than ${found.length} missed, older ones in the middle were skipped`)
+            found.push(...skipped)
+          }
+          fresh = found.filter(m => !this.store.has(m.id))
         }
-        const found: Msg[] = []
-        let after = last
-        while (found.length < this.config.timing.catchUpLimit) {
-          const page = await this.transport.history(channel.id, { after, limit: 100 })
-          if (page.length === 0) break
-          found.push(...page)
-          after = page[page.length - 1]!.id
-          if (page.length < 100) break
-        }
-        const fresh = found.filter(m => !this.store.has(m.id))
         // only the newest few are delivered on their own; the rest are context for them
-        const own = fresh.filter(m => m.authorId !== this.selfId)
-        const keep = new Set(own.slice(-MISSED_DELIVERIES).map(m => m.id))
+        const deliverable = fresh.filter(m => this.wouldDeliver(m, channel))
+        const keep = new Set(deliverable.slice(-MISSED_DELIVERIES).map(m => m.id))
         for (const msg of fresh) {
           await this.onMessage(msg, { missed: true, contextOnly: !keep.has(msg.id) })
           missed++
@@ -240,11 +303,18 @@ export class Switchboard {
     const now = this.now()
     const missed = options.missed ?? false
 
-    // an admin answering a permission prompt in words
+    if (msg.system) {
+      this.record(msg, 'recorded', null, missed, channel)
+      return
+    }
+
+    // an admin answering, in words, a permission prompt that is actually waiting
     const permission = PERMISSION_REPLY.exec(msg.content)
-    if (permission && kind === 'admin') {
+    if (permission && kind === 'admin' && this.pendingPermissions.has(permission[2]!.toLowerCase())) {
+      const requestId = permission[2]!.toLowerCase()
+      this.pendingPermissions.delete(requestId)
       this.record(msg, 'resolved', null, missed, channel)
-      if (!missed) this.permissionAnswer(permission[2]!.toLowerCase(), permission[1]!.toLowerCase().startsWith('y'))
+      this.permissionAnswer(requestId, permission[1]!.toLowerCase().startsWith('y'))
       return
     }
 
@@ -275,10 +345,12 @@ export class Switchboard {
       }
     }
     this.record(msg, state, dueAt, missed, channel)
-    if (kind === 'self') {
+    if (kind === 'self' && this.sending === 0 && !this.sentIds.has(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
       const target = msg.replyToId ? this.store.get(msg.replyToId) : null
-      const settled = target ? (target.state === 'delivered' ? [target] : []) : this.store.open(msg.channelId).filter(r => r.createdAt <= msg.createdAt)
+      const settled = msg.replyToId
+        ? target?.state === 'delivered' ? [target] : []
+        : this.store.open(msg.channelId).filter(r => r.createdAt <= msg.createdAt)
       for (const row of settled) await this.settle(row, 'replied')
     }
     if (state === 'queued' && dueAt !== null && dueAt <= now) await this.tick()
@@ -286,7 +358,16 @@ export class Switchboard {
 
   async onEdit(msg: Msg): Promise<void> {
     const row = this.store.get(msg.id)
-    if (!row) return this.onMessage(msg)
+    if (!row) {
+      // an edit to something never recorded: new only if it is newer than what this chat has
+      // been read up to, otherwise an old message that should not be handed over now
+      const last = this.store.lastSeen(msg.channelId)
+      if (last && !idAfter(msg.id, last)) {
+        this.record(msg, 'recorded', null, false)
+        return
+      }
+      return this.onMessage(msg)
+    }
     const text = textOf(msg)
     if (text === row.content) return
     const channel = await this.channelOf(msg.channelId)
@@ -305,7 +386,7 @@ export class Switchboard {
     // already handed over: tell the agent what it says now
     const fresh = this.store.get(msg.id)!
     this.emit({
-      content: `[Edited. It now reads:]\n${rowText(fresh, id => this.store.channel(id)?.name ?? null)}`,
+      content: `[Edited. It now reads:]\n${bodyText(fresh, id => this.store.channel(id)?.name ?? null)}`,
       meta: { ...this.metaOf(fresh, channel), edited: 'true', kind: 'edit' },
     })
     this.active()
@@ -358,7 +439,7 @@ export class Switchboard {
     if (row.replyToId) {
       meta.reply_to_id = row.replyToId
       const target = this.store.get(row.replyToId)
-      if (target) {
+      if (target && target.kind !== 'stranger') {
         meta.reply_to_sender = target.kind === 'self' ? 'you' : attr(target.authorName, 60)
         meta.reply_to_text = attr(target.content, 200)
       }
@@ -380,8 +461,15 @@ export class Switchboard {
    * people left without an outcome, and keeps the presence current. Called on a timer and
    * whenever something is due at once.
    */
-  async tick(): Promise<void> {
+  tick(): Promise<void> {
+    // one at a time: two ticks at once could hand the same message over twice
+    this.ticking = this.ticking.then(() => this.tickOnce()).catch(e => this.log(`tick failed: ${e}`))
+    return this.ticking
+  }
+
+  private async tickOnce(): Promise<void> {
     const now = this.now()
+    if (now - Number(this.store.getFact('alive_at') ?? 0) > 5000) this.store.setFact('alive_at', String(now))
     for (const row of this.store.due(now)) {
       // shown meanwhile as context of another delivery
       const current = this.store.get(row.id)
@@ -395,14 +483,9 @@ export class Switchboard {
   private async deliver(row: Row): Promise<void> {
     const channel = await this.channelOf(row.channelId)
     const name = (id: string) => this.store.channel(id)?.name ?? null
-    const limit = this.config.timing.contextLimit
-    const before = this.store.unshown(row.channelId, row.createdAt, limit).filter(r => r.state === 'context')
-    // what fellow agents said since: the reason a broadcast waits its turn
-    const after = this.store
-      .recent(row.channelId, 60)
-      .filter(r => r.createdAt > row.createdAt && r.id !== row.id && r.deleted === 0)
-      .filter(r => r.kind === 'agent' && r.addressed !== 'you' && (r.state === 'context' || r.state === 'queued'))
-      .slice(-limit)
+    // what was said around it that the session has not seen. what fellow agents said since is
+    // the reason a broadcast waits its turn
+    const { before, after } = this.store.around(row, this.config.timing.contextLimit)
 
     const meta = this.metaOf(row, channel)
     if (row.addressed === 'nobody' || row.addressed === 'everyone') {
@@ -412,9 +495,8 @@ export class Switchboard {
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name), meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
-    for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'recorded')
-    const shown = [...before, row, ...after]
-    this.store.setShownThrough(row.channelId, Math.max(...shown.map(r => r.createdAt)))
+    for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
+    this.store.markShown([...before, ...after].map(r => r.id))
     this.active()
 
     // agents' chatter needs no outcome; anything from a person, and anything said to this agent, does
@@ -453,8 +535,11 @@ export class Switchboard {
     if (session.state === 'working') return
     for (const row of this.store.open()) {
       if (row.kind !== 'admin' && row.kind !== 'member') continue
-      if (row.nudges > 0 || !row.deliveredAt || now - row.deliveredAt < this.config.timing.nudgeAfterMs) continue
-      this.store.countNudge(row.id)
+      // again after twice as long each time, and then no more
+      if (row.nudges >= MAX_NUDGES || !row.deliveredAt) continue
+      const wait = this.config.timing.nudgeAfterMs * 2 ** row.nudges
+      if (now - Math.max(row.deliveredAt, row.nudgedAt ?? 0) < wait) continue
+      this.store.countNudge(row.id, now)
       const minutes = Math.round((now - row.deliveredAt) / 60_000)
       this.emit({
         content:
@@ -490,7 +575,10 @@ export class Switchboard {
   session(now: number): Session {
     const hookSeen = this.store.getFact('hook_seen') !== null
     const known = this.readSession()
-    if (known && hookSeen) return known
+    if (known && hookSeen) {
+      const stale = known.state === 'working' && now - Math.max(known.at, this.lastActivity) > STALE_WORK_MS
+      return stale ? { state: 'idle', at: known.at, hook: true } : known
+    }
     const at = Math.max(known?.at ?? 0, this.lastActivity)
     return { state: now - at < ASSUMED_WORK_MS ? 'working' : 'idle', at, hook: false }
   }
@@ -527,6 +615,47 @@ export class Switchboard {
     return channel
   }
 
+  /** Sends through the transport, remembering the message as this agent's own tool-sent one. */
+  private async send(chatId: string, options: { text: string; replyTo?: string; files?: string[] }): Promise<string> {
+    this.sending++
+    try {
+      const id = await this.transport.send(chatId, options)
+      this.sentIds.add(id)
+      if (this.sentIds.size > 500) this.sentIds.delete(this.sentIds.values().next().value!)
+      return id
+    } finally {
+      this.sending--
+    }
+  }
+
+  /** When the turn the session is in began, if a hook is reporting turns; otherwise unknown. */
+  private turnStart(): number | null {
+    if (this.store.getFact('hook_seen') === null) return null
+    const known = this.readSession()
+    return known?.state === 'working' ? known.at : null
+  }
+
+  /** Refuses to upload the harness's own state or anything that holds the bot's token. */
+  private sendable(file: string): void {
+    let real: string
+    try {
+      real = realpathSync(file)
+    } catch {
+      throw new Error(`no such file: ${file}`)
+    }
+    const within = (dir: string) => {
+      try {
+        const base = realpathSync(dir)
+        return real === base || real.startsWith(base + sep)
+      } catch {
+        return false
+      }
+    }
+    const inbox = within(join(this.config.stateDir, 'inbox'))
+    const guarded = [this.config.stateDir, join(homedir(), '.config', 'switchboard'), join(homedir(), '.claude', 'channels'), ...this.config.protectedPaths]
+    if (!inbox && guarded.some(within)) throw new Error(`refusing to send harness state or credentials: ${file}`)
+  }
+
   private async settle(row: Row, outcome: Outcome): Promise<void> {
     if (row.state !== 'delivered') return
     this.store.resolve(row.id, outcome, this.now())
@@ -543,25 +672,22 @@ export class Switchboard {
   async reply(chatId: string, text: string, replyTo?: string, files: string[] = []): Promise<string> {
     await this.allowed(chatId)
     if (!text.trim() && files.length === 0) throw new Error('nothing to send')
-    for (const file of files) {
-      if (file.startsWith(this.config.stateDir) && !file.startsWith(join(this.config.stateDir, 'inbox'))) {
-        throw new Error(`refusing to send harness state: ${file}`)
-      }
-    }
+    for (const file of files) this.sendable(file)
     const parts = chunk(text)
     const ids: string[] = []
     for (let i = 0; i < parts.length; i++) {
       ids.push(
-        await this.transport.send(chatId, {
-          text: parts[i]!,
-          replyTo: i === 0 ? replyTo : undefined,
-          files: i === 0 ? files : undefined,
-        }),
+        await this.send(chatId, { text: parts[i]!, replyTo: i === 0 ? replyTo : undefined, files: i === 0 ? files : undefined }),
       )
     }
     this.active()
+    // a reply to a named message settles that one; a plain message settles what the agent had
+    // in front of it in this chat, not what arrived while it was busy and it has not read yet
     const target = replyTo ? this.store.get(replyTo) : null
-    const settled = target && target.state === 'delivered' ? [target] : target ? [] : this.store.open(chatId)
+    const seenBy = this.turnStart()
+    const settled = replyTo
+      ? target?.state === 'delivered' ? [target] : []
+      : this.store.open(chatId).filter(r => seenBy === null || (r.deliveredAt ?? 0) <= seenBy + 2000)
     for (const row of settled) await this.settle(row, 'replied')
     const left = this.store.open(chatId).length
     const sent = ids.length === 1 ? `sent (id: ${ids[0]})` : `sent ${ids.length} parts (ids: ${ids.join(', ')})`
@@ -600,8 +726,13 @@ export class Switchboard {
     const lines = messages.map(m => {
       const kind = this.kindOf(m.authorId, m.authorIsBot)
       const who = kind === 'self' ? 'you' : `${m.authorName} (${roleWord(kind)})`
+      if (kind === 'stranger') {
+        return `[${new Date(m.createdAt).toISOString()}] (someone outside the team; text withheld)  (id: ${m.id})`
+      }
       let reply = ''
-      if (m.replyToId) {
+      const targetIsStranger = m.replyToAuthorId ? this.kindOf(m.replyToAuthorId, false) === 'stranger' : false
+      if (m.replyToId && targetIsStranger) reply = ' ↩ someone outside the team'
+      else if (m.replyToId) {
         const target = byId.get(m.replyToId)
         const name = m.replyToAuthorName ?? target?.authorName
         reply = ` ↩ ${name ? name + ': ' : ''}"${excerpt(m.replyToText ?? target?.content ?? '…', 60)}"`
@@ -657,9 +788,11 @@ export class Switchboard {
 
   async createForumPost(chatId: string, title: string, text: string, tags: string[] = []): Promise<string> {
     await this.allowed(chatId)
-    const id = await this.transport.createForumPost(chatId, title, chunk(text)[0] ?? '', tags)
+    const parts = chunk(text)
+    const id = await this.transport.createForumPost(chatId, title, parts[0] ?? '', tags)
     const info = await this.transport.channel(id)
     if (info) this.store.saveChannel(info)
+    for (const part of parts.slice(1)) await this.send(id, { text: part })
     return `forum post created (chat: ${id}). Reply there with that chat id.`
   }
 
@@ -682,6 +815,7 @@ export class Switchboard {
 
   /** Passes a permission prompt on to the admins, who alone may answer it. */
   async askPermission(request: PermissionRequest): Promise<void> {
+    this.pendingPermissions.add(request.requestId.toLowerCase())
     await this.transport.askPermission(this.config.admins, request)
   }
 

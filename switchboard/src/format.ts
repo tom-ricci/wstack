@@ -60,6 +60,22 @@ export function rowText(row: Row, channelName: (id: string) => string | null): s
   return readable(row.content, mentionsOf(row), channelName)
 }
 
+/**
+ * Text written by someone else, made safe to sit next to the harness's own labels: a line that
+ * starts like one of those labels, or text that looks like the tag a delivery is wrapped in,
+ * could otherwise pass for something the harness said.
+ */
+export function neutral(text: string): string {
+  return text
+    .replace(/^(\s*)\[(?=Earlier in |The message\]|Said in |Edited\.|Reminder\])/gm, '$1［')
+    .replace(/<(\/?)channel/gi, '‹$1channel')
+}
+
+/** A message's own text, as handed to the session. */
+export function bodyText(row: Row, channelName: (id: string) => string | null): string {
+  return neutral(rowText(row, channelName))
+}
+
 /** One line of context: who said what to whom, and when. */
 export function contextLine(row: Row, selfId: string, channelName: (id: string) => string | null): string {
   const to = mentionsOf(row)
@@ -67,7 +83,7 @@ export function contextLine(row: Row, selfId: string, channelName: (id: string) 
     .map(m => (m.id === selfId ? 'you' : m.name))
   const arrow = to.length > 0 ? ` → ${to.join(', ')}` : ''
   const who = row.kind === 'self' ? 'You' : `${row.authorName} (${roleWord(row.kind)})`
-  return `${clock(row.createdAt)} ${who}${arrow}: ${excerpt(rowText(row, channelName), 600)}`
+  return `${clock(row.createdAt)} ${who}${arrow}: ${neutral(excerpt(rowText(row, channelName), 600))}`
 }
 
 /**
@@ -82,7 +98,7 @@ export function deliveryText(
   selfId: string,
   channelName: (id: string) => string | null,
 ): string {
-  const text = rowText(row, channelName) || '(no text)'
+  const text = bodyText(row, channelName) || '(no text)'
   if (before.length === 0 && after.length === 0) return text
   const parts: string[] = []
   const where = place(channel)

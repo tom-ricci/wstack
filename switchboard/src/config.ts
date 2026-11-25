@@ -49,6 +49,8 @@ export type Config = {
   channels: string[]
   timing: Timing
   reactions: Reactions
+  /** Files and directories the agent must never upload: wherever the token was read from. */
+  protectedPaths: string[]
 }
 
 export const DEFAULT_TIMING: Timing = {
@@ -95,6 +97,7 @@ function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     channels: strings(raw.channels),
     timing: { ...DEFAULT_TIMING, ...((raw.timing as Partial<Timing> | undefined) ?? {}) },
     reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
+    protectedPaths: [path],
   }
 }
 
@@ -128,6 +131,7 @@ function fromStockPlugin(dir: string, env: NodeJS.ProcessEnv): Config {
     channels,
     timing: DEFAULT_TIMING,
     reactions: DEFAULT_REACTIONS,
+    protectedPaths: [dir],
   }
 }
 

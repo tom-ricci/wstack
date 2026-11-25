@@ -5,7 +5,7 @@
 
 import {
   ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Client, GatewayIntentBits,
-  Partials, Routes,
+  MessageReferenceType, Partials, Routes,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { mkdirSync, statSync, writeFileSync } from 'fs'
@@ -170,8 +170,12 @@ export class DiscordTransport implements Transport {
     if (message.poll) extras.push(`[Poll] ${message.poll.question.text ?? ''}: ${[...message.poll.answers.values()].map(a => a.text).join(' / ')}`)
     for (const sticker of message.stickers.values()) extras.push(`[Sticker] ${sticker.name}`)
 
-    const replyToId = message.reference?.messageId ?? undefined
-    const target = replyToId ? message.channel.messages.cache.get(replyToId) : undefined
+    // a forward also carries a reference, but it is not a reply to anyone
+    const isReply = message.reference?.type === undefined || message.reference.type === MessageReferenceType.Default
+    const replyToId = (isReply && message.reference?.messageId) || undefined
+    // the cache can hold a bare stub of the message (a reaction to an old one leaves one), without an author
+    const cached = replyToId ? message.channel.messages.cache.get(replyToId) : undefined
+    const target = cached && !cached.partial ? cached : undefined
     const replied = message.mentions.repliedUser
     return {
       id: message.id,
@@ -197,6 +201,7 @@ export class DiscordTransport implements Transport {
         url: a.url,
       })),
       extra: extras.length > 0 ? extras.join('\n') : undefined,
+      system: message.system || undefined,
     }
   }
 
@@ -215,8 +220,11 @@ export class DiscordTransport implements Transport {
 
     client.on('messageCreate', message => {
       if (!this.listensIn(message.channel)) return
-      if (message.system) return
-      handlers.onMessage(this.toMsg(message))
+      try {
+        handlers.onMessage(this.toMsg(message))
+      } catch (e) {
+        this.log(`message ${message.id} could not be read: ${e}`)
+      }
     })
     client.on('messageUpdate', (_old, updated) => {
       void (async () => {
@@ -251,6 +259,13 @@ export class DiscordTransport implements Transport {
       })()
     })
     client.on('interactionCreate', interaction => void this.onInteraction(interaction))
+    // a shard becoming ready again after the first time is a new session, not a resumed one:
+    // nothing is replayed, so whatever was said in between has to be fetched
+    let readyBefore = false
+    client.on('shardReady', () => {
+      if (readyBefore) handlers.onReconnect?.()
+      readyBefore = true
+    })
 
     const ready = new Promise<void>(resolve => client.once('clientReady', () => resolve()))
     await client.login(this.options.token)
@@ -269,7 +284,15 @@ export class DiscordTransport implements Transport {
       limit,
       ...(query.after ? { after: query.after } : query.before ? { before: query.before } : query.around ? { around: query.around } : {}),
     })
-    return [...fetched.values()].sort(bySnowflake).filter(m => !m.system).map(m => this.toMsg(m))
+    const out: Msg[] = []
+    for (const message of [...fetched.values()].sort(bySnowflake)) {
+      try {
+        out.push(this.toMsg(message))
+      } catch (e) {
+        this.log(`message ${message.id} could not be read: ${e}`)
+      }
+    }
+    return out
   }
 
   // ---------------------------------------------------------------- messages out
