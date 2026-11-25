@@ -37,7 +37,17 @@ async function main(): Promise<void> {
 
   // the turn is ending. messages from people that were handed over and have no outcome yet,
   // and that the agent has not been reminded of, are a reason to keep going once
-  const open = store.open().filter(r => (r.kind === 'admin' || r.kind === 'member') && r.nudges === 0)
+  // only those the agent had in front of it during this turn: a message handed over while it
+  // was busy is still waiting in Claude Code's queue, and will get a turn of its own next
+  let turnStart = now
+  try {
+    const session = JSON.parse(store.getFact('session') ?? '{}') as { state?: string; at?: number }
+    if (session.state === 'working' && session.at) turnStart = session.at
+  } catch {}
+  const open = store
+    .open()
+    .filter(r => (r.kind === 'admin' || r.kind === 'member') && r.nudges === 0)
+    .filter(r => (r.deliveredAt ?? 0) <= turnStart + 2000)
   if (open.length > 0 && !input.stop_hook_active) {
     for (const row of open) store.countNudge(row.id)
     const lines = open.map(

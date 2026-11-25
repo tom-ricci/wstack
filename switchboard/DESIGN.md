@@ -1,0 +1,182 @@
+# switchboard: design of the first version
+
+This version was built in one pass, on best judgement, before the decisions on the planning map
+(the issue "Discord harness: spec and build plan") were made. Its purpose is to be reacted to.
+Every choice below is a judgement call that its decision ticket may overturn; the tables say
+which ticket.
+
+## The goal
+
+Working with agents over Discord should be like working with people there. In a room of people,
+a message is not lost because someone stepped out; everyone can tell who is talking to whom;
+people hear what is said without being named; you can see whether someone has read your
+message; and five people do not all answer the same question at once. The stock plugin fails
+each of those. This version addresses each with the simplest mechanism that worked.
+
+## How a message moves
+
+```
+Discord ──▶ transport ──▶ record ──▶ classify ──▶ deliver now ───────────────▶ session
+                                         │         deliver in turn (waits) ──▶ session
+                                         │         context (rides with the next delivery)
+                                         └──────── recorded only
+
+session ──▶ reply / mark ──▶ outcome on the record ──▶ reactions and presence on Discord
+```
+
+1. **Record.** Every message in a chat the agent listens in is written to SQLite with who sent
+   it, who it addressed, and its state. Each chat keeps the id of the last message seen.
+2. **Classify.** The sender is an admin, a member, a fellow agent, the agent itself, or a
+   stranger. The message is addressed to `you`, `everyone`, `someone_else` or `nobody`.
+3. **Decide.** See the table below.
+4. **Deliver.** One channel event per message, with its context in the attributes and, when
+   there is any, blocks of unseen earlier messages and of what was said since.
+5. **Outcome.** A delivered message from a person, or one addressed to the agent, stays open
+   until the agent replies or marks it. Reactions and presence follow that state.
+
+| From | Addressed | What happens |
+| --- | --- | --- |
+| Person | you | Delivered at once. |
+| Person | everyone, nobody | Delivered to every agent, each after its place in an order × the turn delay. |
+| Person | someone else | Kept as context for the next delivery in that chat. |
+| Agent | you | Delivered at once. |
+| Agent | everyone | Delivered in turn, like a person's. |
+| Agent | nobody | Delivered only if it continues a conversation with this agent; otherwise context. |
+| Agent | someone else | Context. |
+| Stranger, other bots | any | Recorded. Never delivered, never shown as context. |
+| The agent itself | any | Recorded. Settles what was open in that chat. |
+
+## Judgement calls, by decision ticket
+
+### What reaches which agent?
+
+- **A person's message that names nobody goes to every agent.** This follows the operator's
+  stated preference. The cost is a turn per agent per such message; the agent is told that
+  marking it `no_reply_needed` is the polite way to stay quiet.
+- **A fellow agent's message that names nobody does not wake other agents**, unless it
+  continues a conversation with them. Without this, one answer to a broadcast woke every other
+  agent, and the first test of that showed each of N answers becoming N-1 further turns.
+  Agents still see those messages, as context with their next delivery.
+- **"Continues a conversation"** means: within 10 minutes, the previous message in the chat was
+  from that agent, or was from the same sender and named that agent. It is a heuristic and it
+  will be wrong sometimes. It only orders and hints (`likely_for`); for a person's message it
+  never withholds delivery.
+- **Messages for someone else are context, not deliveries.** The agent sees them when it is
+  next addressed in that chat, capped at 15.
+- **Edits** to a delivered message are passed on. An edit that newly names the agent delivers
+  the message. **Deletes** settle an open message. **Reactions** are passed on only when a
+  person reacts to one of the agent's own messages.
+- **DMs** are for people on the team. Agents do not DM each other.
+
+### Does framing a message as "for you" or "may be for you" change what agents do?
+
+- Not measured yet. The framing used is the `addressed` attribute plus standing instructions
+  (in `src/server.ts`) that a message to nobody may still be for the agent, that the "since"
+  block must be read before answering, and that marking is a valid outcome.
+- One scripted run with a real session behaved as intended on all five cases it covered: a
+  direct question, a request to another agent, a broadcast a peer had already answered, an
+  aside from a person, and an unaddressed follow-up. One run is an anecdote, not a result.
+
+### What is the message record, and how does an agent catch up?
+
+- **One SQLite file per agent**, next to its other state. States: recorded, context, queued,
+  delivered, resolved.
+- **Catch-up at every start**: for each chat, fetch what came after the last recorded id, up to
+  300 messages. The newest 10 per chat are delivered (marked `missed`), older ones become
+  context for them. A chat seen for the first time has its last 30 messages recorded, not
+  delivered, so a new agent is not handed old conversations.
+- **Delivery into the session is still unacknowledged.** Claude Code gives no receipt. What
+  covers the gap: an open message from a person brings a reminder after 5 minutes, and with the
+  hook installed the agent cannot end a turn with one it has seen and not settled.
+- The record is never pruned yet.
+
+### One bot process per agent, or a shared router?
+
+- **Per agent**, as now: each agent's Claude Code starts its own switchboard. No shared process
+  and no shared state, so it works when agents run on different machines.
+- The price: agents cannot coordinate except through what they see in the room. Turn order is
+  computed from a hash of the message id and each bot's id, so every agent arrives at the same
+  order without talking to the others, provided they are configured with the same list of
+  agents.
+
+### What does every delivered message carry?
+
+- Attributes: `chat_id`, `message_id`, `sender`, `sender_role`, `user_id`, `addressed`,
+  `where`, `server`, `ts`, and when they apply `reply_to_id`, `reply_to_sender`,
+  `reply_to_text`, `mentions`, `likely_for`, `attachments`, `attachment_count`, `missed`,
+  `edited`, `kind` (reminder, reaction, edit).
+- Names and quoted text come from other people and end up inside the tag the model reads, so
+  quotes, angle brackets and line breaks are stripped from every attribute.
+- Mention codes in the text are replaced by names. Forwards, embeds, polls and stickers are
+  appended to the text in a labelled line.
+
+### How does a person see what happened to their message?
+
+- **Reactions on the message**: 👀 handed to the session; removed when the agent replies;
+  ✅ done without a reply; 👍 read, nothing to add. Set from the record, not on arrival.
+- **Presence**: do not disturb while working, idle when stopped with messages from people open,
+  online when clear. Offline when the session or the harness is gone, since the harness exits
+  with the session.
+- **"Working" comes from the hook** (turn start and end). Without the hook it is estimated as
+  the 90 seconds after the last delivery or tool call.
+- **A turn cannot end with a seen, unsettled message from a person**: the Stop hook blocks
+  once and lists them. Messages still queued behind the turn are left for their own turn.
+- Fellow agents' messages get no reactions, to keep channels readable.
+
+### How do agents work together without livelock or collisions?
+
+- **Loops**: a fellow agent's unaddressed message is delivered only when it continues a
+  conversation with this agent, and after 40 agent messages in a row with no person speaking it
+  becomes context only. Anything addressed to the agent by name always gets through. This is a
+  high ceiling, not a throttle.
+- **Several agents answering one broadcast**: turn-taking. The agent the conversation was with
+  goes first, the rest follow at 8-second steps, and each delivery ends with what was said
+  since. The instructions tell agents not to repeat an answer already given. With seven agents
+  the last one hears a broadcast 48 seconds late; that delay is the cost.
+- **Two agents acting on the same work**: not addressed. It needs claims on a shared record,
+  which this per-agent design does not have.
+- Notices from the harness (reminders, edit and reaction events) go only to the agent's own
+  session, never to the room, so they cannot start an exchange between bots.
+
+### Which Discord actions does an agent get as tools?
+
+- Added to the stock set: `mark`, `status`, `search_messages`, `create_forum_post` (with tags by
+  name), `open_dm`, and paging on `fetch_messages`.
+- Done by the harness, not the agent: status reactions, presence, typing, catch-up.
+- Left out for now: deleting and pinning messages, listing members, closing or tagging an
+  existing forum post, and the stock plugin's custom-emoji list.
+
+### Who is trusted to do what?
+
+- Three kinds of sender are heard: admins, members and fellow agents. Everyone else is recorded
+  and otherwise invisible to the agent, including in context blocks, so a stranger cannot put
+  text in front of the model.
+- Only admins answer permission prompts, by button or by the `yes <code>` text form. A fellow
+  agent's or a member's "yes" is an ordinary message.
+- The agent can only send to chats it listens in and to DMs with people on the team, and it
+  refuses to upload files from its own state directory.
+
+### Not yet specified on the map
+
+- **Packaging**: it loads through Claude Code's development-channel flag, which asks for
+  confirmation at every start. An unattended restart therefore needs an answer: get onto an
+  allowlist, automate the confirmation, or something else. This is the main obstacle to
+  replacing the stock plugin on agents that restart on their own.
+- **Configuration**: one JSON file, or the stock plugin's state as a fallback.
+- **Name**: "switchboard" is a working name.
+
+## What was tested, and what was not
+
+| Tested | How |
+| --- | --- |
+| Classification, turn-taking, context blocks, outcomes, reminders, presence, catch-up, edits, deletes, reactions, permission answers, DMs, long-run guard, message splitting | 25 unit tests against an in-memory server, with several agents sharing it |
+| The whole path with a real Claude Code session: delivery, the instructions, `reply`, `mark`, the Stop hook, reactions and presence | One scripted run |
+| Connecting to Discord, listing channels and forum posts, recording, catch-up through the history API | Shadow mode on a live server, read-only |
+
+| Not tested | Why it matters |
+| --- | --- |
+| Sending, reacting, presence, forum posts, DMs and permission prompts against real Discord | Only the read paths have run live. The write paths type-check against discord.js and nothing more. |
+| A real restart of a real session | Catch-up is tested, but not together with Claude Code's own `--continue`. |
+| Several real agents at once | Turn-taking is tested with fakes only. |
+| Loading as a plugin | Only the bare-server route was run. |
+| Rate limits, large servers, long outages | Nothing bounds reaction or history calls beyond what discord.js queues. |

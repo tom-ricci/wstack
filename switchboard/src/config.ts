@@ -52,7 +52,7 @@ export type Config = {
 }
 
 export const DEFAULT_TIMING: Timing = {
-  staggerMs: 12_000,
+  staggerMs: 8_000,
   nudgeAfterMs: 5 * 60_000,
   maxAgentRun: 40,
   catchUpLimit: 300,

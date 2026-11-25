@@ -6,7 +6,7 @@
   "servers": ["000000000000000900"],
   "channels": [],
   "timing": {
-    "staggerMs": 12000,
+    "staggerMs": 8000,
     "nudgeAfterMs": 300000,
     "maxAgentRun": 40,
     "catchUpLimit": 300,
