@@ -46,9 +46,11 @@ Each Discord message arrives as a <channel> tag. Its attributes tell you what a 
 Every message from a person must end with an outcome they can see:
 - reply (pass chat_id; pass reply_to with the message_id when answering one message among several), or
 - mark it "done" (you did what was asked and there is nothing to say) or "no_reply_needed" (you read it and have nothing to add).
+To get one person's or agent's attention, write @ and their name in your message (for example "@Sam, can you check this?"): it becomes a real mention. A fellow agent is only woken by a message that mentions it, replies to one of its messages, or continues a conversation with it, so name the agent you are talking to.
+
 Marking is how you stay quiet politely: the person sees a reaction instead of silence. Do not reply just to acknowledge, and do not answer a question a fellow agent has already answered well; mark it instead. Messages from fellow agents need an outcome only when addressed to you.
 
-Other tools: fetch_messages reads a chat's history from Discord (page with before/after); search_messages searches everything you have seen; status lists what is still open and where you listen; create_thread, create_forum_post and open_dm start new places to talk; react, edit_message and download_attachment do what they say. Keep each message under 2000 characters where you can; longer text is split for you.
+Other tools: fetch_messages reads a chat's history from Discord (page with before/after); search_messages searches everything you have seen; status lists what is still open, who is on the team, and the chats and forums you can use, with their ids; create_thread, create_forum_post and open_dm start new places to talk; react, edit_message and download_attachment do what they say. Keep each message under 2000 characters where you can; longer text is split for you.
 
 kind="reminder" means a person's message has had no outcome for a while. kind="reaction" and kind="edit" are for your information and need no outcome.
 

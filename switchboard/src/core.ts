@@ -75,6 +75,8 @@ export class Switchboard {
   private sending = 0
   private sentIds = new Set<string>()
   private pendingPermissions = new Set<string>()
+  /** The names of the people and agents this agent knows, by id. */
+  private roster = new Map<string, string>()
 
   constructor(options: CoreOptions) {
     this.config = options.config
@@ -110,6 +112,12 @@ export class Switchboard {
         this.permissionAnswer(requestId, allow)
       },
     })
+    try {
+      const known = await this.transport.names([...this.config.admins, ...this.config.members, ...this.config.agents])
+      for (const [id, name] of Object.entries(known)) this.roster.set(id, name)
+    } catch (e) {
+      this.log(`could not look up names: ${e}`)
+    }
     // a DM with each person on the team exists from the start, so the agent can write first and
     // so DMs sent while it was down are found when catching up
     for (const userId of [...this.config.admins, ...this.config.members]) {
@@ -169,6 +177,7 @@ export class Switchboard {
     const aliveAt = Number(this.store.getFact('alive_at') ?? 0)
     for (const channel of channels) {
       this.store.saveChannel(channel)
+      if (channel.kind === 'forum') continue // its posts are chats of their own
       const last = this.store.lastSeen(channel.id)
       try {
         let fresh: Msg[]
@@ -222,9 +231,11 @@ export class Switchboard {
   kindOf(authorId: string, isBot: boolean): SenderKind {
     if (authorId === this.selfId) return 'self'
     if (this.config.agents.includes(authorId)) return 'agent'
-    if (isBot) return 'stranger'
+    // someone named in the configuration is who the configuration says, bot or not: a bridge
+    // or a test driver can be a member. any other bot is a stranger
     if (this.config.admins.includes(authorId)) return 'admin'
     if (this.config.members.includes(authorId)) return 'member'
+    void isBot
     return 'stranger'
   }
 
@@ -299,6 +310,7 @@ export class Switchboard {
     if (this.store.has(msg.id)) return
     const channel = await this.channelOf(msg.channelId)
     const kind = this.kindOf(msg.authorId, msg.authorIsBot)
+    if (kind !== 'stranger' && kind !== 'self') this.roster.set(msg.authorId, msg.authorName)
     const addressed = this.addressedOf(msg, channel)
     const now = this.now()
     const missed = options.missed ?? false
@@ -341,7 +353,8 @@ export class Switchboard {
       if (fromAgent && (!forMe || longRun)) state = 'context'
       else {
         state = 'queued'
-        dueAt = missed ? now : now + this.rank(msg) * this.config.timing.staggerMs
+        // turns are taken on missed messages too: agents that come back together would otherwise all answer
+        dueAt = now + this.rank(msg) * this.config.timing.staggerMs
       }
     }
     this.record(msg, state, dueAt, missed, channel)
@@ -401,8 +414,7 @@ export class Switchboard {
 
   /** A person reacting to one of this agent's messages is told to the agent; nothing else is. */
   async onReaction(reaction: Reaction): Promise<void> {
-    if (reaction.userIsBot) return
-    const kind = this.kindOf(reaction.userId, false)
+    const kind = this.kindOf(reaction.userId, reaction.userIsBot)
     if (kind !== 'admin' && kind !== 'member') return
     const row = this.store.get(reaction.messageId)
     if (!row || row.kind !== 'self') return
@@ -615,6 +627,20 @@ export class Switchboard {
     return channel
   }
 
+  /**
+   * Turns "@Name" into a real mention for the people and agents this agent knows, so that
+   * naming someone the way one would in writing actually reaches them.
+   */
+  withMentions(text: string): string {
+    const known = [...this.roster].filter(([id]) => id !== this.selfId).sort((a, b) => b[1].length - a[1].length)
+    let out = text
+    for (const [id, name] of known) {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      out = out.replace(new RegExp(`@${escaped}(?![\\w])`, 'gi'), `<@${id}>`)
+    }
+    return out
+  }
+
   /** Sends through the transport, remembering the message as this agent's own tool-sent one. */
   private async send(chatId: string, options: { text: string; replyTo?: string; files?: string[] }): Promise<string> {
     this.sending++
@@ -673,7 +699,7 @@ export class Switchboard {
     await this.allowed(chatId)
     if (!text.trim() && files.length === 0) throw new Error('nothing to send')
     for (const file of files) this.sendable(file)
-    const parts = chunk(text)
+    const parts = chunk(this.withMentions(text))
     const ids: string[] = []
     for (let i = 0; i < parts.length; i++) {
       ids.push(
@@ -772,6 +798,11 @@ export class Switchboard {
     }
     const queued = this.store.due(Number.MAX_SAFE_INTEGER)
     if (queued.length > 0) lines.push(`Waiting their turn: ${queued.length}`)
+    const team = [...this.roster].filter(([id]) => id !== this.selfId)
+    if (team.length > 0) {
+      lines.push('People and agents (write @ and the name in a message to mention one):')
+      for (const [id, name] of team) lines.push(`  ${name} (${roleWord(this.kindOf(id, false))}, user id: ${id})`)
+    }
     const channels = this.store.channels().filter(c => c.name)
     lines.push(`Listening in ${channels.length} chats:`)
     for (const c of channels.slice(0, 60)) lines.push(`  ${place(c)} (${c.kind}, chat: ${c.id})`)
@@ -788,7 +819,7 @@ export class Switchboard {
 
   async createForumPost(chatId: string, title: string, text: string, tags: string[] = []): Promise<string> {
     await this.allowed(chatId)
-    const parts = chunk(text)
+    const parts = chunk(this.withMentions(text))
     const id = await this.transport.createForumPost(chatId, title, parts[0] ?? '', tags)
     const info = await this.transport.channel(id)
     if (info) this.store.saveChannel(info)

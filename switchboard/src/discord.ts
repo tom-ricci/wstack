@@ -96,7 +96,8 @@ export class DiscordTransport implements Transport {
       }
     }
     const text = channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement
-    return { id: channel.id, kind: text ? 'text' : 'other', name: channel.name, ...server }
+    const forum = channel.type === ChannelType.GuildForum || channel.type === ChannelType.GuildMedia
+    return { id: channel.id, kind: text ? 'text' : forum ? 'forum' : 'other', name: channel.name, ...server }
   }
 
   async listChannels(): Promise<ChannelInfo[]> {
@@ -108,7 +109,7 @@ export class DiscordTransport implements Transport {
         if (!channel || channel.isDMBased()) continue
         guilds.add(channel.guildId)
         const info = this.info(channel)
-        if (info.kind === 'text') out.set(id, info)
+        if (info.kind === 'text' || info.kind === 'forum') out.set(id, info)
       } catch (e) {
         this.log(`channel ${id} is not reachable: ${e}`)
       }
@@ -120,7 +121,7 @@ export class DiscordTransport implements Transport {
           for (const channel of (await guild.channels.fetch()).values()) {
             if (!channel || !channel.viewable) continue
             const info = this.info(channel)
-            if (info.kind === 'text') out.set(channel.id, info)
+            if (info.kind === 'text' || info.kind === 'forum') out.set(channel.id, info)
           }
         }
         // threads and forum posts are channels of their own
@@ -132,6 +133,22 @@ export class DiscordTransport implements Transport {
       }
     }
     return [...out.values()]
+  }
+
+  async names(ids: string[]): Promise<Record<string, string>> {
+    const out: Record<string, string> = {}
+    for (const id of ids) {
+      try {
+        const user = await this.client.users.fetch(id)
+        let name = user.globalName ?? user.username
+        for (const guild of this.client.guilds.cache.values()) {
+          const member = guild.members.cache.get(id)
+          if (member) name = member.displayName
+        }
+        out[id] = name
+      } catch {}
+    }
+    return out
   }
 
   async channel(id: string): Promise<ChannelInfo | null> {

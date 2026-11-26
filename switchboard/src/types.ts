@@ -27,7 +27,8 @@ export type Addressed =
   /** Mentions nobody. */
   | 'nobody'
 
-export type ChannelKind = 'text' | 'thread' | 'forum_post' | 'dm' | 'other'
+/** A forum holds posts but no messages of its own. */
+export type ChannelKind = 'text' | 'thread' | 'forum' | 'forum_post' | 'dm' | 'other'
 
 export type ChannelInfo = {
   id: string
@@ -111,8 +112,10 @@ export interface Transport {
   me(): { id: string; name: string; roleIds(serverId: string): string[] }
   start(handlers: TransportHandlers): Promise<void>
   stop(): Promise<void>
-  /** Channels, threads and forum posts this agent listens in, plus known DMs. */
+  /** Channels, forums, threads and forum posts this agent listens in. */
   listChannels(): Promise<ChannelInfo[]>
+  /** The names people see for these users, for those that can be found. */
+  names(ids: string[]): Promise<Record<string, string>>
   channel(id: string): Promise<ChannelInfo | null>
   history(channelId: string, query: HistoryQuery): Promise<Msg[]>
   send(channelId: string, options: SendOptions): Promise<string>

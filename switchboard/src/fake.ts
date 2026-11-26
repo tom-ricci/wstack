@@ -170,6 +170,12 @@ export class FakeTransport implements Transport {
     return structuredClone(channel)
   }
 
+  async names(ids: string[]): Promise<Record<string, string>> {
+    const out: Record<string, string> = {}
+    for (const id of ids) if (this.server.users.has(id)) out[id] = this.server.users.get(id)!.name
+    return out
+  }
+
   async channel(id: string): Promise<ChannelInfo | null> {
     const channel = this.server.channels.get(id)
     return channel && this.visible(channel) ? this.view(channel) : null

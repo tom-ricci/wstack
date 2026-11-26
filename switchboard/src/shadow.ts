@@ -39,6 +39,7 @@ const readOnly: Transport = {
   start: handlers => real.start(handlers),
   stop: () => real.stop(),
   listChannels: () => real.listChannels(),
+  names: ids => real.names(ids),
   channel: id => real.channel(id),
   history: (id, query) => real.history(id, query),
   send: async (channelId, options) => (would('send', { channelId, ...options }), `shadow-${++fakeId}`),

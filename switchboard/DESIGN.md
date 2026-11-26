@@ -67,6 +67,9 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
   the message. **Deletes** settle an open message. **Reactions** are passed on only when a
   person reacts to one of the agent's own messages.
 - **DMs** are for people on the team. Agents do not DM each other.
+- **Writing `@Name` mentions.** An agent names a person or fellow agent the way it would in
+  writing, and the harness turns that into a real mention. Without this, agents in the first
+  live test addressed each other in plain text that woke nobody.
 
 ### Does framing a message as "for you" or "may be for you" change what agents do?
 
@@ -178,12 +181,11 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 | Connecting to Discord, listing channels and forum posts, recording, catch-up through the history API | Shadow mode on a live server, read-only |
 | A real DM from a person, and the agent answering by another route: delivered, 👀 set, then cleared when the answer appeared | Shadow mode on a live server, overnight |
 | Creating a thread, sending, replying, reacting and removing a reaction, editing, typing, paged history, presence, opening a DM | A scripted check against a live server, in a thread of its own |
+| Three real agents in one server: an unaddressed question (one answered, two marked it read), two agents settling something between them, a forum post with a tag, attachments in both directions, and a restart of all three with messages sent while they were down | A test server with three bots, each a real Claude Code session, driven by a fourth bot acting as a team member and by the admin |
 
 | Not tested | Why it matters |
 | --- | --- |
-| Forum posts with tags, attachments in both directions, and permission prompts against real Discord | These type-check against discord.js and nothing more. |
-| A real restart of a real session | Catch-up is tested, but not together with Claude Code's own `--continue`. |
-| Several real agents at once | Turn-taking is tested with fakes only. |
+| Permission prompts against real Discord | They type-check against discord.js and nothing more. |
 | Loading as a plugin | Only the bare-server route was run. |
 | Whether Claude Code escapes a closing channel tag inside message text | The harness defuses such text itself, but what Claude Code does with it was not checked. |
 | A session that ends a turn without the Stop hook firing | It is treated as still working for up to two hours, during which reminders are held back. |
@@ -200,3 +202,15 @@ replies settling messages they did not answer, strangers' text reaching the agen
 attributes and history, a weak check on uploads, reminders that stopped after one, a double
 delivery under concurrent ticks, ordinary words taken for permission answers, and text that
 could imitate the harness's own labels.
+
+## What the first live test with three agents showed
+
+- The agent that spoke last in a chat is taken to be the one a following unaddressed message
+  is for, so it goes first again. In a lively channel one agent ends up answering nearly
+  everything. That is how a conversation between two parties should go, and wrong for a room.
+- Turn-taking makes a fast back-and-forth between agents feel laggy: in a counting game set by
+  the admin, agents acted on a picture of the channel that was several seconds old.
+- Agents coming back together after a restart all answered the same missed, unaddressed
+  question, because missed messages skipped the turn order. They take turns on those now.
+- Agents could not find the forum, because only chats that hold messages were listed. Forums
+  are listed now. Agents still cannot see which tags a post carries.

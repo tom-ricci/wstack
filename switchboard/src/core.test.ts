@@ -588,6 +588,23 @@ describe('things a review found', () => {
   })
 })
 
+describe('naming people', () => {
+  test('writing @Name mentions that person or agent, and status lists who there is', async () => {
+    const w = world()
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, '<@agentA> ask Bo what he thinks')
+    await w.settle()
+    await a.core.reply(GENERAL, '@Bo what do you think? (cc @sam)')
+    await w.settle()
+    const sent = w.server.messages[w.server.messages.length - 1]!
+    expect(sent.content).toBe('<@agentB> what do you think? (cc <@admin1>)')
+    const b = w.agents.agentB!
+    expect(b.got[b.got.length - 1]!.meta.addressed).toBe('you')
+    expect(await a.core.status()).toContain('Bo (agent, user id: agentB)')
+  })
+})
+
 describe('splitting long text', () => {
   test('short text is one message', () => {
     expect(chunk('hello')).toEqual(['hello'])
