@@ -696,6 +696,26 @@ describe('digests', () => {
   })
 })
 
+describe('reply arrows', () => {
+  test('answering the latest message goes out plain; answering past other messages is a quoted reply', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    const a = w.agents.agentA!
+    const one = w.server.post(ADMIN, GENERAL, '<@agentA> first question')
+    await w.settle()
+    await a.core.reply(GENERAL, 'first answer', one.id)
+    expect(w.server.messages[w.server.messages.length - 1]!.replyToId).toBeUndefined()
+    expect(a.store.open()).toHaveLength(0)
+    w.clock.advance(1000)
+    const two = w.server.post(ADMIN, GENERAL, '<@agentA> second question')
+    w.clock.advance(1000)
+    w.server.post(MEMBER, GENERAL, '<@agentA> third question')
+    await w.settle()
+    await a.core.reply(GENERAL, 'second answer', two.id)
+    expect(w.server.messages[w.server.messages.length - 1]!.replyToId).toBe(two.id)
+  })
+})
+
 describe('naming people', () => {
   test('writing @Name mentions that person or agent, and status lists who there is', async () => {
     const w = world()

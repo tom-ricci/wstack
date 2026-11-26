@@ -802,10 +802,14 @@ export class Switchboard {
     if (!text.trim() && files.length === 0) throw new Error('nothing to send')
     for (const file of files) this.sendable(file)
     const parts = chunk(this.withMentions(text))
+    // a reply arrow is for pointing back past other messages. answering the latest message in a
+    // chat is just talking, as people do, so it goes out plain; it still settles that message
+    const latest = this.store.recent(chatId, 1)[0]
+    const quote = replyTo && latest?.id !== replyTo ? replyTo : undefined
     const ids: string[] = []
     for (let i = 0; i < parts.length; i++) {
       ids.push(
-        await this.send(chatId, { text: parts[i]!, replyTo: i === 0 ? replyTo : undefined, files: i === 0 ? files : undefined }),
+        await this.send(chatId, { text: parts[i]!, replyTo: i === 0 ? quote : undefined, files: i === 0 ? files : undefined }),
       )
     }
     this.active()
