@@ -5,7 +5,8 @@
 
 import {
   ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
-  GatewayIntentBits, MessageFlags, MessageReferenceType, Partials, Routes, TextDisplayBuilder,
+  GatewayIntentBits, MessageFlags, MessageReferenceType, ModalBuilder, Partials, Routes, TextDisplayBuilder,
+  TextInputBuilder, TextInputStyle,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { mkdirSync, statSync, writeFileSync } from 'fs'
@@ -414,7 +415,7 @@ export class DiscordTransport implements Transport {
    * A permission prompt as one card: what tool, why, and exactly what it would run, with the
    * buttons underneath. Once answered, the same card shows the answer and who gave it.
    */
-  private permissionCard(request: PermissionRequest, answer?: { allow: boolean; by: string }) {
+  private permissionCard(request: PermissionRequest, answer?: { allow: boolean; by: string; note?: string }) {
     let input: Record<string, unknown> | null = null
     try {
       input = JSON.parse(request.inputPreview) as Record<string, unknown>
@@ -430,12 +431,14 @@ export class DiscordTransport implements Transport {
     card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`### 🔐 Permission: ${request.toolName}\n${why}`))
     card.addTextDisplayComponents(new TextDisplayBuilder().setContent(body))
     if (answer) {
-      card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`${answer.allow ? '✅ Allowed' : '❌ Denied'} by ${answer.by}`))
+      const note = answer.note ? `\n> ${answer.note.slice(0, 900).replaceAll('\n', '\n> ')}` : ''
+      card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`${answer.allow ? '✅ Allowed' : '❌ Denied'} by ${answer.by}${note}`))
     } else {
       card.addActionRowComponents(
         new ActionRowBuilder<ButtonBuilder>().addComponents(
           new ButtonBuilder().setCustomId(`perm:allow:${request.requestId}`).setLabel('Allow').setStyle(ButtonStyle.Success),
           new ButtonBuilder().setCustomId(`perm:deny:${request.requestId}`).setLabel('Deny').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId(`perm:note:${request.requestId}`).setLabel('Answer with a note…').setStyle(ButtonStyle.Secondary),
         ),
       )
     }
@@ -456,8 +459,8 @@ export class DiscordTransport implements Transport {
   }
 
   private async onInteraction(interaction: Interaction): Promise<void> {
-    if (!interaction.isButton()) return
-    const match = /^perm:(allow|deny):([a-km-z]{5})$/.exec(interaction.customId)
+    if (!interaction.isButton() && !interaction.isModalSubmit()) return
+    const match = /^perm:(allow|deny|note|noted):([a-km-z]{5})$/.exec(interaction.customId)
     if (!match) return
     if (!this.permissionUsers.has(interaction.user.id)) {
       await interaction.reply({ content: 'Not authorized.', ephemeral: true }).catch(() => {})
@@ -469,12 +472,35 @@ export class DiscordTransport implements Transport {
       await interaction.reply({ content: 'This request is no longer waiting.', ephemeral: true }).catch(() => {})
       return
     }
-    const allow = behavior === 'allow'
+
+    // "Answer with a note": a small form for the decision and what the agent should know
+    if (interaction.isButton() && behavior === 'note') {
+      const form = new ModalBuilder().setCustomId(`perm:noted:${requestId}`).setTitle(`Permission: ${request.toolName}`.slice(0, 45))
+      form.addComponents(
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId('decision').setLabel('Allow or deny?').setStyle(TextInputStyle.Short).setValue('deny').setRequired(true).setMaxLength(5),
+        ),
+        new ActionRowBuilder<TextInputBuilder>().addComponents(
+          new TextInputBuilder().setCustomId('note').setLabel('Note for the agent').setStyle(TextInputStyle.Paragraph).setPlaceholder('What it should do instead, or what to watch out for').setRequired(true).setMaxLength(1000),
+        ),
+      )
+      await interaction.showModal(form).catch(e => this.log(`could not open the permission form: ${e}`))
+      return
+    }
+
+    let allow = behavior === 'allow'
+    let note: string | undefined
+    if (interaction.isModalSubmit()) {
+      allow = /^\s*(a|y)/i.test(interaction.fields.getTextInputValue('decision'))
+      note = interaction.fields.getTextInputValue('note')
+    }
     this.pendingPermissions.delete(requestId)
-    this.handlers?.onPermissionAnswer(requestId, allow, interaction.user.id)
     const by = interaction.user.globalName ?? interaction.user.username
-    await interaction
-      .update({ components: [this.permissionCard(request, { allow, by })], flags: MessageFlags.IsComponentsV2 })
-      .catch(e => this.log(`could not update the permission card: ${e}`))
+    this.handlers?.onPermissionAnswer(requestId, allow, interaction.user.id, note, by)
+    const card = { components: [this.permissionCard(request, { allow, by, note })], flags: MessageFlags.IsComponentsV2 as const }
+    const failed = (e: unknown) => this.log(`could not update the permission card: ${e}`)
+    if (interaction.isButton()) await interaction.update(card).catch(failed)
+    else if (interaction.isFromMessage()) await interaction.update(card).catch(failed)
+    else await interaction.reply({ content: 'Recorded.', ephemeral: true }).catch(failed)
   }
 }

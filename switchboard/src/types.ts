@@ -107,7 +107,8 @@ export type TransportHandlers = {
   onEdit(msg: Msg): void
   onDelete(channelId: string, messageId: string): void
   onReaction(reaction: Reaction): void
-  onPermissionAnswer(requestId: string, allow: boolean, userId: string): void
+  /** `note` is what the person wrote for the agent along with their answer, if anything. */
+  onPermissionAnswer(requestId: string, allow: boolean, userId: string, note?: string, userName?: string): void
   /** The connection was lost and made anew, so messages may have been missed in between. */
   onReconnect?(): void
 }

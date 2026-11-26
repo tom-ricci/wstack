@@ -14,7 +14,7 @@ import { realpathSync } from 'fs'
 import { homedir } from 'os'
 import { join, sep } from 'path'
 import type { Config } from './config.ts'
-import { attr, bodyText, chunk, clock, contextLine, deliveryText, excerpt, place, roleWord } from './format.ts'
+import { attr, bodyText, chunk, clock, contextLine, deliveryText, excerpt, neutral, place, roleWord } from './format.ts'
 import { idAfter, textOf, type Row, type Store } from './store.ts'
 import type {
   Addressed, ChannelInfo, MessageState, Msg, Notification, Outcome, PermissionRequest, Presence,
@@ -74,7 +74,8 @@ export class Switchboard {
   private ticking: Promise<void> = Promise.resolve()
   private sending = 0
   private sentIds = new Set<string>()
-  private pendingPermissions = new Set<string>()
+  /** Permission prompts still waiting, by request id, with the tool each is for. */
+  private pendingPermissions = new Map<string, string>()
   /** The names of the people and agents this agent knows, by id. */
   private roster = new Map<string, string>()
 
@@ -106,10 +107,21 @@ export class Switchboard {
       onEdit: msg => void this.onEdit(msg).catch(e => this.log(`edit ${msg.id} failed: ${e}`)),
       onDelete: (channelId, messageId) => this.onDelete(channelId, messageId),
       onReaction: reaction => void this.onReaction(reaction).catch(e => this.log(`reaction failed: ${e}`)),
-      onPermissionAnswer: (requestId, allow, userId) => {
+      onPermissionAnswer: (requestId, allow, userId, note, userName) => {
         if (!this.config.admins.includes(userId)) return
+        const tool = this.pendingPermissions.get(requestId.toLowerCase()) ?? 'a tool'
         this.pendingPermissions.delete(requestId.toLowerCase())
         this.permissionAnswer(requestId, allow)
+        // what they wrote with the answer reaches the agent as a message of its own, since the
+        // answer itself can only say yes or no
+        if (note?.trim()) {
+          const name = userName ?? this.roster.get(userId) ?? 'The admin'
+          this.emit({
+            content: `${name} ${allow ? 'allowed' : 'denied'} your request to use ${tool}, and wrote:\n${neutral(note.trim())}`,
+            meta: { kind: 'permission_note', sender: attr(name, 60), sender_role: 'admin', user_id: userId, decision: allow ? 'allowed' : 'denied' },
+          })
+          this.active()
+        }
       },
     })
     try {
@@ -869,7 +881,7 @@ export class Switchboard {
 
   /** Passes a permission prompt on to the admins, who alone may answer it. */
   async askPermission(request: PermissionRequest): Promise<void> {
-    this.pendingPermissions.add(request.requestId.toLowerCase())
+    this.pendingPermissions.set(request.requestId.toLowerCase(), request.toolName)
     await this.transport.askPermission(this.config.admins, request)
   }
 
