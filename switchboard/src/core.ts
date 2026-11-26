@@ -78,6 +78,8 @@ export class Switchboard {
   private selector: Selector | null
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
+  /** When the agent last called one of this harness's tools: a sign of life, unlike being handed something. */
+  private lastToolAt = 0
   /** While catching up, live messages wait here so they cannot move a chat's read position past what was missed. */
   private held: Msg[] | null = null
   private ticking: Promise<void> = Promise.resolve()
@@ -567,6 +569,7 @@ export class Switchboard {
       await this.deliver(current)
     }
     await this.reportFailure(now)
+    await this.reportStuck(now)
     this.remind(now)
     this.digest(now)
     await this.showPresence(now)
@@ -648,6 +651,59 @@ export class Switchboard {
     }
   }
 
+  /** The last sign that the session is doing anything: a hook, a tool call, or something handed to it. */
+  private lastSign(): number {
+    const known = this.readSession()
+    return Math.max(known?.at ?? 0, this.lastToolAt, Number(this.store.getFact('alive') ?? 0))
+  }
+
+  /** How long a session that should be working has shown no activity, or 0 when that is not the case. */
+  quietFor(now: number): number {
+    const wait = this.config.timing.quietMs
+    if (wait <= 0 || this.store.getFact('hook_seen') === null) return 0
+    const known = this.readSession()
+    if (known?.state !== 'working') return 0
+    const quiet = now - this.lastSign()
+    return quiet >= wait ? quiet : 0
+  }
+
+  /**
+   * Tells people when the agent may be stuck, in the two ways that no end-of-turn hook reports:
+   * Claude Code waiting at its terminal for an answer nobody is there to give, and a session that
+   * was handed something and has shown no activity since. Each is said once.
+   */
+  private async reportStuck(now: number): Promise<void> {
+    const raw = this.store.getFact('last_delivery')
+    if (!raw) return
+    const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
+    let text: string | null = null
+    let key = ''
+
+    const attention = this.store.getFact('attention')
+    if (attention) {
+      const note = JSON.parse(attention) as { at: number; message: string }
+      // only while it is still waiting: any activity after the notice means it was answered
+      if (note.at >= this.lastSign() - 1000 && now - note.at > 20_000 && now - note.at < 6 * 60 * 60_000) {
+        key = `attention:${note.at}`
+        text = `(automatic) I am stopped at my own terminal, waiting for an answer there: "${excerpt(note.message, 200)}". I cannot continue until someone answers it.`
+      }
+    }
+    const quiet = this.quietFor(now)
+    if (!text && quiet > 0) {
+      key = `quiet:${this.lastSign()}`
+      text = `(automatic) I was handed a message ${Math.round(quiet / 60_000)} minutes ago and have shown no activity since. I may be stuck at a prompt in my own terminal, or my turn may have ended without my answering. Someone may need to look at my session.`
+    }
+    if (!text || this.store.getFact('stuck_reported') === key) return
+    this.store.setFact('stuck_reported', key)
+    try {
+      const row = this.store.get(last.messageId)
+      if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
+      await this.send(last.chatId, { text })
+    } catch (e) {
+      this.log(`could not report a stuck session: ${e}`)
+    }
+  }
+
   /**
    * Hands over, in one bundle, what was said in this agent's chats that it was not woken for.
    * Without this an agent only learns of such messages when it is next addressed in the same
@@ -676,7 +732,8 @@ export class Switchboard {
 
   private remind(now: number): void {
     const session = this.session(now)
-    if (session.state !== 'idle') return
+    // a session that has gone quiet may have ended its turn unannounced: a reminder then wakes it
+    if (session.state !== 'idle' && this.quietFor(now) === 0) return
     for (const row of this.store.open()) {
       if (row.kind !== 'admin' && row.kind !== 'member') continue
       // again after twice as long each time, and then no more
@@ -699,8 +756,9 @@ export class Switchboard {
   // ---------------------------------------------------------------- the session
 
   /** Notes that the session was just given something to do, or did something. */
-  private active(): void {
+  private active(byAgent = false): void {
     this.lastActivity = this.now()
+    if (byAgent) this.lastToolAt = this.lastActivity
     const known = this.readSession()
     if (!known || known.state !== 'working') this.store.setFact('session', JSON.stringify({ state: 'working', at: this.lastActivity, hook: false }))
   }
@@ -731,7 +789,9 @@ export class Switchboard {
     const session = this.session(now)
     const waiting = this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member').length
     let presence: Presence
+    const quiet = this.quietFor(now)
     if (session.state === 'failed') presence = { status: 'idle', text: 'Stopped: last turn failed' }
+    else if (quiet > 0) presence = { status: 'idle', text: `No sign of life for ${Math.round(quiet / 60_000)} min` }
     else if (session.state === 'working') presence = { status: 'dnd', text: waiting > 1 ? `Working · ${waiting} messages open` : 'Working' }
     else if (waiting > 0) presence = { status: 'idle', text: `${waiting} message${waiting === 1 ? '' : 's'} open` }
     else presence = { status: 'online', text: 'Available' }
@@ -873,7 +933,7 @@ export class Switchboard {
         await this.send(chatId, { text: parts[i]!, replyTo: i === 0 ? quote : undefined, files: i === 0 ? files : undefined }),
       )
     }
-    this.active()
+    this.active(true)
     // a reply to a named message settles that one; a plain message settles what the agent had
     // in front of it in this chat, not what arrived while it was busy and it has not read yet
     const target = replyTo ? this.store.get(replyTo) : null
@@ -893,7 +953,7 @@ export class Switchboard {
     const open = rows.filter(r => r.state === 'delivered')
     if (open.length === 0) return messageId ? `message ${messageId} has no open outcome to set` : 'nothing open in this chat'
     for (const row of open) await this.settle(row, outcome)
-    this.active()
+    this.active(true)
     return `marked ${open.length} message${open.length === 1 ? '' : 's'} ${outcome}`
   }
 

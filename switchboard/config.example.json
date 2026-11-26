@@ -11,7 +11,8 @@
     "maxAgentRun": 40,
     "catchUpLimit": 300,
     "contextLimit": 15,
-    "digestMs": 180000
+    "digestMs": 180000,
+    "quietMs": 600000
   },
   "reactions": { "seen": "👀", "done": "✅", "noted": "👍" }
 }

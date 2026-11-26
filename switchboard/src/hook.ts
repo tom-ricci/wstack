@@ -29,6 +29,21 @@ async function main(): Promise<void> {
   const event = input.hook_event_name ?? process.argv[2] ?? ''
   store.setFact('hook_seen', String(now))
 
+  if (event === 'PostToolUse') {
+    // a heartbeat: the agent is doing something. the server reads this to tell working from stuck
+    store.setFact('alive', String(now))
+    return
+  }
+
+  if (event === 'Notification') {
+    // Claude Code is telling the person at the terminal something, usually that it is waiting
+    // for them. nobody is at the terminal, so the server passes it on (see core.ts)
+    const raw = input as Record<string, unknown>
+    const message = [raw.message, raw.title].find(v => typeof v === 'string') as string | undefined
+    store.setFact('attention', JSON.stringify({ at: now, message: message ?? 'Claude Code is waiting for input at its terminal' }))
+    return
+  }
+
   if (event === 'StopFailure') {
     // the turn ended in an error. the server makes that visible (see reportFailure in core.ts)
     const raw = input as Record<string, unknown>

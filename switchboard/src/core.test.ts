@@ -744,6 +744,49 @@ describe('a failed turn', () => {
   })
 })
 
+describe('a session that goes quiet', () => {
+  test('is reported once after a while with no activity, and a tool call counts as activity', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    const a = w.agents.agentA!
+    a.store.setFact('hook_seen', '1')
+    const asked = w.server.post(ADMIN, GENERAL, '<@agentA> rebuild the index')
+    await w.settle()
+    // working away: a tool call every few minutes
+    for (let i = 0; i < 4; i++) {
+      w.clock.advance(4 * 60_000)
+      a.store.setFact('alive', String(w.clock.now()))
+      await w.tick()
+    }
+    expect(w.server.reactionsOf('agentA', asked.id)).not.toContain('⚠️')
+    expect(w.server.presences.get('agentA')!.text).toBe('Working')
+    // then nothing
+    w.clock.advance(DEFAULT_TIMING.quietMs + 60_000)
+    await w.tick()
+    expect(w.server.reactionsOf('agentA', asked.id)).toContain('⚠️')
+    expect(w.server.messages[w.server.messages.length - 1]!.content).toContain('have shown no activity since')
+    expect(w.server.presences.get('agentA')!.text).toContain('No sign of life for')
+    const count = w.server.messages.length
+    w.clock.advance(5 * 60_000)
+    await w.tick()
+    expect(w.server.messages.length).toBe(count)
+  })
+
+  test('Claude Code waiting at its terminal is passed on', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    const a = w.agents.agentA!
+    a.store.setFact('hook_seen', '1')
+    w.server.post(ADMIN, GENERAL, '<@agentA> do the thing')
+    await w.settle()
+    w.clock.advance(2000)
+    a.store.setFact('attention', JSON.stringify({ at: w.clock.now(), message: 'Claude needs your input: Model switch' }))
+    w.clock.advance(30_000)
+    await w.tick()
+    expect(w.server.messages[w.server.messages.length - 1]!.content).toContain('waiting for an answer there: "Claude needs your input: Model switch"')
+  })
+})
+
 describe('reply arrows', () => {
   test('answering the latest message goes out plain; answering past other messages is a quoted reply', async () => {
     const w = world(['agentA'])

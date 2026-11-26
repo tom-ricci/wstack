@@ -27,6 +27,11 @@ export type Timing = {
    * bundled with the others, as a digest. 0 turns digests off.
    */
   digestMs: number
+  /**
+   * How long an agent that was handed something may show no activity at all before people are
+   * told it may be stuck. 0 turns this off.
+   */
+  quietMs: number
 }
 
 export type Reactions = {
@@ -67,6 +72,7 @@ export const DEFAULT_TIMING: Timing = {
   catchUpLimit: 300,
   contextLimit: 15,
   digestMs: 3 * 60_000,
+  quietMs: 10 * 60_000,
 }
 
 export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
