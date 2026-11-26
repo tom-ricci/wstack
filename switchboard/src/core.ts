@@ -423,10 +423,14 @@ export class Switchboard {
       .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0)
       .map(r => contextLine(r, this.selfId, name).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
     const session = this.session(this.now())
+    const work = this.store.recentWork(5).map(r => {
+      const what = r.kind === 'self' ? 'said' : `was asked by ${r.authorName}`
+      return `${clock(r.createdAt)} ${what} in ${place(this.store.channel(r.channelId))}: ${excerpt(bodyText(r, name), 160)}`
+    })
     const picked = await this.selector!({
       message: { id: msg.id, where: place(channel), sender: msg.authorName, senderRole: roleWord(kind), addressed, text: excerpt(textOf(msg), 1500) },
       recent,
-      agent: { id: this.selfId, state: session.state, open: this.openForPeople().length },
+      agent: { id: this.selfId, state: session.state, open: this.openForPeople().length, work },
     })
     if (!picked) return
     const row = this.store.get(msg.id)

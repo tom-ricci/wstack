@@ -605,7 +605,7 @@ describe('with a router', () => {
     const router = createRouter(config, async () => {
       asked++
       return '{"wake": ["agentB"], "reason": "design question"}'
-    })
+    }, 0)
     const w = world(undefined, async request => (await router.select(request)).wake)
     await w.start()
     w.server.post(ADMIN, GENERAL, 'what colour should the button be?')
@@ -634,15 +634,38 @@ describe('with a router', () => {
   })
 
   test('a model answer that is not what was asked for wakes everyone; unknown ids are dropped; a person always gets someone', async () => {
-    const garbled = createRouter(config, async () => 'I think Bo should take it')
+    const garbled = createRouter(config, async () => 'I think Bo should take it', 0)
     const request = {
       message: { id: 'm1', where: '#general', sender: 'Sam', senderRole: 'admin', addressed: 'nobody', text: 'hi' },
       recent: [], agent: { id: 'agentA', state: 'idle' as const, open: 0 },
     }
     expect((await garbled.select(request)).wake).toEqual(['agentA', 'agentB', 'agentC'])
     expect(parse(config, '{"wake": ["agentB", "mallory", "agentB"]}')!.wake).toEqual(['agentB'])
-    const nobody = createRouter(config, async () => '{"wake": []}')
+    const nobody = createRouter(config, async () => '{"wake": []}', 0)
     expect((await nobody.select({ ...request, message: { ...request.message, id: 'm2' } })).wake).toEqual(['agentA'])
+  })
+})
+
+describe('the router sees what each agent is doing', () => {
+  test('what an agent was lately asked travels with its question to the router', async () => {
+    const config: RouterConfig = { port: 0, model: 'test', agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }] }
+    let seen = ''
+    const router = createRouter(config, async text => {
+      seen = text
+      return '{"wake": ["agentB"]}'
+    }, 20)
+    const w = world(['agentA', 'agentB'], async request => (await router.select(request)).wake)
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentB> please migrate the billing tables this afternoon')
+    await w.settle()
+    w.clock.advance(60_000)
+    w.server.post(ADMIN, GENERAL, 'how is the migration going?')
+    await new Promise(r => setTimeout(r, 60))
+    await w.settle()
+    expect(seen).toContain('Bo')
+    expect(seen).toContain('was asked by Sam in #general: @Bo please migrate the billing tables')
+    expect(w.agents.agentB!.got).toHaveLength(2)
+    expect(w.agents.agentA!.got).toHaveLength(0)
   })
 })
 

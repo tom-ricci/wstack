@@ -179,6 +179,17 @@ export class Store {
     return rows.reverse()
   }
 
+  /** What this agent was last asked by people, and what it last said, across all chats: newest first. */
+  recentWork(limit: number): Row[] {
+    return this.db
+      .query(
+        `SELECT ${COLUMNS} FROM messages WHERE deleted = 0
+           AND ((addressed = 'you' AND kind IN ('admin', 'member')) OR kind = 'self')
+         ORDER BY created_at DESC, id DESC LIMIT ?`,
+      )
+      .all(limit) as Row[]
+  }
+
   search(text: string, channelId: string | undefined, limit: number): Row[] {
     const like = `%${text.replace(/[\\%_]/g, c => '\\' + c)}%`
     const where = channelId ? 'AND channel_id = ?' : ''
