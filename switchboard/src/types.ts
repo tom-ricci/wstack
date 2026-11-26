@@ -41,6 +41,8 @@ export type ChannelInfo = {
   serverName?: string
   /** For a DM: the other user's id. */
   dmUserId?: string
+  /** For a forum post: the tags on it. For a forum: the tags it offers. */
+  tags?: string[]
 }
 
 export type Attachment = { id: string; name: string; type: string; size: number; url: string }
@@ -70,6 +72,9 @@ export type Msg = {
   attachments: Attachment[]
   /** Text recovered from things that are not plain content: forwards, embeds, polls. */
   extra?: string
+  /** The reactions on it, as people see them under the message. */
+  reactions?: { emoji: string; count: number }[]
+  pinned?: boolean
   /** A notice from the platform itself (a pin, a join), not something anyone said. */
   system?: boolean
 }

@@ -274,7 +274,21 @@ export class Switchboard {
       }
       return []
     }
-    return agents.includes(last.authorId) ? [last.authorId] : []
+    if (!agents.includes(last.authorId)) return []
+    // an agent spoke last. that makes it the likely party only if it was talking to this
+    // sender: it replied to them or named them, or they had just addressed it. merely having
+    // spoken last does not, or one agent would end up answering everything in a busy room
+    const toSender =
+      (JSON.parse(last.mentions) as { id: string }[]).some(m => m.id === msg.authorId) ||
+      (last.replyToId ? this.store.get(last.replyToId)?.authorId === msg.authorId : false)
+    // between two agents, taking turns is itself the conversation
+    if (toSender || this.config.agents.includes(msg.authorId) || msg.authorId === this.selfId) return [last.authorId]
+    const mine = [...recent].reverse().find(r => r.authorId === msg.authorId)
+    if (mine && msg.createdAt - mine.createdAt <= CONTINUITY_MS) {
+      const named = (JSON.parse(mine.mentions) as { id: string }[]).map(m => m.id)
+      if (named.includes(last.authorId)) return [last.authorId]
+    }
+    return []
   }
 
   /** This agent's place in the order agents answer a message nobody in particular was asked. */
@@ -448,6 +462,7 @@ export class Switchboard {
       ts: new Date(row.createdAt).toISOString(),
     }
     if (channel?.serverName) meta.server = attr(channel.serverName, 60)
+    if (channel?.tags && channel.kind === 'forum_post' && channel.tags.length > 0) meta.tags = attr(channel.tags.join(', '), 120)
     if (row.replyToId) {
       meta.reply_to_id = row.replyToId
       const target = this.store.get(row.replyToId)
@@ -744,7 +759,10 @@ export class Switchboard {
 
   /** Reads a chat's history from Discord, with who replied to what and the names behind the ids. */
   async fetchMessages(chatId: string, query: { limit?: number; before?: string; after?: string; around?: string }): Promise<string> {
-    const channel = await this.allowed(chatId)
+    await this.allowed(chatId)
+    // asked afresh: tags and names change
+    const channel = (await this.transport.channel(chatId)) ?? this.store.channel(chatId)
+    if (channel) this.store.saveChannel(channel)
     const limit = Math.max(1, Math.min(query.limit ?? 20, 100))
     const messages = await this.transport.history(chatId, { ...query, limit })
     if (messages.length === 0) return '(no messages)'
@@ -765,12 +783,14 @@ export class Switchboard {
       }
       const names = m.mentions.reduce((text, x) => text.replaceAll(`<@${x.id}>`, `@${x.name}`), textOf(m))
       const attachments = m.attachments.length > 0 ? ` +${m.attachments.length}att` : ''
-      const edited = m.editedAt ? ' (edited)' : ''
-      return `[${new Date(m.createdAt).toISOString()}] ${who}${reply}: ${names.replace(/[\r\n]+/g, ' ⏎ ')}${edited}  (id: ${m.id}${attachments})`
+      const edited = (m.editedAt ? ' (edited)' : '') + (m.pinned ? ' (pinned)' : '')
+      const reactions = m.reactions && m.reactions.length > 0 ? `  [${m.reactions.map(r => `${r.emoji}×${r.count}`).join(' ')}]` : ''
+      return `[${new Date(m.createdAt).toISOString()}] ${who}${reply}: ${names.replace(/[\r\n]+/g, ' ⏎ ')}${edited}${reactions}  (id: ${m.id}${attachments})`
     })
     const first = messages[0]!.id
     const lastId = messages[messages.length - 1]!.id
-    lines.push(`(${place(channel)}; older: before=${first}; newer: after=${lastId})`)
+    const tags = channel?.tags && channel.tags.length > 0 ? `; tags: ${channel.tags.join(', ')}` : ''
+    lines.push(`(${place(channel)}${tags}; older: before=${first}; newer: after=${lastId})`)
     return lines.join('\n')
   }
 
@@ -805,7 +825,10 @@ export class Switchboard {
     }
     const channels = this.store.channels().filter(c => c.name)
     lines.push(`Listening in ${channels.length} chats:`)
-    for (const c of channels.slice(0, 60)) lines.push(`  ${place(c)} (${c.kind}, chat: ${c.id})`)
+    for (const c of channels.slice(0, 60)) {
+      const tags = c.tags && c.tags.length > 0 ? `, ${c.kind === 'forum' ? 'offers tags' : 'tags'}: ${c.tags.join(', ')}` : ''
+      lines.push(`  ${place(c)} (${c.kind}, chat: ${c.id}${tags})`)
+    }
     return lines.join('\n')
   }
 

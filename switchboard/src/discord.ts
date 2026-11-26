@@ -92,12 +92,14 @@ export class DiscordTransport implements Transport {
         name: channel.name,
         parentId: channel.parentId ?? undefined,
         parentName: parent?.name,
+        tags: parent && 'availableTags' in parent ? channel.appliedTags.map(id => parent.availableTags.find(t => t.id === id)?.name ?? id) : undefined,
         ...server,
       }
     }
     const text = channel.type === ChannelType.GuildText || channel.type === ChannelType.GuildAnnouncement
     const forum = channel.type === ChannelType.GuildForum || channel.type === ChannelType.GuildMedia
-    return { id: channel.id, kind: text ? 'text' : forum ? 'forum' : 'other', name: channel.name, ...server }
+    const tags = 'availableTags' in channel ? channel.availableTags.map(t => t.name) : undefined
+    return { id: channel.id, kind: text ? 'text' : forum ? 'forum' : 'other', name: channel.name, tags, ...server }
   }
 
   async listChannels(): Promise<ChannelInfo[]> {
@@ -218,6 +220,8 @@ export class DiscordTransport implements Transport {
         url: a.url,
       })),
       extra: extras.length > 0 ? extras.join('\n') : undefined,
+      reactions: message.reactions.cache.size > 0 ? [...message.reactions.cache.values()].map(r => ({ emoji: r.emoji.name ?? '?', count: r.count })) : undefined,
+      pinned: message.pinned || undefined,
       system: message.system || undefined,
     }
   }
