@@ -4,8 +4,8 @@
  */
 
 import {
-  ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Client, GatewayIntentBits,
-  MessageReferenceType, Partials, Routes,
+  ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
+  GatewayIntentBits, MessageFlags, MessageReferenceType, Partials, Routes, TextDisplayBuilder,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { mkdirSync, statSync, writeFileSync } from 'fs'
@@ -410,14 +410,36 @@ export class DiscordTransport implements Transport {
 
   // ---------------------------------------------------------------- permission prompts
 
-  private permissionButtons(requestId: string, withMore: boolean) {
-    const row = new ActionRowBuilder<ButtonBuilder>()
-    if (withMore) row.addComponents(new ButtonBuilder().setCustomId(`perm:more:${requestId}`).setLabel('See more').setStyle(ButtonStyle.Secondary))
-    row.addComponents(
-      new ButtonBuilder().setCustomId(`perm:allow:${requestId}`).setLabel('Allow').setEmoji('✅').setStyle(ButtonStyle.Success),
-      new ButtonBuilder().setCustomId(`perm:deny:${requestId}`).setLabel('Deny').setEmoji('❌').setStyle(ButtonStyle.Danger),
-    )
-    return row
+  /**
+   * A permission prompt as one card: what tool, why, and exactly what it would run, with the
+   * buttons underneath. Once answered, the same card shows the answer and who gave it.
+   */
+  private permissionCard(request: PermissionRequest, answer?: { allow: boolean; by: string }) {
+    let input: Record<string, unknown> | null = null
+    try {
+      input = JSON.parse(request.inputPreview) as Record<string, unknown>
+    } catch {}
+    const fence = (text: string, language: string) => '```' + language + '\n' + text.replaceAll('```', 'ʼʼʼ').slice(0, 1500) + '\n```'
+    // a shell command reads best as the command itself; anything else as its JSON
+    const body =
+      input && typeof input.command === 'string'
+        ? fence(input.command, 'bash')
+        : fence(input ? JSON.stringify(input, null, 2) : request.inputPreview, input ? 'json' : '')
+    const why = (input && typeof input.description === 'string' ? input.description : request.description).slice(0, 500)
+    const card = new ContainerBuilder().setAccentColor(answer ? (answer.allow ? 0x3ba55d : 0xed4245) : 0xf0b232)
+    card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`### 🔐 Permission: ${request.toolName}\n${why}`))
+    card.addTextDisplayComponents(new TextDisplayBuilder().setContent(body))
+    if (answer) {
+      card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`${answer.allow ? '✅ Allowed' : '❌ Denied'} by ${answer.by}`))
+    } else {
+      card.addActionRowComponents(
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+          new ButtonBuilder().setCustomId(`perm:allow:${request.requestId}`).setLabel('Allow').setStyle(ButtonStyle.Success),
+          new ButtonBuilder().setCustomId(`perm:deny:${request.requestId}`).setLabel('Deny').setStyle(ButtonStyle.Danger),
+        ),
+      )
+    }
+    return card
   }
 
   async askPermission(userIds: string[], request: PermissionRequest): Promise<void> {
@@ -426,7 +448,7 @@ export class DiscordTransport implements Transport {
       this.permissionUsers.add(userId)
       try {
         const user = await this.client.users.fetch(userId)
-        await user.send({ content: `🔐 Permission: ${request.toolName}`, components: [this.permissionButtons(request.requestId, true)] })
+        await user.send({ components: [this.permissionCard(request)], flags: MessageFlags.IsComponentsV2 })
       } catch (e) {
         this.log(`permission prompt to ${userId} failed: ${e}`)
       }
@@ -435,30 +457,24 @@ export class DiscordTransport implements Transport {
 
   private async onInteraction(interaction: Interaction): Promise<void> {
     if (!interaction.isButton()) return
-    const match = /^perm:(allow|deny|more):([a-km-z]{5})$/.exec(interaction.customId)
+    const match = /^perm:(allow|deny):([a-km-z]{5})$/.exec(interaction.customId)
     if (!match) return
     if (!this.permissionUsers.has(interaction.user.id)) {
       await interaction.reply({ content: 'Not authorized.', ephemeral: true }).catch(() => {})
       return
     }
     const [, behavior, requestId] = match as unknown as [string, string, string]
-    if (behavior === 'more') {
-      const request = this.pendingPermissions.get(requestId)
-      if (!request) {
-        await interaction.reply({ content: 'Details no longer available.', ephemeral: true }).catch(() => {})
-        return
-      }
-      let input = request.inputPreview
-      try {
-        input = JSON.stringify(JSON.parse(input), null, 2)
-      } catch {}
-      const text = `🔐 Permission: ${request.toolName}\n\n${request.description}\n\n${input}`.slice(0, 1900)
-      await interaction.update({ content: text, components: [this.permissionButtons(requestId, false)] }).catch(() => {})
+    const request = this.pendingPermissions.get(requestId)
+    if (!request) {
+      await interaction.reply({ content: 'This request is no longer waiting.', ephemeral: true }).catch(() => {})
       return
     }
+    const allow = behavior === 'allow'
     this.pendingPermissions.delete(requestId)
-    this.handlers?.onPermissionAnswer(requestId, behavior === 'allow', interaction.user.id)
-    const label = behavior === 'allow' ? '✅ Allowed' : '❌ Denied'
-    await interaction.update({ content: `${interaction.message.content}\n\n${label}`, components: [] }).catch(() => {})
+    this.handlers?.onPermissionAnswer(requestId, allow, interaction.user.id)
+    const by = interaction.user.globalName ?? interaction.user.username
+    await interaction
+      .update({ components: [this.permissionCard(request, { allow, by })], flags: MessageFlags.IsComponentsV2 })
+      .catch(e => this.log(`could not update the permission card: ${e}`))
   }
 }
