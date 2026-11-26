@@ -5,8 +5,8 @@
 
 import {
   ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
-  GatewayIntentBits, MessageFlags, MessageReferenceType, ModalBuilder, Partials, Routes, TextDisplayBuilder,
-  TextInputBuilder, TextInputStyle,
+  GatewayIntentBits, LabelBuilder, MessageFlags, MessageReferenceType, ModalBuilder, Partials, RadioGroupBuilder,
+  RadioGroupOptionBuilder, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { mkdirSync, statSync, writeFileSync } from 'fs'
@@ -473,16 +473,23 @@ export class DiscordTransport implements Transport {
       return
     }
 
-    // "Answer with a note": a small form for the decision and what the agent should know
+    // "Answer with a note": a form with the decision as a choice and a note for the agent
     if (interaction.isButton() && behavior === 'note') {
       const form = new ModalBuilder().setCustomId(`perm:noted:${requestId}`).setTitle(`Permission: ${request.toolName}`.slice(0, 45))
-      form.addComponents(
-        new ActionRowBuilder<TextInputBuilder>().addComponents(
-          new TextInputBuilder().setCustomId('decision').setLabel('Allow or deny?').setStyle(TextInputStyle.Short).setValue('deny').setRequired(true).setMaxLength(5),
+      form.addLabelComponents(
+        new LabelBuilder().setLabel('Decision').setRadioGroupComponent(
+          new RadioGroupBuilder()
+            .setCustomId('decision')
+            .setRequired(true)
+            .addOptions(
+              new RadioGroupOptionBuilder().setLabel('Deny').setValue('deny').setDescription('The agent does not run it').setDefault(true),
+              new RadioGroupOptionBuilder().setLabel('Allow').setValue('allow').setDescription('The agent runs it as shown'),
+            ),
         ),
-        new ActionRowBuilder<TextInputBuilder>().addComponents(
-          new TextInputBuilder().setCustomId('note').setLabel('Note for the agent').setStyle(TextInputStyle.Paragraph).setPlaceholder('What it should do instead, or what to watch out for').setRequired(true).setMaxLength(1000),
-        ),
+        new LabelBuilder()
+          .setLabel('Note for the agent')
+          .setDescription('What it should do instead, or what to watch out for')
+          .setTextInputComponent(new TextInputBuilder().setCustomId('note').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(1000)),
       )
       await interaction.showModal(form).catch(e => this.log(`could not open the permission form: ${e}`))
       return
@@ -491,7 +498,8 @@ export class DiscordTransport implements Transport {
     let allow = behavior === 'allow'
     let note: string | undefined
     if (interaction.isModalSubmit()) {
-      allow = /^\s*(a|y)/i.test(interaction.fields.getTextInputValue('decision'))
+      // only the exact value of the "Allow" choice allows; anything else, or nothing, denies
+      allow = interaction.fields.getRadioGroup('decision') === 'allow'
       note = interaction.fields.getTextInputValue('note')
     }
     this.pendingPermissions.delete(requestId)
