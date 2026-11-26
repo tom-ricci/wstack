@@ -167,6 +167,17 @@ export class Store {
     return { before, after }
   }
 
+  /** Everything kept as context that the session has still not been shown, in any chat: oldest first. */
+  unshownContext(limit: number): Row[] {
+    const rows = this.db
+      .query(
+        `SELECT ${COLUMNS} FROM messages WHERE state = 'context' AND shown = 0 AND deleted = 0
+           AND kind != 'stranger' AND kind != 'self' ORDER BY created_at DESC, id DESC LIMIT ?`,
+      )
+      .all(limit) as Row[]
+    return rows.reverse()
+  }
+
   markShown(ids: string[]): void {
     for (const id of ids) this.db.query('UPDATE messages SET shown = 1 WHERE id = ?').run(id)
   }

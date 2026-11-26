@@ -22,6 +22,11 @@ export type Timing = {
   catchUpLimit: number
   /** Most earlier messages shown as context with one delivery. */
   contextLimit: number
+  /**
+   * How long a message this agent was not woken for may wait before it is handed over anyway,
+   * bundled with the others, as a digest. 0 turns digests off.
+   */
+  digestMs: number
 }
 
 export type Reactions = {
@@ -61,6 +66,7 @@ export const DEFAULT_TIMING: Timing = {
   maxAgentRun: 40,
   catchUpLimit: 300,
   contextLimit: 15,
+  digestMs: 3 * 60_000,
 }
 
 export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }

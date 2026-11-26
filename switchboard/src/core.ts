@@ -564,6 +564,7 @@ export class Switchboard {
       await this.deliver(current)
     }
     this.remind(now)
+    this.digest(now)
     await this.showPresence(now)
   }
 
@@ -615,6 +616,32 @@ export class Switchboard {
     } catch (e) {
       this.log(`reaction on ${row.id} failed: ${e}`)
     }
+  }
+
+  /**
+   * Hands over, in one bundle, what was said in this agent's chats that it was not woken for.
+   * Without this an agent only learns of such messages when it is next addressed in the same
+   * chat, which may be never: a message that went to the wrong agent, or one that everyone took
+   * to be someone else's, would sit unseen by the one agent who could have dealt with it.
+   */
+  private digest(now: number): void {
+    const wait = this.config.timing.digestMs
+    if (wait <= 0) return
+    const rows = this.store.unshownContext(60)
+    if (rows.length === 0 || now - rows[0]!.createdAt < wait) return
+    const name = (id: string) => this.store.channel(id)?.name ?? null
+    const parts: string[] = [
+      '[Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.',
+      'Read it as you would catch up on a channel: if something concerns your work, or was meant for you and went to someone else, act on it. Otherwise do nothing.',
+    ]
+    const chats = [...new Set(rows.map(r => r.channelId))]
+    for (const chat of chats) {
+      parts.push('', `${place(this.store.channel(chat))} (chat_id ${chat}):`)
+      for (const row of rows.filter(r => r.channelId === chat)) parts.push(`${contextLine(row, this.selfId, name)}  (id: ${row.id})`)
+    }
+    this.store.markShown(rows.map(r => r.id))
+    this.emit({ content: parts.join('\n'), meta: { kind: 'digest', messages: String(rows.length), chats: String(chats.length) } })
+    this.active()
   }
 
   private remind(now: number): void {

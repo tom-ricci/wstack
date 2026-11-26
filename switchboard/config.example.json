@@ -10,7 +10,8 @@
     "nudgeAfterMs": 300000,
     "maxAgentRun": 40,
     "catchUpLimit": 300,
-    "contextLimit": 15
+    "contextLimit": 15,
+    "digestMs": 180000
   },
   "reactions": { "seen": "👀", "done": "✅", "noted": "👍" }
 }

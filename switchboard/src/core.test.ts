@@ -669,6 +669,33 @@ describe('the router sees what each agent is doing', () => {
   })
 })
 
+describe('digests', () => {
+  test('what an agent was not woken for reaches it anyway after a while, once, in one bundle', async () => {
+    const w = world(['agentA', 'agentB'])
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, '<@agentB> the cache needs flushing before five')
+    w.clock.advance(20_000)
+    w.server.post('agentB', GENERAL, 'I cannot reach the cache host. Whoever owns it will have to.')
+    await w.settle()
+    await w.tick()
+    expect(a.got).toHaveLength(0)
+    w.clock.advance(DEFAULT_TIMING.digestMs)
+    await w.tick()
+    expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.meta).toMatchObject({ kind: 'digest', messages: '2' })
+    expect(a.got[0]!.content).toContain('the cache needs flushing before five')
+    expect(a.got[0]!.content).toContain('Whoever owns it will have to.')
+    w.clock.advance(DEFAULT_TIMING.digestMs * 4)
+    await w.tick()
+    expect(a.got).toHaveLength(1)
+    // already shown, so it does not come again as context of the next delivery
+    w.server.post(ADMIN, GENERAL, '<@agentA> can you?')
+    await w.settle()
+    expect(a.got[1]!.content).toBe('@Ada can you?')
+  })
+})
+
 describe('naming people', () => {
   test('writing @Name mentions that person or agent, and status lists who there is', async () => {
     const w = world()
