@@ -14,6 +14,7 @@ import { realpathSync } from 'fs'
 import { homedir } from 'os'
 import { join, sep } from 'path'
 import type { Config } from './config.ts'
+import type { SelectRequest } from './router.ts'
 import { attr, bodyText, chunk, clock, contextLine, deliveryText, excerpt, neutral, place, roleWord } from './format.ts'
 import { idAfter, textOf, type Row, type Store } from './store.ts'
 import type {
@@ -34,10 +35,15 @@ const PRESENCE_EVERY_MS = 20_000
 const MAX_NUDGES = 3
 /** A session reported as working for longer than this without any sign of life is taken to have ended without saying so. */
 const STALE_WORK_MS = 2 * 60 * 60_000
+/** How long a message waits for the router's decision before agents fall back to taking turns. */
+const ROUTER_WAIT_MS = 15_000
 /** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
 const ASSUMED_WORK_MS = 90_000
 
 export type Session = { state: 'working' | 'idle'; at: number; hook: boolean }
+
+/** Asks the shared router which agents a message is for. Null when it cannot be reached. */
+export type Selector = (request: SelectRequest) => Promise<string[] | null>
 
 export type CoreOptions = {
   config: Config
@@ -45,6 +51,7 @@ export type CoreOptions = {
   transport: Transport
   emit: (notification: Notification) => void
   permissionAnswer?: (requestId: string, allow: boolean) => void
+  selector?: Selector
   now?: () => number
   log?: (line: string) => void
 }
@@ -67,6 +74,7 @@ export class Switchboard {
   private permissionAnswer: (requestId: string, allow: boolean) => void
   private now: () => number
   private log: (line: string) => void
+  private selector: Selector | null
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
   /** While catching up, live messages wait here so they cannot move a chat's read position past what was missed. */
@@ -87,6 +95,7 @@ export class Switchboard {
     this.permissionAnswer = options.permissionAnswer ?? (() => {})
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
+    this.selector = options.selector ?? null
   }
 
   private get selfId(): string {
@@ -358,6 +367,7 @@ export class Switchboard {
 
     let state: MessageState = 'recorded'
     let dueAt: number | null = null
+    let routed = false
     if (kind === 'self' || kind === 'stranger') {
       state = 'recorded'
     } else if (channel?.kind === 'dm' && kind === 'agent') {
@@ -381,9 +391,16 @@ export class Switchboard {
         state = 'queued'
         // turns are taken on missed messages too: agents that come back together would otherwise all answer
         dueAt = now + this.rank(msg) * this.config.timing.staggerMs
+        // with a router, a person's message waits for its decision instead; taking turns is
+        // what happens if the decision does not come
+        if (this.selector && !fromAgent) {
+          dueAt += ROUTER_WAIT_MS
+          routed = true
+        }
       }
     }
     this.record(msg, state, dueAt, missed, channel)
+    if (routed) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
     if (kind === 'self' && this.sending === 0 && !this.sentIds.has(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
       const target = msg.replyToId ? this.store.get(msg.replyToId) : null
@@ -393,6 +410,33 @@ export class Switchboard {
       for (const row of settled) await this.settle(row, 'replied')
     }
     if (state === 'queued' && dueAt !== null && dueAt <= now) await this.tick()
+  }
+
+  /**
+   * Asks the router who a message is for. If this agent is picked, the message is handed over
+   * at once; if not, it becomes context. If no decision comes, it stays queued for its turn.
+   */
+  private async route(msg: Msg, channel: ChannelInfo | null, kind: SenderKind, addressed: Addressed): Promise<void> {
+    const name = (id: string) => this.store.channel(id)?.name ?? null
+    const recent = this.store
+      .recent(msg.channelId, 12)
+      .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0)
+      .map(r => contextLine(r, this.selfId, name).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
+    const session = this.session(this.now())
+    const picked = await this.selector!({
+      message: { id: msg.id, where: place(channel), sender: msg.authorName, senderRole: roleWord(kind), addressed, text: excerpt(textOf(msg), 1500) },
+      recent,
+      agent: { id: this.selfId, state: session.state, open: this.openForPeople().length },
+    })
+    if (!picked) return
+    const row = this.store.get(msg.id)
+    if (!row || row.state !== 'queued') return
+    if (picked.includes(this.selfId)) {
+      this.store.setState(msg.id, 'queued', this.now())
+      await this.tick()
+    } else {
+      this.store.setState(msg.id, 'context')
+    }
   }
 
   async onEdit(msg: Msg): Promise<void> {

@@ -11,7 +11,7 @@ import { rmSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
 import { configProblems, loadConfig } from './config.ts'
-import { Switchboard } from './core.ts'
+import { Switchboard, type Selector } from './core.ts'
 import { DiscordTransport } from './discord.ts'
 import { loadScenario } from './scenario.ts'
 import { Store } from './store.ts'
@@ -71,10 +71,30 @@ if (scenario) for (const suffix of ['', '-wal', '-shm']) rmSync(recordPath + suf
 const store = new Store(recordPath)
 const transport: Transport =
   scenario?.transport ?? new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, log })
+/** Asks the shared router, if one is configured. No answer in time means no decision. */
+const selector: Selector | undefined = config.router
+  ? async request => {
+      try {
+        const response = await fetch(new URL('/select', config.router).href, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(request),
+          signal: AbortSignal.timeout(14_000),
+        })
+        const decision = (await response.json()) as { wake?: string[] }
+        return Array.isArray(decision.wake) ? decision.wake : null
+      } catch (e) {
+        log(`router unreachable: ${e}`)
+        return null
+      }
+    }
+  : undefined
+
 const core = new Switchboard({
   config,
   store,
   transport,
+  selector,
   log,
   emit: notification => {
     mcp

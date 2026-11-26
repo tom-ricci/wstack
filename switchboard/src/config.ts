@@ -49,6 +49,8 @@ export type Config = {
   channels: string[]
   timing: Timing
   reactions: Reactions
+  /** The address of a shared router (see router.ts), if one decides who is woken. Without it, agents take turns. */
+  router?: string
   /** Files and directories the agent must never upload: wherever the token was read from. */
   protectedPaths: string[]
 }
@@ -97,6 +99,7 @@ function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     channels: strings(raw.channels),
     timing: { ...DEFAULT_TIMING, ...((raw.timing as Partial<Timing> | undefined) ?? {}) },
     reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
+    router: typeof raw.router === 'string' ? raw.router : undefined,
     protectedPaths: [path],
   }
 }

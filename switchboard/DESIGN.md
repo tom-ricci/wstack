@@ -214,3 +214,27 @@ could imitate the harness's own labels.
   question, because missed messages skipped the turn order. They take turns on those now.
 - Agents could not find the forum, because only chats that hold messages were listed. Forums
   are listed now. Agents still cannot see which tags a post carries.
+
+## The router prototype
+
+`src/router.ts` is an alternative to per-agent turn-taking, built to compare the two. It is one
+shared process for a room. For each message from a person that names nobody, every agent's
+harness asks it who the message is for; the first to ask starts one decision by a small, fast
+model, and the others get the same answer. The agents it picks are handed the message at once;
+the rest keep it as context. It never rewrites or relays anything: agents still receive
+messages from, and send them through, their own harness. If it cannot be reached within 15
+seconds, agents fall back to taking turns.
+
+First results on the test server, three agents with different specialities:
+
+- A design question, an operations question and a database question each went to the agent
+  whose speciality it was, and only to that agent. No agent dominated.
+- A roll call woke all three, and all three answered within four seconds of the message,
+  against up to 16 seconds with turn-taking for three agents.
+- A decision took 1.6 to 2.2 seconds, with the model called through the `claude` command line.
+
+What it does not solve: agents acting at the same moment on a fast exchange (it wakes them
+together, it does not order them), and claims on work. What it costs: a process every agent
+must be able to reach, which is simple on one machine and a real question across several, and a
+model call per unaddressed message. The agent descriptions it decides by are one line each in
+its configuration.

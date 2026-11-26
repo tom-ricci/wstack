@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
-import { Switchboard } from './core.ts'
+import { Switchboard, type Selector } from './core.ts'
+import { createRouter, parse, type RouterConfig } from './router.ts'
 import { FakeServer, FakeTransport } from './fake.ts'
 import { chunk } from './format.ts'
 import { Store } from './store.ts'
@@ -13,7 +14,7 @@ const GENERAL = 'general'
 type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
-function world(agentIds = ['agentA', 'agentB', 'agentC']) {
+function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector) {
   let time = 1_700_000_000_000
   const clock = { now: () => time, advance: (ms: number) => (time += ms) }
   const server = new FakeServer(clock.now)
@@ -36,6 +37,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC']) {
     const core = new Switchboard({
       config, store, transport, now: clock.now,
       emit: n => got.push(n),
+      selector,
       permissionAnswer: (requestId, allow) => permissions.push([requestId, allow]),
     })
     return { id, core, store, transport, got, permissions }
@@ -585,6 +587,62 @@ describe('things a review found', () => {
     w.server.editMessage(old.id, '<@agentA> ancient request, reworded')
     await w.settle()
     expect(a.got).toHaveLength(0)
+  })
+})
+
+describe('with a router', () => {
+  const config: RouterConfig = {
+    port: 0, model: 'test',
+    agents: [
+      { id: 'agentA', name: 'Ada', description: 'databases' },
+      { id: 'agentB', name: 'Bo', description: 'design' },
+      { id: 'agentC', name: 'Cy', description: 'deploys' },
+    ],
+  }
+
+  test('only the agents the router picks are woken, at once; the rest keep the message as context', async () => {
+    let asked = 0
+    const router = createRouter(config, async () => {
+      asked++
+      return '{"wake": ["agentB"], "reason": "design question"}'
+    })
+    const w = world(undefined, async request => (await router.select(request)).wake)
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'what colour should the button be?')
+    await w.settle()
+    expect(asked).toBe(1) // three agents asked; the model was called once
+    expect(w.agents.agentB!.got).toHaveLength(1)
+    expect(w.agents.agentA!.got).toHaveLength(0)
+    w.clock.advance(120_000)
+    await w.tick()
+    expect(w.agents.agentA!.got).toHaveLength(0)
+    // and the one that was not picked sees it later, as context
+    w.server.post(ADMIN, GENERAL, '<@agentA> and which table holds the theme?')
+    await w.settle()
+    expect(w.agents.agentA!.got[0]!.content).toContain('what colour should the button be?')
+  })
+
+  test('when the router cannot be reached, agents fall back to taking turns', async () => {
+    const w = world(undefined, async () => null)
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'anyone there?')
+    await w.settle()
+    for (const a of Object.values(w.agents)) expect(a.got).toHaveLength(0)
+    w.clock.advance(120_000)
+    await w.tick()
+    for (const a of Object.values(w.agents)) expect(a.got).toHaveLength(1)
+  })
+
+  test('a model answer that is not what was asked for wakes everyone; unknown ids are dropped; a person always gets someone', async () => {
+    const garbled = createRouter(config, async () => 'I think Bo should take it')
+    const request = {
+      message: { id: 'm1', where: '#general', sender: 'Sam', senderRole: 'admin', addressed: 'nobody', text: 'hi' },
+      recent: [], agent: { id: 'agentA', state: 'idle' as const, open: 0 },
+    }
+    expect((await garbled.select(request)).wake).toEqual(['agentA', 'agentB', 'agentC'])
+    expect(parse(config, '{"wake": ["agentB", "mallory", "agentB"]}')!.wake).toEqual(['agentB'])
+    const nobody = createRouter(config, async () => '{"wake": []}')
+    expect((await nobody.select({ ...request, message: { ...request.message, id: 'm2' } })).wake).toEqual(['agentA'])
   })
 })
 
