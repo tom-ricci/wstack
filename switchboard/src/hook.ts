@@ -29,6 +29,14 @@ async function main(): Promise<void> {
   const event = input.hook_event_name ?? process.argv[2] ?? ''
   store.setFact('hook_seen', String(now))
 
+  if (event === 'StopFailure') {
+    // the turn ended in an error. the server makes that visible (see reportFailure in core.ts)
+    const raw = input as Record<string, unknown>
+    const error = [raw.error, raw.error_message, raw.message, raw.reason].find(v => typeof v === 'string') as string | undefined
+    store.setFact('session', JSON.stringify({ state: 'failed', at: now, hook: true, error }))
+    return
+  }
+
   if (event !== 'Stop') {
     const state = event === 'UserPromptSubmit' ? 'working' : 'idle'
     store.setFact('session', JSON.stringify({ state, at: now, hook: true }))

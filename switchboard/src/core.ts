@@ -40,7 +40,8 @@ const ROUTER_WAIT_MS = 15_000
 /** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
 const ASSUMED_WORK_MS = 90_000
 
-export type Session = { state: 'working' | 'idle'; at: number; hook: boolean }
+/** `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing. */
+export type Session = { state: 'working' | 'idle' | 'failed'; at: number; hook: boolean; error?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
 export type Selector = (request: SelectRequest) => Promise<string[] | null>
@@ -86,6 +87,8 @@ export class Switchboard {
   private pendingPermissions = new Map<string, string>()
   /** The names of the people and agents this agent knows, by id. */
   private roster = new Map<string, string>()
+  /** Messages the agent was shown when it went to send, so it is not stopped for the same ones twice. */
+  private warned = new Set<string>()
 
   constructor(options: CoreOptions) {
     this.config = options.config
@@ -430,7 +433,7 @@ export class Switchboard {
     const picked = await this.selector!({
       message: { id: msg.id, where: place(channel), sender: msg.authorName, senderRole: roleWord(kind), addressed, text: excerpt(textOf(msg), 1500) },
       recent,
-      agent: { id: this.selfId, state: session.state, open: this.openForPeople().length, work },
+      agent: { id: this.selfId, state: session.state === 'working' ? 'working' : 'idle', open: this.openForPeople().length, work },
     })
     if (!picked) return
     const row = this.store.get(msg.id)
@@ -563,6 +566,7 @@ export class Switchboard {
       if (!current || current.state !== 'queued') continue
       await this.deliver(current)
     }
+    await this.reportFailure(now)
     this.remind(now)
     this.digest(now)
     await this.showPresence(now)
@@ -583,6 +587,7 @@ export class Switchboard {
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name), meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
+    this.store.setFact('last_delivery', JSON.stringify({ chatId: row.channelId, messageId: row.id, at: now }))
     for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
     this.store.markShown([...before, ...after].map(r => r.id))
     this.active()
@@ -619,6 +624,31 @@ export class Switchboard {
   }
 
   /**
+   * A turn that ends in an error leaves the agent silent with nothing to show for it. The hook
+   * records the failure; this makes it visible, once: a mark on the message the agent was on,
+   * and a line in that chat, so whoever was waiting knows to stop waiting.
+   */
+  private async reportFailure(now: number): Promise<void> {
+    const session = this.readSession()
+    if (!session || session.state !== 'failed') return
+    if (this.store.getFact('failure_reported') === String(session.at)) return
+    this.store.setFact('failure_reported', String(session.at))
+    const raw = this.store.getFact('last_delivery')
+    if (!raw) return
+    const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
+    if (now - last.at > 6 * 60 * 60_000) return
+    const row = this.store.get(last.messageId)
+    try {
+      if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
+      await this.send(last.chatId, {
+        text: `(automatic) My last turn ended in an error before I finished${session.error ? `: ${excerpt(session.error, 200)}` : ''}. I have stopped and will not continue on my own. Send me a message to have me try again.`,
+      })
+    } catch (e) {
+      this.log(`could not report a failed turn: ${e}`)
+    }
+  }
+
+  /**
    * Hands over, in one bundle, what was said in this agent's chats that it was not woken for.
    * Without this an agent only learns of such messages when it is next addressed in the same
    * chat, which may be never: a message that went to the wrong agent, or one that everyone took
@@ -646,7 +676,7 @@ export class Switchboard {
 
   private remind(now: number): void {
     const session = this.session(now)
-    if (session.state === 'working') return
+    if (session.state !== 'idle') return
     for (const row of this.store.open()) {
       if (row.kind !== 'admin' && row.kind !== 'member') continue
       // again after twice as long each time, and then no more
@@ -694,14 +724,15 @@ export class Switchboard {
       return stale ? { state: 'idle', at: known.at, hook: true } : known
     }
     const at = Math.max(known?.at ?? 0, this.lastActivity)
-    return { state: now - at < ASSUMED_WORK_MS ? 'working' : 'idle', at, hook: false }
+    return { state: now - at < ASSUMED_WORK_MS ? 'working' : 'idle', at, hook: false } as Session
   }
 
   private async showPresence(now: number): Promise<void> {
     const session = this.session(now)
     const waiting = this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member').length
     let presence: Presence
-    if (session.state === 'working') presence = { status: 'dnd', text: waiting > 1 ? `Working · ${waiting} messages open` : 'Working' }
+    if (session.state === 'failed') presence = { status: 'idle', text: 'Stopped: last turn failed' }
+    else if (session.state === 'working') presence = { status: 'dnd', text: waiting > 1 ? `Working · ${waiting} messages open` : 'Working' }
     else if (waiting > 0) presence = { status: 'idle', text: `${waiting} message${waiting === 1 ? '' : 's'} open` }
     else presence = { status: 'online', text: 'Available' }
     const value = `${presence.status}|${presence.text}`
@@ -741,6 +772,23 @@ export class Switchboard {
       out = out.replace(new RegExp(`@${escaped}(?![\\w])`, 'gi'), `<@${id}>`)
     }
     return out
+  }
+
+  /**
+   * Messages in a chat from others that the session has not read: still waiting their turn, kept
+   * as context and not yet shown, or handed over while the current turn was already under way.
+   */
+  private unseenIn(chatId: string): Row[] {
+    const turn = this.turnStart()
+    return this.store
+      .recent(chatId, 30)
+      .filter(r => r.kind !== 'self' && r.kind !== 'stranger' && r.deleted === 0 && !this.warned.has(r.id))
+      .filter(
+        r =>
+          r.state === 'queued' ||
+          (r.state === 'context' && r.shown === 0) ||
+          (turn !== null && r.deliveredAt !== null && r.deliveredAt > turn + 2000),
+      )
   }
 
   /** Sends through the transport, remembering the message as this agent's own tool-sent one. */
@@ -801,6 +849,19 @@ export class Switchboard {
     await this.allowed(chatId)
     if (!text.trim() && files.length === 0) throw new Error('nothing to send')
     for (const file of files) this.sendable(file)
+    // what a person sees before pressing send: anything said here since they last looked.
+    // without this, two agents answering at once keep replying to a state the other has left
+    const unseen = this.unseenIn(chatId)
+    if (unseen.length > 0) {
+      for (const row of unseen) this.warned.add(row.id)
+      this.store.markShown(unseen.filter(r => r.state === 'context').map(r => r.id))
+      const name = (id: string) => this.store.channel(id)?.name ?? null
+      return [
+        `NOT SENT. ${unseen.length === 1 ? 'A message has' : `${unseen.length} messages have`} arrived in this chat since you last read it:`,
+        ...unseen.map(r => `${contextLine(r, this.selfId, name)}  (id: ${r.id})`),
+        'If what you wrote still stands, call reply again with the same text and it will be sent. If these change your answer, revise it first.',
+      ].join('\n')
+    }
     const parts = chunk(this.withMentions(text))
     // a reply arrow is for pointing back past other messages. answering the latest message in a
     // chat is just talking, as people do, so it goes out plain; it still settles that message

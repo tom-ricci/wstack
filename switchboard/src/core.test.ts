@@ -200,13 +200,16 @@ describe('delivery', () => {
     const b = w.agents.agentB!
     w.server.post(ADMIN, GENERAL, '<@agentA> <@agentB> sort it out between you')
     await w.settle()
+    // sends, and sends again if first shown what arrived meanwhile
+    const say = async (agent: Agent, text: string) => {
+      if ((await agent.core.reply(GENERAL, text)).startsWith('NOT SENT')) await agent.core.reply(GENERAL, text)
+      await w.settle()
+    }
     for (let i = 0; i < DEFAULT_TIMING.maxAgentRun; i++) {
       w.clock.advance(1000)
-      await a.core.reply(GENERAL, `a says ${i}`)
-      await w.settle()
+      await say(a, `a says ${i}`)
       w.clock.advance(1000)
-      await b.core.reply(GENERAL, `b says ${i}`)
-      await w.settle()
+      await say(b, `b says ${i}`)
     }
     // each heard the other for a while without anyone being named, then it stopped
     expect(a.got.length).toBeGreaterThan(10)
@@ -693,6 +696,51 @@ describe('digests', () => {
     w.server.post(ADMIN, GENERAL, '<@agentA> can you?')
     await w.settle()
     expect(a.got[1]!.content).toBe('@Ada can you?')
+  })
+})
+
+describe('speaking at the same time', () => {
+  test('an agent about to send is shown what arrived meanwhile, once, and can then send', async () => {
+    const w = world(['agentA', 'agentB'])
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, '<@agentA> <@agentB> pick a name for the project between you')
+    await w.settle()
+    w.clock.advance(3000)
+    await w.agents.agentB!.core.reply(GENERAL, 'I propose Kestrel.')
+    await w.settle()
+    const before = w.server.messages.length
+    const held = await a.core.reply(GENERAL, 'I propose Heron.')
+    expect(held).toContain('NOT SENT')
+    expect(held).toContain('I propose Kestrel.')
+    expect(w.server.messages.length).toBe(before)
+    expect(await a.core.reply(GENERAL, 'Kestrel is fine by me.')).toContain('sent')
+    expect(w.server.messages.length).toBe(before + 1)
+  })
+})
+
+describe('a failed turn', () => {
+  test('is made visible once: a mark on the message, a line in the chat, and the status', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    const a = w.agents.agentA!
+    const asked = w.server.post(ADMIN, GENERAL, '<@agentA> summarise the incident')
+    await w.settle()
+    a.store.setFact('hook_seen', '1')
+    a.store.setFact('session', JSON.stringify({ state: 'failed', at: w.clock.now(), hook: true, error: 'API Error: overloaded' }))
+    w.clock.advance(30_000)
+    await w.tick()
+    expect(w.server.reactionsOf('agentA', asked.id)).toContain('⚠️')
+    const last = w.server.messages[w.server.messages.length - 1]!
+    expect(last.content).toContain('My last turn ended in an error')
+    expect(last.content).toContain('API Error: overloaded')
+    expect(w.server.presences.get('agentA')).toEqual({ status: 'idle', text: 'Stopped: last turn failed' })
+    const count = w.server.messages.length
+    w.clock.advance(60_000)
+    await w.tick()
+    expect(w.server.messages.length).toBe(count)
+    // the message is still open, so the person is not told it was handled
+    expect(a.store.open()).toHaveLength(1)
   })
 })
 
