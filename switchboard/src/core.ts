@@ -104,8 +104,12 @@ export class Switchboard {
   private pieces = new Map<string, string[]>()
   /** The pieces of a message handed over in pieces, each id mapped to all of them: they are settled together. */
   private together = new Map<string, string[]>()
-  /** Messages deleted during a catch-up before they were recorded. */
+  /** Messages deleted while being recorded. */
   private goneEarly = new Set<string>()
+  /** When start() began. */
+  private startedAt = 0
+  /** Messages being recorded right now. */
+  private inFlight = new Map<string, Promise<void>>()
   /** Last pieces that stand for a piece said to this agent. */
   private toMe = new Set<string>()
   /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
@@ -124,7 +128,8 @@ export class Switchboard {
   /** When the agent last called one of this harness's tools: a sign of life, unlike being handed something. */
   private lastToolAt = 0
   /** While catching up, live messages wait here so they cannot move a chat's read position past what was missed. */
-  private held: Msg[] | null = null
+  /** What arrived live during a catch-up, in order: messages, edits and deletes. */
+  private held: Array<{ msg: Msg; edit?: true } | { deleted: [string, string] }> | null = null
   private ticking: Promise<void> = Promise.resolve()
   private sending = 0
   private sentIds = new Set<string>()
@@ -159,15 +164,24 @@ export class Switchboard {
 
   /** Connects, then reads everything said while this agent was not listening. */
   async start(): Promise<void> {
+    this.startedAt = this.now()
+    this.loadPieces()
     this.held = []
     await this.transport.start({
       onMessage: msg => {
-        if (this.held) this.held.push(msg)
+        if (this.held) this.held.push({ msg })
         else void this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`))
       },
       onReconnect: () => void this.reconnected().catch(e => this.log(`catch-up after reconnect failed: ${e}`)),
-      onEdit: msg => void this.onEdit(msg).catch(e => this.log(`edit ${msg.id} failed: ${e}`)),
-      onDelete: (channelId, messageId) => this.onDelete(channelId, messageId),
+      // edits and deletes wait with the messages during a catch-up, so they apply in the order they came
+      onEdit: msg => {
+        if (this.held) this.held.push({ msg, edit: true })
+        else void this.onEdit(msg).catch(e => this.log(`edit ${msg.id} failed: ${e}`))
+      },
+      onDelete: (channelId, messageId) => {
+        if (this.held) this.held.push({ deleted: [channelId, messageId] })
+        else this.onDelete(channelId, messageId)
+      },
       onReaction: reaction => void this.onReaction(reaction).catch(e => this.log(`reaction failed: ${e}`)),
       onPermissionAnswer: (requestId, allow, userId, note, userName) => {
         if (!this.config.admins.includes(userId)) return
@@ -206,21 +220,18 @@ export class Switchboard {
     await this.release()
   }
 
-  /** Handles the live messages that arrived during a catch-up. */
+  /** Handles what arrived live during a catch-up, in the order it came. */
   private async release(): Promise<void> {
     const held = this.held ?? []
     this.held = null
-    for (const msg of held) {
-      if (this.goneEarly.has(msg.id) && !this.store.get(msg.id)) {
-        // never handed over: kept only as a deleted message
-        this.goneEarly.delete(msg.id)
-        continue
-      }
-      await this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`))
+    // a message deleted before it was handed over is kept only as a deleted message
+    const gone = new Set(held.flatMap(e => ('deleted' in e ? [e.deleted[1]] : [])))
+    for (const e of held) {
+      if ('deleted' in e) this.onDelete(e.deleted[0], e.deleted[1])
+      else if (gone.has(e.msg.id) && !this.store.get(e.msg.id)) continue
+      else if (e.edit) await this.onEdit(e.msg).catch(err => this.log(`edit ${e.msg.id} failed: ${err}`))
+      else await this.onMessage(e.msg).catch(err => this.log(`message ${e.msg.id} failed: ${err}`))
     }
-    const gone = [...this.goneEarly]
-    this.goneEarly.clear()
-    for (const id of gone) this.onDelete('', id)
   }
 
   /** The connection was made anew: whatever was said in between has to be fetched. */
@@ -258,7 +269,8 @@ export class Switchboard {
     }
     // when this agent was last known to be running: anything newer in a chat it has no record
     // of (a thread or forum post opened while it was down) was missed, not old history
-    const aliveAt = Number(this.store.getFact('alive_at') ?? 0)
+    // never alive before: what came after this start began is live, not old history
+    const aliveAt = Number(this.store.getFact('alive_at') ?? 0) || this.startedAt
     for (const channel of channels) {
       this.store.saveChannel(channel)
       if (channel.kind === 'forum') continue // its posts are chats of their own
@@ -267,7 +279,7 @@ export class Switchboard {
         let fresh: Msg[]
         if (!last) {
           const recent = await this.transport.history(channel.id, { limit: 30 })
-          const old = aliveAt === 0 ? recent : recent.filter(m => m.createdAt <= aliveAt)
+          const old = recent.filter(m => m.createdAt <= aliveAt)
           for (const msg of old) this.record(msg, 'recorded', null, false)
           fresh = recent.filter(m => !old.includes(m))
         } else {
@@ -404,7 +416,28 @@ export class Switchboard {
 
   // ---------------------------------------------------------------- hearing
 
+  /**
+   * Records a message and decides what to do with it. An edit or delete that arrives while this
+   * is still under way waits for it, so it is applied to what was recorded rather than lost.
+   */
   async onMessage(msg: Msg, options: { missed?: boolean; contextOnly?: boolean } = {}): Promise<void> {
+    const before = this.inFlight.get(msg.id)
+    if (before) await before
+    const work = this.handleMessage(msg, options)
+    this.inFlight.set(msg.id, work)
+    try {
+      await work
+    } finally {
+      if (this.inFlight.get(msg.id) === work) this.inFlight.delete(msg.id)
+      // deleted while it was being recorded
+      if (this.goneEarly.has(msg.id) && this.store.get(msg.id)) {
+        this.goneEarly.delete(msg.id)
+        this.onDelete(msg.channelId, msg.id)
+      }
+    }
+  }
+
+  private async handleMessage(msg: Msg, options: { missed?: boolean; contextOnly?: boolean }): Promise<void> {
     if (this.store.has(msg.id)) return
     const channel = await this.channelOf(msg.channelId)
     const kind = this.kindOf(msg.authorId, msg.authorIsBot)
@@ -486,6 +519,7 @@ export class Switchboard {
         // a piece said to this agent makes the whole of it said to this agent, however many pieces back
         const toMe = ids.some(id => this.store.get(id)?.addressed === 'you')
         if (toMe) this.toMe.add(msg.id)
+        this.savePieces()
         if (toMe && routed) {
           routed = false
           dueAt = now
@@ -495,6 +529,7 @@ export class Switchboard {
       if (routed) {
         routeLater = true
         this.toRoute.set(msg.id, now + burst)
+        this.savePieces()
       }
     }
     this.record(msg, state, dueAt, missed, channel)
@@ -535,6 +570,18 @@ export class Switchboard {
     const reading = Array.isArray(answer) ? undefined : answer.reading
     const row = this.store.get(msg.id)
     if (!row || row.state !== 'queued') return
+    // edited while the router was asked: what it says now decides when it names someone
+    if (row.addressed === 'you') {
+      this.store.setState(msg.id, 'queued', this.now())
+      await this.tick()
+      return
+    }
+    if (row.addressed === 'someone_else') {
+      this.store.setState(msg.id, 'context')
+      // what it carried was not said to that someone: it is decided on by itself
+      this.releasePieces(msg.id, true, true)
+      return
+    }
     if (picked.includes(this.selfId)) {
       if (reading) this.readings.set(msg.id, reading)
       this.given.add(msg.id)
@@ -546,6 +593,8 @@ export class Switchboard {
   }
 
   async onEdit(msg: Msg): Promise<void> {
+    const pending = this.inFlight.get(msg.id)
+    if (pending) await pending.catch(() => {})
     const row = this.store.get(msg.id)
     if (!row) {
       // an edit to something never recorded: new only if it is newer than what this chat has
@@ -584,27 +633,36 @@ export class Switchboard {
   onDelete(_channelId: string, messageId: string): void {
     const row = this.store.get(messageId)
     if (!row) {
-      // deleted while catching up, before it was recorded: settled once it is (found live: a
-      // question deleted just after a restart was answered anyway)
-      if (this.held) this.goneEarly.add(messageId)
+      // deleted while it was being recorded: settled once it is
+      if (this.inFlight.has(messageId)) this.goneEarly.add(messageId)
       return
     }
     this.store.markDeleted(messageId)
     if (row.state === 'delivered' || row.state === 'queued') this.store.resolve(messageId, 'deleted', this.now())
     // the last piece of a message sent in pieces is gone before it was handed over: the piece
     // before it takes its place, so the rest of what the person said is not lost with it
+    this.releasePieces(messageId, row.state === 'queued', false)
+  }
+
+  /**
+   * The message that carried earlier pieces will not be handed over (deleted, or edited to be for
+   * someone else): the latest piece left takes its place, with the ones before it.
+   */
+  private releasePieces(messageId: string, wasQueued: boolean, askRouter: boolean): void {
     const pieces = this.pieces.get(messageId)
     this.pieces.delete(messageId)
     const wasToMe = this.toMe.delete(messageId)
     const routing = this.toRoute.delete(messageId)
-    if (row.state !== 'queued' || !pieces) return
+    if (pieces) this.savePieces()
+    if (!wasQueued || !pieces) return
     const live = pieces.filter(id => this.store.get(id)?.deleted === 0)
     const heir = live.pop()
     if (!heir) return
     if (live.length > 0) this.pieces.set(heir, live)
     if (wasToMe) this.toMe.add(heir)
+    this.savePieces()
     const now = this.now()
-    if (routing && !wasToMe && this.store.get(heir)?.addressed !== 'you') {
+    if ((routing || (askRouter && this.selector)) && !wasToMe && this.store.get(heir)?.addressed !== 'you') {
       this.store.setState(heir, 'queued', now + ROUTER_WAIT_MS)
       this.toRoute.set(heir, now)
     } else {
@@ -686,6 +744,7 @@ export class Switchboard {
     for (const [id, at] of this.toRoute) {
       if (at > now) continue
       this.toRoute.delete(id)
+      this.savePieces()
       const row = this.store.get(id)
       if (!row || row.state !== 'queued') continue
       const channel = await this.channelOf(row.channelId)
@@ -751,7 +810,7 @@ export class Switchboard {
     const parts = this.pieces.get(row.id) ?? []
     for (const id of parts) this.store.markDelivered(id, now)
     if (parts.length > 0) for (const id of [...parts, row.id]) this.together.set(id, [...parts, row.id])
-    this.pieces.delete(row.id)
+    if (this.pieces.delete(row.id)) this.savePieces()
     this.store.setFact('last_delivery', JSON.stringify({ chatId: row.channelId, messageId: row.id, at: now }))
     for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
     this.store.markShown([...before, ...after].map(r => r.id))
@@ -1140,6 +1199,23 @@ export class Switchboard {
     await this.signal(row, this.config.reactions.seen, false)
     if (outcome === 'done') await this.signal(row, this.config.reactions.done, true)
     if (outcome === 'no_reply_needed') await this.signal(row, this.config.reactions.noted, true)
+  }
+
+  /** Which pieces wait for which message, kept in the record so that a restart in the middle of a burst loses none. */
+  private savePieces(): void {
+    this.store.setFact('pieces', JSON.stringify({ pieces: [...this.pieces], toMe: [...this.toMe], toRoute: [...this.toRoute] }))
+  }
+
+  private loadPieces(): void {
+    try {
+      const saved = JSON.parse(this.store.getFact('pieces') ?? 'null') as { pieces: [string, string[]][]; toMe: string[]; toRoute?: [string, number][] } | null
+      if (!saved) return
+      for (const [id, ids] of saved.pieces) if (this.store.get(id)?.state === 'queued') this.pieces.set(id, ids)
+      for (const [id, at] of saved.toRoute ?? []) if (this.store.get(id)?.state === 'queued') this.toRoute.set(id, at)
+      for (const id of saved.toMe) if (this.pieces.has(id)) this.toMe.add(id)
+    } catch {
+      // an unreadable record of pieces only costs the joining of pieces that were waiting
+    }
   }
 
   /** The pieces a message was handed over with, itself included; empty if it came whole. For tests. */

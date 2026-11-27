@@ -366,6 +366,22 @@ describe('restarts', () => {
     expect(a.core.searchMessages('old request')).toContain('an old request')
   })
 
+  test('the first start delivers what is said while it is starting (found by the fuzzer)', async () => {
+    const w = world(['agentA'])
+    w.server.post(ADMIN, GENERAL, '<@agentA> an old request from before you existed')
+    const a = w.agents.agentA!
+    const list = a.transport.listChannels.bind(a.transport)
+    a.transport.listChannels = async () => {
+      w.clock.advance(500)
+      w.server.post(ADMIN, GENERAL, '<@agentA> said just as you started')
+      return list()
+    }
+    await w.start()
+    await w.settle()
+    expect(a.got.map(n => n.content).join('\n')).toContain('said just as you started')
+    expect(a.got.map(n => n.content).join('\n')).not.toContain('[The message]\n<@agentA> an old request')
+  })
+
   test('a long absence delivers the newest messages and shows the rest as context', async () => {
     const w = world(['agentA'])
     await w.start()

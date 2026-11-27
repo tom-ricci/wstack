@@ -49,7 +49,7 @@ async function run(seed: number): Promise<Run> {
   }
   const routerMode = r.pick(['good', 'good', 'garbage', 'none', 'nobody'] as const)
   const problems: string[] = []
-  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, pieces: 0 }
+  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, pieces: 0, restarts: 0 }
 
   let time = 1_700_000_000_000
   const now = () => time
@@ -59,38 +59,46 @@ async function run(seed: number): Promise<Run> {
   for (const id of CHANNELS) server.addChannel({ id, kind: 'text', name: id, serverId: 's1', serverName: 'Workshop' })
 
   const routerConfig: RouterConfig = { port: 0, model: 'test', agents: AGENTS.map(id => ({ id, name: NAMES[id]! })) }
-  const router = createRouter(routerConfig, async () => {
+  const router = createRouter(routerConfig, async (prompt: string) => {
     if (routerMode === 'garbage') return r.chance(0.5) ? 'not json' : '{"wake": ["mallory"]}'
     if (routerMode === 'nobody') return '{"wake": []}'
     const wake = AGENTS.filter(() => r.chance(0.4))
-    return JSON.stringify({ wake: wake.length ? wake : [r.pick(AGENTS)] })
+    const said = JSON.stringify({ wake: wake.length ? wake : [r.pick(AGENTS)] })
+    trace(`router says ${said} to: ${prompt.split('\n').find(l => l.includes('"text"') || l.startsWith('Message')) ?? prompt.slice(-200)}`)
+    return said
   }, 0)
 
   type Agent = { id: string; core: Switchboard; store: Store; got: Notification[]; todo: Notification[]; logs: string[] }
   const agents: Record<string, Agent> = {}
   const deliveredTo = new Map<string, Set<string>>() // message id -> agents it was the message of
   const handedTo = new Map<string, string[]>() // message id -> agents it was passed to
-  for (const id of AGENTS) {
+  // what each agent was handed since it last started: a restarted agent may be handed again what it had open
+  const sinceStart = new Map<string, Set<string>>()
+  const make = (id: string, store: Store, agent?: Agent) => {
     const config: Config = {
       token: 'x', stateDir: '/tmp/switchboard-fuzz', admins: ['admin1'], members: ['member1'],
       agents: AGENTS.filter(a => a !== id), servers: [], channels: CHANNELS,
       timing: { ...DEFAULT_TIMING, ...timing }, features, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
     }
-    const store = new Store(':memory:')
-    const got: Notification[] = []
-    const logs: string[] = []
-    const agent: Agent = { id, core: null as unknown as Switchboard, store, got, todo: [], logs }
-    agent.core = new Switchboard({
+    const got: Notification[] = agent?.got ?? []
+    const logs: string[] = agent?.logs ?? []
+    // the session is continued across a restart (claude --continue), so what it had in hand it still has
+    agent ??= { id, core: null as unknown as Switchboard, store, got, todo: [], logs }
+    const self = agent
+    sinceStart.set(id, new Set())
+    self.core = new Switchboard({
       config, store, transport: new FakeTransport(server, server.users.get(id)!), now,
       log: line => logs.push(line),
       emit: n => {
         got.push(n)
-        agent.todo.push(n)
+        self.todo.push(n)
         const kind = n.meta.kind
         if (!kind && n.meta.message_id) {
           stats.deliveries!++
           const set = deliveredTo.get(n.meta.message_id) ?? new Set()
-          if (set.has(id)) problems.push(`${id} was handed message ${n.meta.message_id} twice`)
+          const mine = sinceStart.get(id)!
+          if (mine.has(n.meta.message_id)) problems.push(`${id} was handed message ${n.meta.message_id} twice`)
+          mine.add(n.meta.message_id)
           set.add(id)
           deliveredTo.set(n.meta.message_id, set)
         }
@@ -104,8 +112,10 @@ async function run(seed: number): Promise<Run> {
         return result
       },
     })
-    agents[id] = agent
+    agents[id] = self
+    return self
   }
+  for (const id of AGENTS) make(id, new Store(':memory:'))
   const settle = async () => {
     for (let i = 0; i < 6; i++) await new Promise(res => setTimeout(res, 0))
   }
@@ -183,6 +193,7 @@ async function run(seed: number): Promise<Run> {
       const target = r.chance(0.35) ? `<@${r.pick(AGENTS)}> ` : ''
       const text = r.pick(['Everyone', 'and the other one?', 'quick question', 'what is 6 times 7', 'deploy please', 'sorry, I meant the other table', 'ok'])
       const msg = server.post(who, channel, target + text)
+      trace(`post ${msg.id} by ${who} in ${channel}: ${target + text}`)
       lastBy.set(who + channel, msg.id)
       stats.posts!++
     } else if (roll < 0.65) {
@@ -200,8 +211,36 @@ async function run(seed: number): Promise<Run> {
         server.deleteMessage(last)
         gone.add(last)
       }
+    } else if (roll < 0.81) {
+      // an agent restarts; someone speaks, and sometimes deletes or edits, while it catches up
+      const a = agents[r.pick(AGENTS)]!
+      await a.core.stop()
+      time += r.pick([1000, 5000, 30_000]) // a restart takes a while
+      const b = make(a.id, a.store, a)
+      const list = b.core['transport'].listChannels.bind(b.core['transport'])
+      const who = r.pick(PEOPLE)
+      const race = r.pick(['post', 'delete', 'edit'] as const)
+      trace(`restart ${a.id} race=${race}`)
+      b.core['transport'].listChannels = async () => {
+        time += 200
+        const m = server.post(who, channel, r.chance(0.5) ? `<@${a.id}> while you were starting` : 'while someone was starting')
+        lastBy.set(who + channel, m.id)
+        stats.posts!++
+        if (race === 'delete') {
+          deletedMsgs.push(m)
+          server.deleteMessage(m.id)
+          gone.add(m.id)
+        }
+        if (race === 'edit') server.editMessage(m.id, `edited while starting: <@${r.pick(AGENTS)}> look`)
+        return list()
+      }
+      await b.core.start()
+      stats.restarts!++
     }
     await settle()
+    if (process.env.FUZZ_WATCH) {
+      for (const w of process.env.FUZZ_WATCH.split(',')) trace(`watch ${w} after step ${step} (roll ${roll.toFixed(2)}): ${AGENTS.map(id => `${id}=${agents[id]!.store.get(w)?.state ?? '-'}/${agents[id]!.store.get(w)?.addressed ?? '-'}/${agents[id]!.store.get(w)?.outcome ?? '-'}`).join(' ')}`)
+    }
     // time passes: often a little (pieces of one message), sometimes a lot
     time += r.pick([500, 1500, 2500, 4000, 8000, 20_000, 70_000])
     await tickAll()
@@ -243,7 +282,7 @@ async function run(seed: number): Promise<Run> {
     const addressedElsewhere = /<@agent/.test(m.content)
     if (!reached && !told) {
       // a message that names an agent reaches that agent; one that names nobody reaches someone
-      problems.push(`a person's message ${m.id} (${JSON.stringify(m.content)}${addressedElsewhere ? ', addressed' : ''}) reached no agent and nobody said so`)
+      problems.push(`a person's message ${m.id} (${JSON.stringify(m.content)}${addressedElsewhere ? ', addressed' : ''}) reached no agent and nobody said so; states ${AGENTS.map(id => `${id}=${agents[id]!.store.get(m.id)?.state ?? '-'}/${agents[id]!.store.get(m.id)?.outcome ?? '-'}/${agents[id]!.store.get(m.id)?.addressed ?? '-'}`).join(' ')}`)
     }
   }
   for (const a of Object.values(agents)) {
