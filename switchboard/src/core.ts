@@ -53,7 +53,7 @@ const ASSUMED_WORK_MS = 90_000
 export type Session = { state: 'working' | 'idle' | 'failed' | 'waiting'; at: number; hook: boolean; error?: string; waitingFor?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
-export type Selector = (request: SelectRequest) => Promise<string[] | null>
+export type Selector = (request: SelectRequest) => Promise<string[] | { wake: string[]; reading?: string } | null>
 
 /**
  * Tells the router this agent passed a message, and returns who it went to next: an agent's
@@ -106,6 +106,8 @@ export class Switchboard {
   private toMe = new Set<string>()
   /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
   private given = new Set<string>()
+  /** How the router read a message that leans on what came before it, for the agents it woke. */
+  private readings = new Map<string, string>()
   /** Who passed a message to this agent, and why. */
   private handedOver = new Map<string, { from: string; reason: string }>()
   private probe: (() => Promise<Probe | null>) | null
@@ -509,15 +511,18 @@ export class Switchboard {
       const what = r.kind === 'self' ? 'said' : `was asked by ${r.authorName}`
       return `${clock(r.createdAt)} ${what} in ${place(this.store.channel(r.channelId))}: ${excerpt(bodyText(r, name), 160)}`
     })
-    const picked = await this.selector!({
+    const answer = await this.selector!({
       message: { id: msg.id, where: place(channel), sender: msg.authorName, senderRole: roleWord(kind), addressed, text: excerpt(textOf(msg), 1500) },
       recent,
       agent: { id: this.selfId, state: session.state === 'working' ? 'working' : 'idle', open: this.openForPeople().length, work },
     })
-    if (!picked) return
+    if (!answer) return
+    const picked = Array.isArray(answer) ? answer : answer.wake
+    const reading = Array.isArray(answer) ? undefined : answer.reading
     const row = this.store.get(msg.id)
     if (!row || row.state !== 'queued') return
     if (picked.includes(this.selfId)) {
+      if (reading) this.readings.set(msg.id, reading)
       this.given.add(msg.id)
       this.store.setState(msg.id, 'queued', this.now())
       await this.tick()
@@ -706,6 +711,11 @@ export class Switchboard {
     if (row.addressed === 'nobody' || row.addressed === 'everyone') {
       const likely = this.likelyForRow(row)
       if (likely) meta.likely_for = likely
+    }
+    const reading = this.readings.get(row.id)
+    if (reading) {
+      meta.router_reading = attr(reading, 300)
+      this.readings.delete(row.id)
     }
     const handed = this.handedOver.get(row.id)
     if (handed) {

@@ -1153,3 +1153,22 @@ describe('passing a message on', () => {
     await expect(w.agents.agentA!.core.pass(GENERAL, w.agents.agentA!.got[0]!.meta.message_id!, 'x')).rejects.toThrow('not switched on')
   })
 })
+
+describe('the router\'s reading', () => {
+  test('reaches the agents it woke, as an attribute, and only when the router is set to give one', async () => {
+    const config: RouterConfig = { port: 0, model: 'test', reading: true, agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }] }
+    const router = createRouter(config, async () => '{"wake": ["agentA", "agentB"], "reason": "all", "reading": "each agent should say its favourite colour"}', 0)
+    const w = world(undefined, async r => router.select(r))
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'Everyone')
+    await w.settle()
+    expect(w.agents.agentA!.got[0]!.meta.router_reading).toBe('each agent should say its favourite colour')
+    expect(w.agents.agentC!.got).toHaveLength(0)
+    const off = createRouter({ ...config, reading: false }, async () => '{"wake": ["agentA"], "reading": "x"}', 0)
+    const v = world(undefined, async r => off.select(r))
+    await v.start()
+    v.server.post(ADMIN, GENERAL, 'Everyone')
+    await v.settle()
+    expect(v.agents.agentA!.got[0]!.meta.router_reading).toBeUndefined()
+  })
+})

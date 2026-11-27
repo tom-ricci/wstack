@@ -26,6 +26,11 @@ export type RouterAgent = {
 
 export type RouterConfig = {
   port: number
+  /**
+   * The dispatcher also says, for a message that only makes sense with what came before it
+   * ("Everyone", "and the other one?"), how it reads it; the agents it wakes are shown that.
+   */
+  reading?: boolean
   agents: RouterAgent[]
   /** The model that decides, as the `claude` command line knows it. */
   model: string
@@ -45,7 +50,7 @@ export type SelectRequest = {
   agent: { id: string; state: 'working' | 'idle'; open: number; work?: string[] }
 }
 
-export type Decision = { wake: string[]; reason: string; ms: number; by: 'model' | 'fallback' }
+export type Decision = { wake: string[]; reason: string; reading?: string; ms: number; by: 'model' | 'fallback' }
 
 export const DISPATCHER = `
 You are the dispatcher for a chat room shared by people and several AI agents. A new message has arrived that does not name any agent. Decide which agents should be woken to deal with it. You do not answer the message yourself.
@@ -105,24 +110,29 @@ export function prompt(config: RouterConfig, request: SelectRequest, states: Map
 }
 
 /** Reads the model's answer, keeping only ids of agents that exist. */
-export function parse(config: RouterConfig, text: string): { wake: string[]; reason: string } | null {
+export function parse(config: RouterConfig, text: string): { wake: string[]; reason: string; reading?: string } | null {
   const match = /\{[\s\S]*\}/.exec(text)
   if (!match) return null
   try {
-    const raw = JSON.parse(match[0]) as { wake?: unknown; reason?: unknown }
+    const raw = JSON.parse(match[0]) as { wake?: unknown; reason?: unknown; reading?: unknown }
     if (!Array.isArray(raw.wake)) return null
     const known = new Set(config.agents.map(a => a.id))
     const wake = [...new Set(raw.wake.filter((id): id is string => typeof id === 'string' && known.has(id)))]
-    return { wake, reason: typeof raw.reason === 'string' ? raw.reason.slice(0, 200) : '' }
+    const reading = typeof raw.reading === 'string' && raw.reading.trim() ? raw.reading.trim().slice(0, 300) : undefined
+    return { wake, reason: typeof raw.reason === 'string' ? raw.reason.slice(0, 200) : '', ...(reading ? { reading } : {}) }
   } catch {
     return null
   }
 }
 
 /** Asks the model through the `claude` command line, with no tools and nothing from this machine's settings. */
+export const READING = `
+
+If the new message only makes sense together with what came just before it (for example "Everyone" or "all of you" after a request, "and the other one?", "sorry, I meant X"), add "reading": one sentence saying what the sender is asking for, as a person in the room would understand it. Otherwise leave "reading" out. Answer then with: {"wake": [...], "reason": "...", "reading": "..."}`
+
 async function askModel(config: RouterConfig, text: string): Promise<string> {
   const proc = Bun.spawn(
-    ['claude', '-p', '--model', config.model, '--system-prompt', DISPATCHER, '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json'],
+    ['claude', '-p', '--model', config.model, '--system-prompt', DISPATCHER + (config.reading ? READING : ''), '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json'],
     { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', cwd: '/tmp' },
   )
   proc.stdin.write(text)
@@ -155,7 +165,7 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
       let wake = parsed.wake
       // a person is never left with nobody
       if (wake.length === 0 && request.message.senderRole !== 'agent') wake = [config.agents[0]!.id]
-      return { wake, reason: parsed.reason, ms: Date.now() - started, by: 'model' }
+      return { wake, reason: parsed.reason, ...(config.reading && parsed.reading ? { reading: parsed.reading } : {}), ms: Date.now() - started, by: 'model' }
     } catch (e) {
       // no decision is worse than a blunt one: everyone gets it, as without a router
       return { wake: config.agents.map(a => a.id), reason: `fallback: ${e}`.slice(0, 200), ms: Date.now() - started, by: 'fallback' }

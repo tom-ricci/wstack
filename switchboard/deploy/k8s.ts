@@ -31,7 +31,7 @@ type Team = {
   members?: string[]
   servers?: string[]
   channels?: string[]
-  router?: { model?: string }
+  router?: { model?: string; reading?: boolean }
   /** Passed to every agent's harness as they are (see Timing and Features in src/config.ts). */
   timing?: Record<string, number>
   features?: Record<string, boolean>
@@ -51,6 +51,7 @@ const managerConfig = {
   port: 8765,
   host: '0.0.0.0',
   model: team.router?.model ?? 'haiku',
+  ...(team.router?.reading ? { reading: true } : {}),
   runner: 'kubernetes',
   namespace: ns,
   // inside the manager's pod; read with kubectl exec. manager.jsonl sits beside it
