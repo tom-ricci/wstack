@@ -104,6 +104,8 @@ export class Switchboard {
   private pieces = new Map<string, string[]>()
   /** The pieces of a message handed over in pieces, each id mapped to all of them: they are settled together. */
   private together = new Map<string, string[]>()
+  /** Messages deleted during a catch-up before they were recorded. */
+  private goneEarly = new Set<string>()
   /** Last pieces that stand for a piece said to this agent. */
   private toMe = new Set<string>()
   /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
@@ -208,7 +210,17 @@ export class Switchboard {
   private async release(): Promise<void> {
     const held = this.held ?? []
     this.held = null
-    for (const msg of held) await this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`))
+    for (const msg of held) {
+      if (this.goneEarly.has(msg.id) && !this.store.get(msg.id)) {
+        // never handed over: kept only as a deleted message
+        this.goneEarly.delete(msg.id)
+        continue
+      }
+      await this.onMessage(msg).catch(e => this.log(`message ${msg.id} failed: ${e}`))
+    }
+    const gone = [...this.goneEarly]
+    this.goneEarly.clear()
+    for (const id of gone) this.onDelete('', id)
   }
 
   /** The connection was made anew: whatever was said in between has to be fetched. */
@@ -571,7 +583,12 @@ export class Switchboard {
 
   onDelete(_channelId: string, messageId: string): void {
     const row = this.store.get(messageId)
-    if (!row) return
+    if (!row) {
+      // deleted while catching up, before it was recorded: settled once it is (found live: a
+      // question deleted just after a restart was answered anyway)
+      if (this.held) this.goneEarly.add(messageId)
+      return
+    }
     this.store.markDeleted(messageId)
     if (row.state === 'delivered' || row.state === 'queued') this.store.resolve(messageId, 'deleted', this.now())
     // the last piece of a message sent in pieces is gone before it was handed over: the piece

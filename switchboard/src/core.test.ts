@@ -490,6 +490,28 @@ describe('things a review found', () => {
     expect(a.got.map(n => n.meta.message_id)).toEqual([missed.id, live])
   })
 
+  test('a message deleted while the agent catches up is not handed over (found live, just after a restart)', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    let a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, 'anchor')
+    await w.settle()
+    await a.transport.stop()
+    a = w.make('agentA', a.store)
+    const list = a.transport.listChannels.bind(a.transport)
+    a.transport.listChannels = async () => {
+      w.clock.advance(1000)
+      const m = w.server.post(ADMIN, GENERAL, '<@agentA> what is 8 times 11?')
+      w.server.deleteMessage(m.id)
+      return list()
+    }
+    await a.core.start()
+    await w.settle()
+    await a.core.tick()
+    expect(a.got.filter(n => n.content.includes('8 times 11'))).toHaveLength(0)
+    expect(a.store.open().filter(r => r.content.includes('8 times 11'))).toHaveLength(0)
+  })
+
   test('a thread opened while the agent was down is not mistaken for old history', async () => {
     const w = world(['agentA'])
     await w.start()
