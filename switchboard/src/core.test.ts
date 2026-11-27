@@ -743,6 +743,11 @@ describe('a failed turn', () => {
     expect(w.server.messages.length).toBe(count)
     // the message is still open, so the person is not told it was handled
     expect(a.store.open()).toHaveLength(1)
+    // and it is not reminded of it while stopped: that would only repeat the failure
+    const got = a.got.length
+    w.clock.advance(DEFAULT_TIMING.nudgeAfterMs * 10)
+    await w.tick()
+    expect(a.got.length).toBe(got)
   })
 })
 

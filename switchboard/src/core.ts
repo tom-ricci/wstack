@@ -775,6 +775,9 @@ export class Switchboard {
   private remind(now: number): void {
     const session = this.session(now)
     // a session that has gone quiet may have ended its turn unannounced: a reminder then wakes it
+    // never while it is stopped on a failure or at its terminal: a reminder would only set off
+    // the same failure again, or queue behind a dialog nobody is answering
+    if (session.state === 'failed' || session.state === 'waiting') return
     if (session.state !== 'idle' && this.quietFor(now) === 0) return
     for (const row of this.store.open()) {
       if (row.kind !== 'admin' && row.kind !== 'member') continue
