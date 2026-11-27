@@ -273,6 +273,6 @@ if (import.meta.main) {
       return new Response('switchboard manager', { status: url.pathname === '/' ? 200 : 404 })
     },
   })
-  console.error(`switchboard manager: listening on 127.0.0.1:${config.port}, ${config.agents.length} agents`)
+  console.error(`switchboard manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
   if (process.argv.includes('--start-all')) await manager.startAll()
 }

@@ -4,8 +4,8 @@
  * that run it: a namespace, one agent per StatefulSet with a volume for its home, the manager,
  * and the rules that keep each of them to its own business.
  *
- *   bun deploy/k8s.ts team.json > team.yaml
- *   kubectl apply -f team.yaml
+ *   bun deploy/k8s.ts team.json > team.json.k8s
+ *   kubectl apply -f team.json.k8s
  *
  * Secrets are not in the team file and not in the output. Each agent's bot token, and the Claude
  * login the agents use, are Kubernetes Secrets created separately:
@@ -86,6 +86,7 @@ docs.push({
           {
             name: 'manager',
             image: team.image,
+            imagePullPolicy: 'IfNotPresent',
             command: ['bun', '/opt/switchboard/src/manager.ts'],
             env: [{ name: 'SWITCHBOARD_MANAGER_CONFIG', value: '/config/manager.json' }, { name: 'IS_SANDBOX', value: '1' }],
             envFrom: [{ secretRef: { name: 'claude-login' } }],
@@ -139,6 +140,7 @@ for (const agent of team.agents) {
             {
               name: 'agent',
               image: team.image,
+              imagePullPolicy: 'IfNotPresent',
               env: [
                 { name: 'SWITCHBOARD_CONFIG', value: '/config/config.json' },
                 { name: 'AGENT_INSTRUCTIONS', value: '/config/CLAUDE.md' },
@@ -192,5 +194,5 @@ docs.push({
   },
 })
 
-// JSON is YAML, and kubectl reads a stream of documents either way
-console.log(docs.map(d => JSON.stringify(d, null, 2)).join('\n---\n'))
+// one List holding every object, as JSON, which kubectl reads as it does YAML
+console.log(JSON.stringify({ apiVersion: 'v1', kind: 'List', items: docs }, null, 2))

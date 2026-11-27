@@ -17,7 +17,23 @@ cd "$work"
 
 # a home that has never run Claude Code would stop at its first-run questions (theme, and the
 # warning about running without permission prompts), which nobody is there to answer
-[ -f "$HOME/.claude.json" ] || printf '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"theme":"dark"}\n' > "$HOME/.claude.json"
+if [ ! -f "$HOME/.claude.json" ]; then
+  # with an API key in place of a login, Claude Code also asks once whether to use the key; it
+  # remembers the answer by the key's last 20 characters
+  approved=""
+  [ -n "${ANTHROPIC_API_KEY:-}" ] && approved="$(printf '%s' "$ANTHROPIC_API_KEY" | tail -c 20)"
+  printf '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"theme":"dark","customApiKeyResponses":{"approved":["%s"],"rejected":[]}}\n' "$approved" > "$HOME/.claude.json"
+fi
+
+# the folder the agent works in is its own, so it is marked as trusted; Claude Code would
+# otherwise ask at every first start, with "No, exit" as the default answer
+node -e '
+const fs = require("fs"), path = process.env.HOME + "/.claude.json", work = process.argv[1]
+const config = JSON.parse(fs.readFileSync(path, "utf8"))
+config.projects = config.projects || {}
+config.projects[work] = { ...(config.projects[work] || {}), hasTrustDialogAccepted: true }
+fs.writeFileSync(path, JSON.stringify(config, null, 2))
+' "$work"
 
 hook() { printf '[{"hooks":[{"type":"command","command":"bun /opt/switchboard/src/hook.ts %s"}]}]' "$1"; }
 cat > "$state/mcp.json" <<JSON
@@ -51,7 +67,7 @@ for _ in $(seq 1 60); do
   pane="$(tmux capture-pane -p -t agent 2>/dev/null || true)"
   case "$pane" in
     *"local development"*) tmux send-keys -t agent Enter ;;
-    *"trust this folder"*|*"Do you trust"*) tmux send-keys -t agent Enter ;;
+    *"Yes, I trust this folder"*) tmux send-keys -t agent Down; tmux send-keys -t agent Enter ;;
     *"bypass permissions on"*) break ;;
   esac
 done
