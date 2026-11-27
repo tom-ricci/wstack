@@ -59,6 +59,8 @@ export type CoreOptions = {
   selector?: Selector
   /** Asks Claude Code what state the session is in (see probe.ts). Without it, state is worked out from hooks and silence. */
   probe?: () => Promise<Probe | null>
+  /** Tells the manager, if there is one, what has happened to this session. */
+  report?: (event: 'failed' | 'waiting' | 'started', error?: string) => void
   now?: () => number
   log?: (line: string) => void
 }
@@ -86,6 +88,7 @@ export class Switchboard {
   /** What Claude Code last said about the session, when, and since when it has been waiting. */
   private probed: { value: Probe; at: number; waitingSince: number } | null = null
   private probing = false
+  private report: ((event: 'failed' | 'waiting' | 'started', error?: string) => void) | null
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
   /** When the agent last called one of this harness's tools: a sign of life, unlike being handed something. */
@@ -114,6 +117,7 @@ export class Switchboard {
     this.log = options.log ?? (() => {})
     this.selector = options.selector ?? null
     this.probe = options.probe ?? null
+    this.report = options.report ?? null
   }
 
   private get selfId(): string {
@@ -650,6 +654,8 @@ export class Switchboard {
     if (!session || session.state !== 'failed') return
     if (this.store.getFact('failure_reported') === String(session.at)) return
     this.store.setFact('failure_reported', String(session.at))
+    // the manager decides whether this is cured by a new session, and gives it one
+    this.report?.('failed', session.error)
     const raw = this.store.getFact('last_delivery')
     if (!raw) return
     const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
@@ -667,7 +673,7 @@ export class Switchboard {
     try {
       if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
       await this.send(last.chatId, {
-        text: `(automatic) My last turn ended in an error before I finished${session.error ? `: ${excerpt(session.error, 200)}` : ''}. I have stopped and will not continue on my own. Send me a message to have me try again.`,
+        text: `(automatic) My last turn ended in an error before I finished${session.error ? `: ${excerpt(session.error, 200)}` : ''}. ${this.report ? 'I have stopped. If a new session will cure it, I will be given one shortly and will say so here.' : 'I have stopped and will not continue on my own. Send me a message to have me try again.'}`,
       })
     } catch (e) {
       this.log(`could not report a failed turn: ${e}`)
@@ -754,6 +760,26 @@ export class Switchboard {
       await this.send(last.chatId, { text })
     } catch (e) {
       this.log(`could not report a stuck session: ${e}`)
+    }
+  }
+
+  /**
+   * Said once by a session that was started afresh in place of one that could not go on, in the
+   * chat where the old one stopped: people there should know it no longer remembers the talk.
+   */
+  async announceFreshStart(marker: string): Promise<void> {
+    if (this.store.getFact('fresh_announced') === marker) return
+    this.store.setFact('fresh_announced', marker)
+    const raw = this.store.getFact('last_delivery')
+    if (!raw) return
+    const last = JSON.parse(raw) as { chatId: string }
+    const reason = marker.slice(marker.indexOf(':') + 1) || 'a restart'
+    try {
+      await this.send(last.chatId, {
+        text: `(automatic) I am back with a fresh session, started because ${reason}. I no longer remember our earlier conversation; the record of messages is intact, and the message that stopped me is marked ⚠️ and will not be retried. Ask again if you were waiting on me.`,
+      })
+    } catch (e) {
+      this.log(`could not announce the fresh start: ${e}`)
     }
   }
 

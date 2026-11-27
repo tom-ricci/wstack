@@ -100,6 +100,17 @@ const core = new Switchboard({
   selector,
   // in a scenario there is no need; everywhere else Claude Code is asked what the session is doing
   probe: scenario || process.env.SWITCHBOARD_NO_PROBE ? undefined : probeSession,
+  // the same service that routes also supervises: it is told when this session stops
+  report: config.router
+    ? (event, error) => {
+        void fetch(new URL('/report', config.router).href, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ agent: transport.me().id, event, error }),
+          signal: AbortSignal.timeout(10_000),
+        }).catch(e => log(`manager unreachable: ${e}`))
+      }
+    : undefined,
   log,
   emit: notification => {
     mcp
@@ -290,6 +301,8 @@ core
   .start()
   .then(() => {
     scenario?.begin()
+    // started afresh by the manager in place of a session that could not go on
+    if (process.env.SWITCHBOARD_FRESH_START) void core.announceFreshStart(process.env.SWITCHBOARD_FRESH_START)
     setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
   })
   .catch(e => {

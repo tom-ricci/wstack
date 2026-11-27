@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
 import { Switchboard, type Selector } from './core.ts'
+import { createManager, curedByFreshStart, mayRestart, type ManagedAgent, type Runner } from './manager.ts'
 import { pick, type Probe } from './probe.ts'
 import { createRouter, parse, type RouterConfig } from './router.ts'
 import { FakeServer, FakeTransport } from './fake.ts'
@@ -839,6 +840,35 @@ describe('asking Claude Code what the session is doing', () => {
     ]
     expect(pick(listed, [33, 20, 1])).toEqual({ status: 'waiting', waitingFor: 'dialog open' })
     expect(pick(listed, [33, 44])).toBeNull()
+  })
+})
+
+describe('the manager', () => {
+  const agent: ManagedAgent = { id: 'agentA', name: 'Ada', session: 'a', start: 'start', startFresh: 'fresh' }
+  const runner = (started: [string, boolean][]): Runner => ({
+    running: async () => true,
+    start: async (a, fresh) => {
+      started.push([a.name, fresh])
+    },
+  })
+
+  test('an agent whose turn was refused is started afresh; one that hit a rate limit is not', async () => {
+    const started: [string, boolean][] = []
+    const manager = createManager({ port: 0, model: 'test', agents: [agent] }, runner(started))
+    expect(await manager.report({ agent: 'agentA', event: 'failed', error: 'rate_limit' })).toEqual({ action: 'noted' })
+    expect(await manager.report({ agent: 'agentA', event: 'failed', error: 'invalid_request' })).toEqual({ action: 'fresh start' })
+    await new Promise(r => setTimeout(r, 4200))
+    expect(started).toEqual([['Ada', true]])
+    expect(await manager.report({ agent: 'nobody', event: 'failed', error: 'invalid_request' })).toEqual({ action: 'unknown agent' })
+  })
+
+  test('fresh starts are capped per hour', () => {
+    const now = 10 * 60 * 60_000
+    expect(mayRestart([], now, 3)).toBe(true)
+    expect(mayRestart([now - 1000, now - 2000, now - 3000], now, 3)).toBe(false)
+    expect(mayRestart([now - 2 * 60 * 60_000, now - 2000, now - 3000], now, 3)).toBe(true)
+    expect(curedByFreshStart('invalid_request: safeguards flagged this message')).toBe(true)
+    expect(curedByFreshStart('server_error')).toBe(false)
   })
 })
 
