@@ -89,7 +89,8 @@ docs.push({
             imagePullPolicy: 'IfNotPresent',
             command: ['bun', '/opt/switchboard/src/manager.ts'],
             env: [{ name: 'SWITCHBOARD_MANAGER_CONFIG', value: '/config/manager.json' }, { name: 'IS_SANDBOX', value: '1' }],
-            envFrom: [{ secretRef: { name: 'claude-login' } }],
+            // manager-admin holds SWITCHBOARD_ADMIN_SECRET, without which nobody can order a stop or restart
+            envFrom: [{ secretRef: { name: 'claude-login' } }, { secretRef: { name: 'manager-admin', optional: true } }],
             ports: [{ containerPort: 8765 }],
             volumeMounts: [{ name: 'config', mountPath: '/config', readOnly: true }],
             readinessProbe: { httpGet: { path: '/', port: 8765 }, periodSeconds: 5 },
