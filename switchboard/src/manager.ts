@@ -58,7 +58,9 @@ export const tmuxRunner: Runner = {
     // answer; and a fresh session is told why it is fresh, so it can say so
     const env = ['CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1']
     if (fresh) env.push(`SWITCHBOARD_FRESH_START=${Date.now()}:${(reason ?? 'restart').replace(/[^\w ,.-]/g, ' ')}`)
-    const command = `env ${env.map(e => `'${e}'`).join(' ')} ${fresh ? agent.startFresh : agent.start}; sleep 120`
+    const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
+    // the start command may be a line of shell (a cd, then the program), so it is given to a shell
+    const command = `env ${env.map(quote).join(' ')} sh -c ${quote(fresh ? agent.startFresh : agent.start)}; sleep 120`
     await sh('tmux', 'new-session', '-d', '-s', agent.session, '-x', '170', '-y', '50', command)
     // Claude Code asks for a confirmation before loading a channel that is not on its approved
     // list. Nobody is at the terminal, so the manager gives it
