@@ -7,7 +7,7 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { rmSync } from 'fs'
+import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
 import { configProblems, loadConfig } from './config.ts'
@@ -74,6 +74,20 @@ if (scenario) for (const suffix of ['', '-wal', '-shm']) rmSync(recordPath + suf
 const store = new Store(recordPath)
 const transport: Transport =
   scenario?.transport ?? new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
+/**
+ * Where the agent runs in a container that restarts when its session ends (see
+ * deploy/agent-entrypoint.sh), a fresh start is something it does to itself: it leaves a marker
+ * saying why and ends its own session. The manager only has to say so; it needs no control over
+ * the container.
+ */
+function startAfresh(reason: string): void {
+  if (!process.env.SWITCHBOARD_SELF_RESTART) return
+  log(`starting afresh: ${reason}`)
+  writeFileSync(join(config.stateDir, 'fresh-start'), reason.replace(/[^\w ,.-]/g, ' '))
+  // a moment for the line about the failure to reach the chat
+  setTimeout(() => void Bun.spawn(['tmux', 'kill-session', '-t', 'agent']).exited, 4000)
+}
+
 /** Asks the shared router, if one is configured. No answer in time means no decision. */
 const selector: Selector | undefined = config.router
   ? async request => {
@@ -108,7 +122,12 @@ const core = new Switchboard({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ agent: transport.me().id, event, error }),
           signal: AbortSignal.timeout(10_000),
-        }).catch(e => log(`manager unreachable: ${e}`))
+        })
+          .then(async response => {
+            const answer = (await response.json()) as { action?: string; reason?: string }
+            if (answer.action === 'fresh start') startAfresh(answer.reason ?? 'a message was refused by the model')
+          })
+          .catch(e => log(`manager unreachable: ${e}`))
       }
     : undefined,
   log,
