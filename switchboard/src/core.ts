@@ -26,6 +26,9 @@ import type {
 /** "yes abcde" / "no abcde": an answer to a permission prompt, as Claude Code's relay defines it. */
 export const PERMISSION_REPLY = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 
+/** What every line the harness posts on an agent's behalf starts with. */
+export const AUTOMATIC = /^\(automatic\)/
+
 /** How long a conversation between two parties is taken to continue without naming anyone. */
 const CONTINUITY_MS = 10 * 60_000
 /** Most missed messages per channel delivered on their own after downtime; older ones become context. */
@@ -394,6 +397,11 @@ export class Switchboard {
       state = 'recorded'
     } else if (channel?.kind === 'dm' && kind === 'agent') {
       state = 'recorded' // agents do not DM each other
+    } else if (kind === 'agent' && AUTOMATIC.test(msg.content)) {
+      // a fellow agent's harness speaking, not the agent. these lines are for people. handed to
+      // other agents they start turns, and when those fail too every agent ends up announcing
+      // its failure to the others in a loop
+      state = 'context'
     } else if (addressed === 'someone_else' || options.contextOnly) {
       state = addressed === 'you' ? 'queued' : 'context'
       if (state === 'queued') dueAt = now

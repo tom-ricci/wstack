@@ -731,6 +731,25 @@ describe('speaking at the same time', () => {
   })
 })
 
+describe('what a harness says on an agent\'s behalf', () => {
+  test('is not handed to fellow agents as a message, even when it would continue a conversation', async () => {
+    const w = world(['agentA', 'agentB'])
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, '<@agentA> <@agentB> carry on between you')
+    await w.settle()
+    await a.core.reply(GENERAL, 'starting')
+    await w.settle()
+    const before = a.got.length
+    w.clock.advance(1000)
+    w.server.post('agentB', GENERAL, '(automatic) My last turn ended in an error before I finished: billing_error.')
+    await w.settle()
+    w.clock.advance(60_000)
+    await w.tick()
+    expect(a.got.length).toBe(before)
+  })
+})
+
 describe('a failed turn', () => {
   test('is made visible once: a mark on the message, a line in the chat, and the status', async () => {
     const w = world(['agentA'])
