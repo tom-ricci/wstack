@@ -59,7 +59,7 @@ export type Selector = (request: SelectRequest) => Promise<string[] | null>
  * Tells the router this agent passed a message, and returns who it went to next: an agent's
  * name, or null when every agent has had it. `reasons` are everyone's reasons so far.
  */
-export type Passer = (request: { message: string; agent: string; reason: string; suggest?: string }) => Promise<{ next: string | null; reasons: string[] } | null>
+export type Passer = (request: { message: string; agent: string; reason: string; suggest?: string }) => Promise<{ next: string | null; reasons: string[]; stillHeld?: boolean } | null>
 
 export type CoreOptions = {
   config: Config
@@ -102,6 +102,8 @@ export class Switchboard {
   private toRoute = new Map<string, number>()
   /** The earlier pieces of a message sent in pieces, by the id of the last piece. */
   private pieces = new Map<string, string[]>()
+  /** Last pieces that stand for a piece said to this agent. */
+  private toMe = new Set<string>()
   /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
   private given = new Set<string>()
   /** Who passed a message to this agent, and why. */
@@ -465,8 +467,10 @@ export class Switchboard {
           this.pieces.delete(r.id)
         }
         this.pieces.set(msg.id, ids)
-        // a piece said to this agent makes the whole of it said to this agent
-        if (earlier.some(r => r.addressed === 'you') && routed) {
+        // a piece said to this agent makes the whole of it said to this agent, however many pieces back
+        const toMe = ids.some(id => this.store.get(id)?.addressed === 'you')
+        if (toMe) this.toMe.add(msg.id)
+        if (toMe && routed) {
           routed = false
           dueAt = now
         }
@@ -563,6 +567,25 @@ export class Switchboard {
     if (!row) return
     this.store.markDeleted(messageId)
     if (row.state === 'delivered' || row.state === 'queued') this.store.resolve(messageId, 'deleted', this.now())
+    // the last piece of a message sent in pieces is gone before it was handed over: the piece
+    // before it takes its place, so the rest of what the person said is not lost with it
+    const pieces = this.pieces.get(messageId)
+    this.pieces.delete(messageId)
+    const wasToMe = this.toMe.delete(messageId)
+    const routing = this.toRoute.delete(messageId)
+    if (row.state !== 'queued' || !pieces) return
+    const live = pieces.filter(id => this.store.get(id)?.deleted === 0)
+    const heir = live.pop()
+    if (!heir) return
+    if (live.length > 0) this.pieces.set(heir, live)
+    if (wasToMe) this.toMe.add(heir)
+    const now = this.now()
+    if (routing && !wasToMe && this.store.get(heir)?.addressed !== 'you') {
+      this.store.setState(heir, 'queued', now + ROUTER_WAIT_MS)
+      this.toRoute.set(heir, now)
+    } else {
+      this.store.setState(heir, 'queued', now)
+    }
   }
 
   /** A person reacting to one of this agent's messages is told to the agent; nothing else is. */
@@ -1152,6 +1175,7 @@ export class Switchboard {
     await this.signal(row, this.config.reactions.seen, false)
     this.active(true)
     if (answer.next) return `passed to ${answer.next}`
+    if (answer.stillHeld) return 'every agent has had it, and another agent still has it open, so it is left with them'
     // every agent has had it: the person who asked hears so, and why, instead of silence
     const lines = answer.reasons.map(r => `- ${r}`)
     await this.send(row.channelId, {

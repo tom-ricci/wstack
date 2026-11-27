@@ -140,7 +140,7 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
   /** The request a decision was made from, kept so a passed message can be decided again. */
   const asked = new Map<string, SelectRequest>()
   /** Per message: who has had it, and the reasons of those who passed it. */
-  const passes = new Map<string, { had: Set<string>; reasons: string[] }>()
+  const passes = new Map<string, { had: Set<string>; holding: Set<string>; reasons: string[]; told: boolean }>()
   const handovers = new Map<string, Handover[]>()
   const states = new Map<string, AgentState>()
   const log = (entry: Record<string, unknown>) => {
@@ -186,15 +186,16 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
      * it, or to the next best by the dispatcher. Each agent has it once at most; with nobody
      * left, `next` is null.
      */
-    async pass(request: PassRequest): Promise<{ next: string | null; reasons: string[] }> {
+    async pass(request: PassRequest): Promise<{ next: string | null; reasons: string[]; stillHeld?: boolean }> {
       const name = (id: string) => config.agents.find(a => a.id === id)?.name ?? id
       let entry = passes.get(request.message)
       if (!entry) {
         const decided = await decisions.get(request.message)?.catch(() => null)
-        entry = { had: new Set(decided?.wake ?? []), reasons: [] }
+        entry = { had: new Set(decided?.wake ?? []), holding: new Set(decided?.wake ?? []), reasons: [], told: false }
         passes.set(request.message, entry)
       }
       entry.had.add(request.agent)
+      entry.holding.delete(request.agent)
       entry.reasons.push(`${name(request.agent)}: ${request.reason}`)
       const candidates = config.agents.filter(a => !entry.had.has(a.id))
       let next: RouterAgent | undefined
@@ -210,8 +211,15 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
       }
       if (!next && candidates.length > 0) next = candidates[0]
       log({ message: request.message, pass: name(request.agent), reason: request.reason, suggest: request.suggest ?? null, next: next?.name ?? null })
-      if (!next) return { next: null, reasons: entry.reasons }
+      if (!next) {
+        // nobody left to give it to. the sender is told once, by the last agent to let go of it:
+        // while another agent still has it, that one may yet answer
+        const last = entry.holding.size === 0 && !entry.told
+        if (last) entry.told = true
+        return { next: null, reasons: entry.reasons, ...(last ? {} : { stillHeld: true }) }
+      }
       entry.had.add(next.id)
+      entry.holding.add(next.id)
       const queue = handovers.get(next.id) ?? []
       queue.push({ message: request.message, from: name(request.agent), reason: request.reason })
       handovers.set(next.id, queue)

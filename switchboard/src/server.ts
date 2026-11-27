@@ -121,7 +121,7 @@ const passer: Passer | undefined = config.router
           body: JSON.stringify(request),
           signal: AbortSignal.timeout(20_000),
         })
-        return (await response.json()) as { next: string | null; reasons: string[] }
+        return (await response.json()) as { next: string | null; reasons: string[]; stillHeld?: boolean }
       } catch (e) {
         log(`router unreachable: ${e}`)
         return null
