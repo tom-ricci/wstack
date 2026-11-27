@@ -741,9 +741,11 @@ describe('a failed turn', () => {
     w.clock.advance(60_000)
     await w.tick()
     expect(w.server.messages.length).toBe(count)
-    // the message is still open, so the person is not told it was handled
-    expect(a.store.open()).toHaveLength(1)
-    // and it is not reminded of it while stopped: that would only repeat the failure
+    // the message is closed as failed: not handled, and not to be tried again on its own
+    expect(a.store.open()).toHaveLength(0)
+    expect(a.store.get(asked.id)!.outcome).toBe('failed')
+    expect(w.server.reactionsOf('agentA', asked.id)).toEqual(['⚠️'])
+    // so it is never reminded of it: that would only repeat the failure
     const got = a.got.length
     w.clock.advance(DEFAULT_TIMING.nudgeAfterMs * 10)
     await w.tick()

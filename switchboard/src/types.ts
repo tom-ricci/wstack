@@ -162,3 +162,5 @@ export type Outcome =
   | 'no_reply_needed'
   /** The message was deleted before it got an outcome. */
   | 'deleted'
+  /** The agent's turn on it ended in an error. It is not handed over or reminded of again. */
+  | 'failed'

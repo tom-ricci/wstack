@@ -50,6 +50,11 @@ async function main(): Promise<void> {
     const kind = typeof raw.error === 'string' ? raw.error : 'error'
     const details = typeof raw.error_details === 'string' ? raw.error_details : ''
     const error = details ? `${kind}: ${details}` : kind
+    // when the failed turn began, so the server can tell which messages it was working on
+    try {
+      const before = JSON.parse(store.getFact('session') ?? '{}') as { state?: string; at?: number }
+      if (before.state === 'working' && before.at) store.setFact('failed_turn_start', String(before.at))
+    } catch {}
     store.setFact('session', JSON.stringify({ state: 'failed', at: now, hook: true, error }))
     return
   }

@@ -653,6 +653,15 @@ export class Switchboard {
     const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
     if (now - last.at > 6 * 60 * 60_000) return
     const row = this.store.get(last.messageId)
+    // whatever the agent had in front of it in that turn is closed as failed. left open, it
+    // would be reminded of the same message, and a message the model refuses fails every time
+    const turnStart = this.store.getFact('failed_turn_start')
+    for (const open of this.store.open()) {
+      if (open.id === last.messageId || (turnStart && (open.deliveredAt ?? 0) >= Number(turnStart) - 2000)) {
+        this.store.resolve(open.id, 'failed', now)
+        await this.signal(open, this.config.reactions.seen, false)
+      }
+    }
     try {
       if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
       await this.send(last.chatId, {
