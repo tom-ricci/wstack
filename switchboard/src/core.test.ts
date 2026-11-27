@@ -994,6 +994,15 @@ describe('a message sent in pieces', () => {
     // one reply settles both pieces
     await w.agents.agentA!.core.reply(GENERAL, 'blue')
     expect(w.agents.agentA!.store.open()).toHaveLength(0)
+    // a reply to the last piece, or a mark on the first, settles all of it too (found live: the
+    // Stop hook kept asking about the first piece after a reply to the last)
+    const last = w.agents.agentB!.got[0]!.meta.message_id!
+    await w.agents.agentB!.core.reply(GENERAL, 'green', last) // NOT SENT: Ada's reply is new to Bo
+    expect(await w.agents.agentB!.core.reply(GENERAL, 'green', last)).toStartWith('sent')
+    expect(w.agents.agentB!.store.open()).toHaveLength(0)
+    const first = w.agents.agentC!.store.recent(GENERAL, 5).find(r => r.content === 'say your favourite colour')!.id
+    await w.agents.agentC!.core.mark(GENERAL, 'done', first)
+    expect(w.agents.agentC!.store.open()).toHaveLength(0)
   })
 
   test('a piece that names the agent makes the whole of it the agent\'s, without asking the router', async () => {

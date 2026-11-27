@@ -102,6 +102,8 @@ export class Switchboard {
   private toRoute = new Map<string, number>()
   /** The earlier pieces of a message sent in pieces, by the id of the last piece. */
   private pieces = new Map<string, string[]>()
+  /** The pieces of a message handed over in pieces, each id mapped to all of them: they are settled together. */
+  private together = new Map<string, string[]>()
   /** Last pieces that stand for a piece said to this agent. */
   private toMe = new Set<string>()
   /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
@@ -727,7 +729,9 @@ export class Switchboard {
     const now = this.now()
     this.store.markDelivered(row.id, now)
     // the earlier pieces of it are handed over with it, and settled with it
-    for (const id of this.pieces.get(row.id) ?? []) this.store.markDelivered(id, now)
+    const parts = this.pieces.get(row.id) ?? []
+    for (const id of parts) this.store.markDelivered(id, now)
+    if (parts.length > 0) for (const id of [...parts, row.id]) this.together.set(id, [...parts, row.id])
     this.pieces.delete(row.id)
     this.store.setFact('last_delivery', JSON.stringify({ chatId: row.channelId, messageId: row.id, at: now }))
     for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
@@ -1112,10 +1116,24 @@ export class Switchboard {
   private async settle(row: Row, outcome: Outcome): Promise<void> {
     if (row.state !== 'delivered') return
     this.store.resolve(row.id, outcome, this.now())
+    await this.settleParts(row.id, outcome)
     if (row.kind === 'agent') return
     await this.signal(row, this.config.reactions.seen, false)
     if (outcome === 'done') await this.signal(row, this.config.reactions.done, true)
     if (outcome === 'no_reply_needed') await this.signal(row, this.config.reactions.noted, true)
+  }
+
+  /** The other pieces of a message sent in pieces take the outcome one of them got. */
+  private async settleParts(id: string, outcome: Outcome): Promise<void> {
+    const group = this.together.get(id)
+    if (!group) return
+    for (const other of group) this.together.delete(other)
+    for (const other of group) {
+      const r = other === id ? null : this.store.get(other)
+      if (!r || r.state !== 'delivered') continue
+      this.store.resolve(r.id, outcome, this.now())
+      await this.signal(r, this.config.reactions.seen, false)
+    }
   }
 
   /**
@@ -1182,6 +1200,7 @@ export class Switchboard {
     const answer = await this.passer!({ message: row.id, agent: this.selfId, reason: reason.slice(0, 300), suggest })
     if (!answer) return 'the router could not be reached, so the message is still yours: answer or mark it'
     this.store.resolve(row.id, 'passed', this.now())
+    await this.settleParts(row.id, 'passed')
     await this.signal(row, this.config.reactions.seen, false)
     this.active(true)
     if (answer.next) return `passed to ${answer.next}`
