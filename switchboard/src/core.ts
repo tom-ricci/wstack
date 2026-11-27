@@ -719,6 +719,8 @@ export class Switchboard {
       meta.router_reading = attr(reading, 300)
       this.readings.delete(row.id)
     }
+    // a message the router gave this agent may be passed on: say so, since the tool for it is easy to miss
+    if (this.config.features.pass && this.passer && this.given.has(row.id)) meta.passable = 'yes'
     const handed = this.handedOver.get(row.id)
     if (handed) {
       meta.passed_by = attr(handed.from, 80)

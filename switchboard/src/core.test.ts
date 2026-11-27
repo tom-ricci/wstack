@@ -1096,6 +1096,7 @@ describe('passing a message on', () => {
     await w.settle()
     const a = w.agents.agentA!
     expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.meta.passable).toBe('yes') // the agent is told it may pass this one
     const id = a.got[0]!.meta.message_id!
     expect(await a.core.pass(GENERAL, id, 'Cy was told it', 'Cy')).toBe('passed to Cy')
     await w.settle()
