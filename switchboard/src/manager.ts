@@ -17,7 +17,7 @@
  */
 
 import { appendFileSync, readFileSync } from 'fs'
-import { createRouter, type RouterAgent, type RouterConfig, type SelectRequest } from './router.ts'
+import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from './router.ts'
 
 export type ManagedAgent = RouterAgent & {
   /** The tmux session the agent runs in. */
@@ -175,6 +175,8 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
 
   return {
     select: (request: SelectRequest) => router.select(request),
+    pass: (request: PassRequest) => router.pass(request),
+    handovers: (agent: string) => router.handovers(agent),
 
     /** What an agent's harness tells the manager about its session. */
     async report(report: Report): Promise<{ action: string }> {
@@ -258,6 +260,8 @@ if (import.meta.main) {
       const url = new URL(request.url)
       try {
         if (request.method === 'POST' && url.pathname === '/select') return Response.json(await manager.select((await request.json()) as SelectRequest))
+        if (request.method === 'POST' && url.pathname === '/pass') return Response.json(await manager.pass((await request.json()) as PassRequest))
+        if (url.pathname === '/handovers') return Response.json(manager.handovers(url.searchParams.get('agent') ?? ''))
         if (request.method === 'POST' && url.pathname === '/report') return Response.json(await manager.report((await request.json()) as Report))
         if (url.pathname === '/status') return Response.json(await manager.status())
         if (request.method === 'POST' && (url.pathname === '/restart' || url.pathname === '/stop-all' || url.pathname === '/start-all')) {

@@ -97,13 +97,14 @@ export function deliveryText(
   channel: ChannelInfo | null,
   selfId: string,
   channelName: (id: string) => string | null,
+  plain = false,
 ): string {
   const text = bodyText(row, channelName) || '(no text)'
   if (before.length === 0 && after.length === 0) return text
   const parts: string[] = []
   const where = place(channel)
   if (before.length > 0) {
-    parts.push(`[Earlier in ${where}, not yet shown to you. Context only.]`)
+    parts.push(plain ? `[Earlier in ${where}]` : `[Earlier in ${where}, not yet shown to you. Context only.]`)
     for (const r of before) parts.push(contextLine(r, selfId, channelName))
     parts.push('')
   }

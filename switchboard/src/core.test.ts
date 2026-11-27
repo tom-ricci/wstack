@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
-import { Switchboard, type Selector } from './core.ts'
+import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
+import { Switchboard, type Passer, type Selector } from './core.ts'
 import { createManager, curedByFreshStart, mayRestart, type ManagedAgent, type Runner } from './manager.ts'
 import { pick, type Probe } from './probe.ts'
 import { createRouter, parse, type RouterConfig } from './router.ts'
@@ -16,7 +16,9 @@ const GENERAL = 'general'
 type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
-function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, probe?: () => Promise<Probe | null>) {
+type Extra = { features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer }
+
+function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, probe?: () => Promise<Probe | null>, extra: Extra = {}) {
   let time = 1_700_000_000_000
   const clock = { now: () => time, advance: (ms: number) => (time += ms) }
   const server = new FakeServer(clock.now)
@@ -31,7 +33,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
     const config: Config = {
       token: 'x', stateDir: '/tmp/switchboard-test', admins: [ADMIN], members: [MEMBER],
       agents: agentIds.filter(a => a !== id), servers: [], channels: [GENERAL],
-      timing: { ...DEFAULT_TIMING }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
+      timing: { ...DEFAULT_TIMING, ...extra.timing }, features: { ...DEFAULT_FEATURES, ...extra.features }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
     }
     const transport = new FakeTransport(server, server.users.get(id)!)
     const got: Notification[] = []
@@ -40,6 +42,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
       config, store, transport, now: clock.now,
       emit: n => got.push(n),
       selector,
+      passer: extra.passer?.(id),
       probe,
       permissionAnswer: (requestId, allow) => permissions.push([requestId, allow]),
     })
@@ -951,5 +954,202 @@ describe('splitting long text', () => {
       expect(part.length).toBeLessThanOrEqual(2000)
       expect((part.match(/^```/gm) ?? []).length % 2).toBe(0)
     }
+  })
+})
+
+describe('a message sent in pieces', () => {
+  const config: RouterConfig = {
+    port: 0, model: 'test',
+    agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }],
+  }
+
+  test('is handed over once, as one message, after the sender stops; the router decides on the whole of it', async () => {
+    const seen: string[] = []
+    const router = createRouter(config, async text => {
+      seen.push(text)
+      return text.includes('Everyone') ? '{"wake": ["agentA", "agentB", "agentC"]}' : '{"wake": ["agentA"]}'
+    }, 0)
+    const w = world(undefined, async r => (await router.select(r)).wake, undefined, { timing: { burstMs: 5000 }, features: { plainHistory: true } })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'say your favourite colour')
+    await w.settle()
+    w.clock.advance(3000)
+    await w.tick()
+    w.server.post(ADMIN, GENERAL, 'Everyone')
+    await w.settle()
+    w.clock.advance(4000)
+    await w.tick()
+    expect(seen).toHaveLength(0) // still within the wait after the last piece
+    w.clock.advance(2000)
+    await w.tick()
+    await w.settle()
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toContain('say your favourite colour') // the earlier piece is in the router's view
+    for (const a of Object.values(w.agents)) {
+      expect(a.got).toHaveLength(1)
+      expect(a.got[0]!.content).toContain('[Earlier in #general]')
+      expect(a.got[0]!.content).toContain('say your favourite colour')
+      expect(a.got[0]!.content).toContain('[The message]\nEveryone')
+    }
+    // one reply settles both pieces
+    await w.agents.agentA!.core.reply(GENERAL, 'blue')
+    expect(w.agents.agentA!.store.open()).toHaveLength(0)
+  })
+
+  test('a piece that names the agent makes the whole of it the agent\'s, without asking the router', async () => {
+    let asked = 0
+    const router = createRouter(config, async () => (asked++, '{"wake": ["agentC"]}'), 0)
+    const w = world(undefined, async r => (await router.select(r)).wake, undefined, { timing: { burstMs: 5000 } })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentB> quick one')
+    await w.settle()
+    w.clock.advance(2000)
+    w.server.post(ADMIN, GENERAL, 'what is 6 times 7')
+    await w.settle()
+    w.clock.advance(6000)
+    await w.tick()
+    await w.settle()
+    expect(w.agents.agentB!.got).toHaveLength(1)
+    expect(w.agents.agentB!.got[0]!.content).toContain('quick one')
+    // agentA and agentC still route the second piece; only agentB treats it as its own
+    expect(w.agents.agentB!.got[0]!.content).toContain('what is 6 times 7')
+  })
+
+  test('different senders are not joined, and with no wait set nothing waits', async () => {
+    const w = world(undefined, undefined, undefined, { timing: { burstMs: 5000 } })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentA> one')
+    await w.settle()
+    w.server.post(MEMBER, GENERAL, '<@agentA> two')
+    await w.settle()
+    w.clock.advance(6000)
+    await w.tick()
+    expect(w.agents.agentA!.got).toHaveLength(2)
+    const v = world()
+    await v.start()
+    v.server.post(ADMIN, GENERAL, '<@agentA> now')
+    await v.settle()
+    expect(v.agents.agentA!.got).toHaveLength(1)
+  })
+})
+
+describe('plain history', () => {
+  test('a delivery shows the recent conversation, already seen or not, without the context-only label', async () => {
+    const w = world(undefined, undefined, undefined, { features: { plainHistory: true } })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentA> name a colour')
+    await w.settle()
+    await w.agents.agentA!.core.reply(GENERAL, 'blue')
+    w.clock.advance(5000)
+    w.server.post(ADMIN, GENERAL, '<@agentA> another')
+    await w.settle()
+    const text = w.agents.agentA!.got[1]!.content
+    expect(text).toContain('[Earlier in #general]')
+    expect(text).not.toContain('Context only')
+    expect(text).toContain('name a colour')
+    expect(text).toContain('You: blue')
+  })
+
+  test('older than the window is left out', async () => {
+    const w = world(undefined, undefined, undefined, { features: { plainHistory: true } })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentA> long ago')
+    await w.settle()
+    w.clock.advance(20 * 60_000)
+    w.server.post(ADMIN, GENERAL, '<@agentA> now')
+    await w.settle()
+    expect(w.agents.agentA!.got[1]!.content).toBe('@Ada now')
+  })
+})
+
+describe('passing a message on', () => {
+  const config: RouterConfig = {
+    port: 0, model: 'test',
+    agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }],
+  }
+  function setup(answer = '{"wake": ["agentA"]}', timing: Partial<Timing> = {}) {
+    const router = createRouter(config, async () => answer, 0)
+    let w: ReturnType<typeof world>
+    const passer = (_id: string): Passer => async request => {
+      const result = await router.pass(request)
+      // the harnesses collect what was passed to them
+      for (const id of Object.keys(w.agents)) for (const h of router.handovers(id)) await w.agents[id]!.core.onHandover(h.message, h.from, h.reason)
+      return result
+    }
+    w = world(undefined, async r => (await router.select(r)).wake, undefined, { features: { pass: true }, timing, passer })
+    return { w, router }
+  }
+
+  test('goes to the suggested agent, with who passed it and why; it settles for the one who passed', async () => {
+    const { w } = setup()
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'what is the secret number?')
+    await w.settle()
+    const a = w.agents.agentA!
+    expect(a.got).toHaveLength(1)
+    const id = a.got[0]!.meta.message_id!
+    expect(await a.core.pass(GENERAL, id, 'Cy was told it', 'Cy')).toBe('passed to Cy')
+    await w.settle()
+    expect(w.agents.agentC!.got).toHaveLength(1)
+    expect(w.agents.agentC!.got[0]!.meta).toMatchObject({ passed_by: 'Ada', pass_reason: 'Cy was told it' })
+    expect(w.agents.agentB!.got).toHaveLength(0)
+    expect(a.store.open()).toHaveLength(0)
+    // the one it was passed to may pass it again; the one who already had it is not asked twice
+    expect(await w.agents.agentC!.core.pass(GENERAL, id, 'no idea', 'Ada')).toBe('passed to Bo')
+  })
+
+  test('when every agent has passed, the sender is told, with the reasons, once', async () => {
+    const { w } = setup()
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'who has the key?')
+    await w.settle()
+    const id = w.agents.agentA!.got[0]!.meta.message_id!
+    await w.agents.agentA!.core.pass(GENERAL, id, 'not me')
+    await w.settle()
+    const next = ['agentB', 'agentC'].find(x => w.agents[x]!.got.length === 1)!
+    await w.agents[next]!.core.pass(GENERAL, id, 'not me either')
+    await w.settle()
+    const last = ['agentB', 'agentC'].find(x => x !== next)!
+    expect(w.agents[last]!.got).toHaveLength(1)
+    expect(await w.agents[last]!.core.pass(GENERAL, id, 'nor me')).toContain('every agent has passed')
+    const told = w.server.messages.filter(m => m.content.startsWith('(automatic) None of us'))
+    expect(told).toHaveLength(1)
+    expect(told[0]!.content).toContain('Ada: not me')
+    expect(told[0]!.content).toContain('nor me')
+  })
+
+  test('cannot pass what the router did not give: a message addressed to the agent', async () => {
+    const { w } = setup()
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentB> your job')
+    await w.settle()
+    const id = w.agents.agentB!.got[0]!.meta.message_id!
+    expect(await w.agents.agentB!.core.pass(GENERAL, id, 'nah')).toContain('not given to you by the router')
+    expect(w.agents.agentB!.store.open()).toHaveLength(1)
+  })
+
+  test('silence counts as passing, but not while the agent is working', async () => {
+    const { w } = setup('{"wake": ["agentA"]}', { passAfterMs: 60_000, nudgeAfterMs: 10 * 60_000 })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'anyone?')
+    await w.settle()
+    expect(w.agents.agentA!.got).toHaveLength(1)
+    // with no hook reporting, a session is taken to be working for a while after a delivery
+    w.clock.advance(61_000)
+    await w.tick()
+    expect(w.agents.agentA!.store.open()).toHaveLength(1)
+    w.clock.advance(40_000)
+    await w.tick()
+    await w.settle()
+    expect(w.agents.agentA!.store.open()).toHaveLength(0)
+    expect(w.agents.agentB!.got.length + w.agents.agentC!.got.length).toBe(1)
+  })
+
+  test('without the switch there is no passing', async () => {
+    const w = world()
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentA> hi')
+    await w.settle()
+    await expect(w.agents.agentA!.core.pass(GENERAL, w.agents.agentA!.got[0]!.meta.message_id!, 'x')).rejects.toThrow('not switched on')
   })
 })

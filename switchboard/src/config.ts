@@ -32,6 +32,27 @@ export type Timing = {
    * told it may be stuck. 0 turns this off.
    */
   quietMs: number
+  /**
+   * How long to wait after a person's message for another from them in the same chat, so a
+   * message sent in pieces is handled as one. Each new piece restarts the wait. 0 turns it off.
+   */
+  burstMs: number
+  /**
+   * How long a message the router gave this agent may go without an outcome, while the session
+   * is not working, before it is passed on as if the agent had passed it. 0 turns this off.
+   */
+  passAfterMs: number
+}
+
+/** Behaviours that can be switched, to compare with and without them. */
+export type Features = {
+  /**
+   * Earlier messages are shown as the conversation the message belongs to, including the ones
+   * already seen, and not labelled as "context only". Off: the older labelled form.
+   */
+  plainHistory: boolean
+  /** The agent may pass a message the router gave it, so the router hands it to another. Needs a router. */
+  pass: boolean
 }
 
 export type Reactions = {
@@ -58,6 +79,7 @@ export type Config = {
   /** Channel ids listened in, with their threads and forum posts. */
   channels: string[]
   timing: Timing
+  features: Features
   reactions: Reactions
   /**
    * Ask Discord for the member list and for who is online. Both must first be turned on for
@@ -79,7 +101,11 @@ export const DEFAULT_TIMING: Timing = {
   contextLimit: 15,
   digestMs: 3 * 60_000,
   quietMs: 10 * 60_000,
+  burstMs: 0,
+  passAfterMs: 4 * 60_000,
 }
+
+export const DEFAULT_FEATURES: Features = { plainHistory: false, pass: false }
 
 export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
 
@@ -116,6 +142,7 @@ function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     servers: strings(raw.servers),
     channels: strings(raw.channels),
     timing: { ...DEFAULT_TIMING, ...((raw.timing as Partial<Timing> | undefined) ?? {}) },
+    features: { ...DEFAULT_FEATURES, ...((raw.features as Partial<Features> | undefined) ?? {}) },
     reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
     router: typeof raw.router === 'string' ? raw.router : undefined,
     intents: { members: false, presence: false, ...((raw.intents as Partial<Config['intents']> | undefined) ?? {}) },
@@ -152,6 +179,7 @@ function fromStockPlugin(dir: string, env: NodeJS.ProcessEnv): Config {
     servers: [],
     channels,
     timing: DEFAULT_TIMING,
+    features: DEFAULT_FEATURES,
     reactions: DEFAULT_REACTIONS,
     intents: { members: false, presence: false },
     protectedPaths: [dir],

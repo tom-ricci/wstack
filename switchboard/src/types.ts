@@ -169,3 +169,5 @@ export type Outcome =
   | 'deleted'
   /** The agent's turn on it ended in an error. It is not handed over or reminded of again. */
   | 'failed'
+  /** The agent passed it to the router, to be given to another agent. */
+  | 'passed'

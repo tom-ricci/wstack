@@ -41,6 +41,8 @@ const MAX_NUDGES = 3
 const STALE_WORK_MS = 2 * 60 * 60_000
 /** How long a message waits for the router's decision before agents fall back to taking turns. */
 const ROUTER_WAIT_MS = 15_000
+/** With plain history, how far back already-seen messages are shown with a delivery. */
+const HISTORY_WINDOW_MS = 15 * 60_000
 /** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
 const ASSUMED_WORK_MS = 90_000
 
@@ -53,6 +55,12 @@ export type Session = { state: 'working' | 'idle' | 'failed' | 'waiting'; at: nu
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
 export type Selector = (request: SelectRequest) => Promise<string[] | null>
 
+/**
+ * Tells the router this agent passed a message, and returns who it went to next: an agent's
+ * name, or null when every agent has had it. `reasons` are everyone's reasons so far.
+ */
+export type Passer = (request: { message: string; agent: string; reason: string; suggest?: string }) => Promise<{ next: string | null; reasons: string[] } | null>
+
 export type CoreOptions = {
   config: Config
   store: Store
@@ -60,6 +68,8 @@ export type CoreOptions = {
   emit: (notification: Notification) => void
   permissionAnswer?: (requestId: string, allow: boolean) => void
   selector?: Selector
+  /** Passes a message on through the router; with features.pass. */
+  passer?: Passer
   /** Asks Claude Code what state the session is in (see probe.ts). Without it, state is worked out from hooks and silence. */
   probe?: () => Promise<Probe | null>
   /** Tells the manager, if there is one, what has happened to this session. */
@@ -87,6 +97,15 @@ export class Switchboard {
   private now: () => number
   private log: (line: string) => void
   private selector: Selector | null
+  private passer: Passer | null
+  /** Person's messages waiting for the burst to end before the router is asked, by when to ask. */
+  private toRoute = new Map<string, number>()
+  /** The earlier pieces of a message sent in pieces, by the id of the last piece. */
+  private pieces = new Map<string, string[]>()
+  /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
+  private given = new Set<string>()
+  /** Who passed a message to this agent, and why. */
+  private handedOver = new Map<string, { from: string; reason: string }>()
   private probe: (() => Promise<Probe | null>) | null
   /** What Claude Code last said about the session, when, and since when it has been waiting. */
   private probed: { value: Probe; at: number; waitingSince: number } | null = null
@@ -119,6 +138,7 @@ export class Switchboard {
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
     this.selector = options.selector ?? null
+    this.passer = options.passer ?? null
     this.probe = options.probe ?? null
     this.report = options.report ?? null
   }
@@ -429,8 +449,36 @@ export class Switchboard {
         }
       }
     }
+    // a person's message sent in pieces is one message: the earlier pieces not yet handed over
+    // become the start of the last one, and the wait begins again
+    const burst = this.config.timing.burstMs
+    let routeLater = false
+    if (burst > 0 && !missed && state === 'queued' && (kind === 'admin' || kind === 'member')) {
+      const earlier = this.store
+        .recent(msg.channelId, 20)
+        .filter(r => r.authorId === msg.authorId && r.state === 'queued' && r.id !== msg.id)
+      if (earlier.length > 0) {
+        const ids = earlier.flatMap(r => [...(this.pieces.get(r.id) ?? []), r.id])
+        for (const r of earlier) {
+          this.store.setState(r.id, 'context')
+          this.toRoute.delete(r.id)
+          this.pieces.delete(r.id)
+        }
+        this.pieces.set(msg.id, ids)
+        // a piece said to this agent makes the whole of it said to this agent
+        if (earlier.some(r => r.addressed === 'you') && routed) {
+          routed = false
+          dueAt = now
+        }
+      }
+      if (dueAt !== null) dueAt += burst
+      if (routed) {
+        routeLater = true
+        this.toRoute.set(msg.id, now + burst)
+      }
+    }
     this.record(msg, state, dueAt, missed, channel)
-    if (routed) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
+    if (routed && !routeLater) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
     if (kind === 'self' && this.sending === 0 && !this.sentIds.has(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
       const target = msg.replyToId ? this.store.get(msg.replyToId) : null
@@ -466,6 +514,7 @@ export class Switchboard {
     const row = this.store.get(msg.id)
     if (!row || row.state !== 'queued') return
     if (picked.includes(this.selfId)) {
+      this.given.add(msg.id)
       this.store.setState(msg.id, 'queued', this.now())
       await this.tick()
     } else {
@@ -587,6 +636,16 @@ export class Switchboard {
   private async tickOnce(): Promise<void> {
     const now = this.now()
     if (now - Number(this.store.getFact('alive_at') ?? 0) > 5000) this.store.setFact('alive_at', String(now))
+    for (const [id, at] of this.toRoute) {
+      if (at > now) continue
+      this.toRoute.delete(id)
+      const row = this.store.get(id)
+      if (!row || row.state !== 'queued') continue
+      const channel = await this.channelOf(row.channelId)
+      const msg = { id: row.id, channelId: row.channelId, authorId: row.authorId, authorName: row.authorName, content: row.content, createdAt: row.createdAt, mentions: [], attachments: [] } as unknown as Msg
+      void this.route(msg, channel, row.kind, row.addressed).catch(e => this.log(`router: ${e}`))
+    }
+    await this.passSilent(now)
     for (const row of this.store.due(now)) {
       // shown meanwhile as context of another delivery
       const current = this.store.get(row.id)
@@ -606,16 +665,37 @@ export class Switchboard {
     const name = (id: string) => this.store.channel(id)?.name ?? null
     // what was said around it that the session has not seen. what fellow agents said since is
     // the reason a broadcast waits its turn
-    const { before, after } = this.store.around(row, this.config.timing.contextLimit)
+    const around = this.store.around(row, this.config.timing.contextLimit)
+    let before = around.before
+    const after = around.after
+    if (this.config.features.plainHistory) {
+      // the conversation the message belongs to, seen or not, so that a message that leans on
+      // the one before it ("everyone", "and the other one?") can be read the way it was meant
+      const unseen = new Set(before.map(r => r.id))
+      const seen = this.store
+        .recent(row.channelId, this.config.timing.contextLimit + 1)
+        .filter(r => r.id !== row.id && !unseen.has(r.id) && r.kind !== 'stranger' && r.deleted === 0)
+        .filter(r => r.createdAt <= row.createdAt && row.createdAt - r.createdAt < HISTORY_WINDOW_MS)
+      before = [...seen, ...before].sort((a, b) => a.createdAt - b.createdAt).slice(-this.config.timing.contextLimit)
+    }
 
     const meta = this.metaOf(row, channel)
     if (row.addressed === 'nobody' || row.addressed === 'everyone') {
       const likely = this.likelyForRow(row)
       if (likely) meta.likely_for = likely
     }
-    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name), meta })
+    const handed = this.handedOver.get(row.id)
+    if (handed) {
+      meta.passed_by = attr(handed.from, 80)
+      meta.pass_reason = attr(handed.reason, 300)
+      this.handedOver.delete(row.id)
+    }
+    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory), meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
+    // the earlier pieces of it are handed over with it, and settled with it
+    for (const id of this.pieces.get(row.id) ?? []) this.store.markDelivered(id, now)
+    this.pieces.delete(row.id)
     this.store.setFact('last_delivery', JSON.stringify({ chatId: row.channelId, messageId: row.id, at: now }))
     for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
     this.store.markShown([...before, ...after].map(r => r.id))
@@ -1049,6 +1129,62 @@ export class Switchboard {
     const left = this.store.open(chatId).length
     const sent = ids.length === 1 ? `sent (id: ${ids[0]})` : `sent ${ids.length} parts (ids: ${ids.join(', ')})`
     return left > 0 ? `${sent}. ${left} other message${left === 1 ? '' : 's'} in this chat still open.` : sent
+  }
+
+  /**
+   * Hands a message the router gave this agent back to the router, to go to another agent. With
+   * nobody left, the sender is told nobody took it, with everyone's reasons.
+   */
+  async pass(chatId: string, messageId: string, reason: string, suggest?: string): Promise<string> {
+    if (!this.config.features.pass || !this.passer) throw new Error('passing is not switched on here')
+    const row = this.store.get(messageId)
+    if (!row || row.channelId !== chatId) throw new Error(`no message ${messageId} in that chat`)
+    if (row.state !== 'delivered') return `message ${messageId} has no open outcome, so there is nothing to pass`
+    if (!this.given.has(row.id)) return `message ${messageId} was not given to you by the router, so it cannot be passed: answer or mark it`
+    return this.passOn(row, reason, suggest)
+  }
+
+  private async passOn(row: Row, reason: string, suggest?: string): Promise<string> {
+    this.given.delete(row.id)
+    const answer = await this.passer!({ message: row.id, agent: this.selfId, reason: reason.slice(0, 300), suggest })
+    if (!answer) return 'the router could not be reached, so the message is still yours: answer or mark it'
+    this.store.resolve(row.id, 'passed', this.now())
+    await this.signal(row, this.config.reactions.seen, false)
+    this.active(true)
+    if (answer.next) return `passed to ${answer.next}`
+    // every agent has had it: the person who asked hears so, and why, instead of silence
+    const lines = answer.reasons.map(r => `- ${r}`)
+    await this.send(row.channelId, {
+      text: `(automatic) None of us took this on. What each agent said:\n${lines.join('\n')}`.slice(0, 1900),
+      replyTo: row.id,
+    })
+    return 'every agent has passed it, so the sender has been told nobody took it, with the reasons'
+  }
+
+  /** A message another agent passed to this one: it is handed over as if the router had picked this agent. */
+  async onHandover(messageId: string, from: string, reason: string): Promise<void> {
+    const row = this.store.get(messageId)
+    if (!row || row.state === 'delivered' || row.state === 'resolved') return
+    this.handedOver.set(row.id, { from, reason })
+    this.given.add(row.id)
+    this.store.setState(row.id, 'queued', this.now())
+    await this.tick()
+  }
+
+  /** A message the router gave this agent, left without an outcome while the agent is not working on anything, is passed on. */
+  private async passSilent(now: number): Promise<void> {
+    const wait = this.config.timing.passAfterMs
+    if (!this.config.features.pass || !this.passer || wait <= 0) return
+    for (const id of [...this.given]) {
+      const row = this.store.get(id)
+      if (!row || row.state === 'resolved') {
+        this.given.delete(id)
+        continue
+      }
+      if (row.state !== 'delivered' || now - (row.deliveredAt ?? now) < wait) continue
+      if (this.session(now).state === 'working') continue
+      await this.passOn(row, `${this.transport.me().name} gave no answer within ${Math.round(wait / 60_000)} minutes`)
+    }
   }
 
   /** Gives messages an outcome without a reply, so the people who sent them can see it. */

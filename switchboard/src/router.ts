@@ -64,6 +64,24 @@ Answer with one line of JSON and nothing else: {"wake": ["<agent id>", ...], "re
 
 export type AgentState = { state: string; open: number; work?: string[] }
 
+/** What an agent's harness sends when it passes a message on. */
+export type PassRequest = { message: string; agent: string; reason: string; suggest?: string }
+
+/** A message passed to an agent, waiting for that agent's harness to collect it. */
+export type Handover = { message: string; from: string; reason: string }
+
+/** What the dispatcher is told when a message comes back to it. */
+export function passPrompt(base: string, passes: string[], candidates: RouterAgent[]): string {
+  return [
+    base,
+    '',
+    'This message was already given to agents who passed it on. What they said:',
+    ...passes.map(p => '- ' + p),
+    '',
+    `Choose exactly one of these agents, who have not had it yet: ${candidates.map(a => `${a.name} (id ${a.id})`).join(', ')}.`,
+  ].join('\n')
+}
+
 export function prompt(config: RouterConfig, request: SelectRequest, states: Map<string, AgentState>): string {
   const roster = config.agents.flatMap(a => {
     const s = states.get(a.id)
@@ -119,6 +137,11 @@ async function askModel(config: RouterConfig, text: string): Promise<string> {
 
 export function createRouter(config: RouterConfig, ask: (text: string) => Promise<string> = text => askModel(config, text), gatherMs = 300) {
   const decisions = new Map<string, Promise<Decision>>()
+  /** The request a decision was made from, kept so a passed message can be decided again. */
+  const asked = new Map<string, SelectRequest>()
+  /** Per message: who has had it, and the reasons of those who passed it. */
+  const passes = new Map<string, { had: Set<string>; reasons: string[] }>()
+  const handovers = new Map<string, Handover[]>()
   const states = new Map<string, AgentState>()
   const log = (entry: Record<string, unknown>) => {
     if (config.log) appendFileSync(config.log, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n')
@@ -151,9 +174,55 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
           return d
         })
         decisions.set(request.message.id, decision)
+        asked.set(request.message.id, request)
         if (decisions.size > 2000) decisions.delete(decisions.keys().next().value!)
+        if (asked.size > 2000) asked.delete(asked.keys().next().value!)
       }
       return decision
+    },
+
+    /**
+     * An agent passed a message on: it goes to the agent it suggested, if that one has not had
+     * it, or to the next best by the dispatcher. Each agent has it once at most; with nobody
+     * left, `next` is null.
+     */
+    async pass(request: PassRequest): Promise<{ next: string | null; reasons: string[] }> {
+      const name = (id: string) => config.agents.find(a => a.id === id)?.name ?? id
+      let entry = passes.get(request.message)
+      if (!entry) {
+        const decided = await decisions.get(request.message)?.catch(() => null)
+        entry = { had: new Set(decided?.wake ?? []), reasons: [] }
+        passes.set(request.message, entry)
+      }
+      entry.had.add(request.agent)
+      entry.reasons.push(`${name(request.agent)}: ${request.reason}`)
+      const candidates = config.agents.filter(a => !entry.had.has(a.id))
+      let next: RouterAgent | undefined
+      const wanted = request.suggest?.trim().toLowerCase()
+      if (wanted) next = candidates.find(a => a.id.toLowerCase() === wanted || a.name.toLowerCase() === wanted.replace(/^@/, ''))
+      if (!next && candidates.length === 1) next = candidates[0]
+      const original = asked.get(request.message)
+      if (!next && candidates.length > 1 && original) {
+        try {
+          const parsed = parse(config, await ask(passPrompt(prompt(config, original, states), entry.reasons, candidates)))
+          next = candidates.find(a => parsed?.wake.includes(a.id))
+        } catch {}
+      }
+      if (!next && candidates.length > 0) next = candidates[0]
+      log({ message: request.message, pass: name(request.agent), reason: request.reason, suggest: request.suggest ?? null, next: next?.name ?? null })
+      if (!next) return { next: null, reasons: entry.reasons }
+      entry.had.add(next.id)
+      const queue = handovers.get(next.id) ?? []
+      queue.push({ message: request.message, from: name(request.agent), reason: request.reason })
+      handovers.set(next.id, queue)
+      return { next: next.name, reasons: entry.reasons }
+    },
+
+    /** The messages passed to an agent since it last asked. */
+    handovers(agent: string): Handover[] {
+      const queue = handovers.get(agent) ?? []
+      handovers.delete(agent)
+      return queue
     },
   }
 }

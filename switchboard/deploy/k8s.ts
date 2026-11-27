@@ -32,6 +32,9 @@ type Team = {
   servers?: string[]
   channels?: string[]
   router?: { model?: string }
+  /** Passed to every agent's harness as they are (see Timing and Features in src/config.ts). */
+  timing?: Record<string, number>
+  features?: Record<string, boolean>
   agents: { id: string; name: string; botId: string; instructions?: string; storage?: string }[]
 }
 
@@ -50,6 +53,8 @@ const managerConfig = {
   model: team.router?.model ?? 'haiku',
   runner: 'kubernetes',
   namespace: ns,
+  // inside the manager's pod; read with kubectl exec. manager.jsonl sits beside it
+  log: '/tmp/decisions.jsonl',
   agents: team.agents.map(a => ({ id: a.botId, name: a.name, pod: `agent-${a.id}-0`, statefulSet: `agent-${a.id}` })),
 }
 docs.push({ apiVersion: 'v1', kind: 'ConfigMap', metadata: { name: 'manager', namespace: ns }, data: { 'manager.json': JSON.stringify(managerConfig, null, 1) } })
@@ -115,6 +120,8 @@ for (const agent of team.agents) {
     servers: team.servers ?? [],
     channels: team.channels ?? [],
     router: `http://manager.${ns}.svc:8765`,
+    ...(team.timing ? { timing: team.timing } : {}),
+    ...(team.features ? { features: team.features } : {}),
   }
   docs.push({
     apiVersion: 'v1',

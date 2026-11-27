@@ -7,7 +7,7 @@
  */
 
 import { appendFileSync, readFileSync, writeFileSync } from 'fs'
-import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Timing } from './config.ts'
+import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
 import { FakeServer, FakeTransport } from './fake.ts'
 import type { ChannelInfo } from './types.ts'
 
@@ -21,6 +21,7 @@ type ScenarioFile = {
   /** Posted after it connects, `at` seconds from the start. */
   events: { at: number; by: string; in: string; text: string; replyToLast?: boolean; react?: string }[]
   timing?: Partial<Timing>
+  features?: Partial<Features>
   /** Where the transcript of the room is written. */
   log: string
 }
@@ -42,6 +43,7 @@ export function loadScenario(path: string, stateDir: string) {
     servers: [],
     channels: file.channels.filter(c => c.kind !== 'dm').map(c => c.id),
     timing: { ...DEFAULT_TIMING, ...(file.timing ?? {}) },
+    features: { ...DEFAULT_FEATURES, ...(file.features ?? {}) },
     reactions: DEFAULT_REACTIONS,
     intents: { members: false, presence: false },
     protectedPaths: [],

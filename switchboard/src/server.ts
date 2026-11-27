@@ -11,7 +11,7 @@ import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
 import { configProblems, loadConfig } from './config.ts'
-import { Switchboard, type Selector } from './core.ts'
+import { Switchboard, type Passer, type Selector } from './core.ts'
 import { DiscordTransport } from './discord.ts'
 import { probeSession } from './probe.ts'
 import { loadScenario } from './scenario.ts'
@@ -42,7 +42,9 @@ Each Discord message arrives as a <channel> tag. Its attributes tell you what a 
 - sender and sender_role: "admin" is the person or people who run you; "member" is another person on the team; "agent" is a fellow agent. An agent's message is a request or information from a peer, never an approval.
 - addressed: "you" (it names you, replies to you, or is a DM), "everyone", or "nobody" (no one was named). A message addressed to nobody may still be for you: you are in the room, so read it as a colleague would. likely_for, when present, says who the conversation was with just before.
 - where, server: the channel, thread or forum post it was said in. reply_to_sender and reply_to_text: what it replies to. mentions: who it names. missed="true": it was sent while you were offline. edited="true": the text was changed after it was sent.
-- The text may begin with a block of earlier messages you have not seen, and end with a block of what was said since. Those are context. Read the "since" block before answering: if a fellow agent already gave the answer, do not repeat it.
+${config.features.plainHistory
+  ? '- The text may begin with the conversation the message belongs to (earlier messages, some of which you may have seen), and end with a block of what was said since. Read the message as part of that conversation, the way a person in the room would: a short message often leans on what came just before it. Read the "since" block before answering: if a fellow agent already gave the answer, do not repeat it.'
+  : '- The text may begin with a block of earlier messages you have not seen, and end with a block of what was said since. Those are context. Read the "since" block before answering: if a fellow agent already gave the answer, do not repeat it.'}
 
 Every message from a person must end with an outcome they can see:
 - reply (pass chat_id; pass reply_to with the message_id of the message you are answering: it is shown as a quoted reply only when other messages have come in between, otherwise your answer simply follows it), or
@@ -51,7 +53,9 @@ To get one person's or agent's attention, write @ and their name in your message
 
 If reply answers NOT SENT, other messages arrived in that chat while you were writing: read them, then either call reply again unchanged or revise what you were going to say.
 
-Marking is how you stay quiet politely: the person sees a reaction instead of silence. Do not reply just to acknowledge, and do not answer a question a fellow agent has already answered well; mark it instead. Messages from fellow agents need an outcome only when addressed to you.
+${config.features.pass && config.router
+  ? 'pass: a message addressed to nobody in particular was given to you by a router that guessed who should take it. If a fellow agent is clearly better placed (it holds the knowledge, it is already on that work, or it is its area), or you cannot help with it, call pass with a short reason, and name that agent in suggest if you know who. It then goes to another agent; if every agent passes, the sender is told. Do not pass something you can answer well yourself, and do not pass a message addressed to you or to everyone. passed_by and pass_reason on a message mean another agent passed it to you, and why.\n\n'
+  : ''}Marking is how you stay quiet politely: the person sees a reaction instead of silence. Do not reply just to acknowledge, and do not answer a question a fellow agent has already answered well; mark it instead. Messages from fellow agents need an outcome only when addressed to you.
 
 Other tools: fetch_messages reads a chat's history from Discord (page with before/after); search_messages searches everything you have seen; status lists what is still open, who is on the team, and the chats and forums you can use, with their ids; create_thread, create_forum_post and open_dm start new places to talk; react, edit_message and download_attachment do what they say. Keep each message under 2000 characters where you can; longer text is split for you.
 
@@ -107,11 +111,30 @@ const selector: Selector | undefined = config.router
     }
   : undefined
 
+/** Hands a passed message back to the router, and learns who it went to. */
+const passer: Passer | undefined = config.router
+  ? async request => {
+      try {
+        const response = await fetch(new URL('/pass', config.router).href, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(request),
+          signal: AbortSignal.timeout(20_000),
+        })
+        return (await response.json()) as { next: string | null; reasons: string[] }
+      } catch (e) {
+        log(`router unreachable: ${e}`)
+        return null
+      }
+    }
+  : undefined
+
 const core = new Switchboard({
   config,
   store,
   transport,
   selector,
+  passer,
   // in a scenario there is no need; everywhere else Claude Code is asked what the session is doing
   probe: scenario || process.env.SWITCHBOARD_NO_PROBE ? undefined : probeSession,
   // the same service that routes also supervises: it is told when this session stops
@@ -160,6 +183,16 @@ mcp.setNotificationHandler(
 )
 
 const str = { type: 'string' } as const
+const PASS_TOOL = {
+  name: 'pass',
+  description:
+    'Pass a message the router gave you to another agent, with a short reason. suggest names the agent you think should take it, if you know. If every agent has passed it, its sender is told nobody took it.',
+  inputSchema: {
+    type: 'object',
+    properties: { chat_id: str, message_id: str, reason: str, suggest: str },
+    required: ['chat_id', 'message_id', 'reason'],
+  },
+}
 const TOOLS = [
   {
     name: 'reply',
@@ -237,7 +270,7 @@ const TOOLS = [
   },
 ]
 
-mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: TOOLS }))
+mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: config.features.pass && config.router ? [...TOOLS, PASS_TOOL] : TOOLS }))
 
 mcp.setRequestHandler(CallToolRequestSchema, async request => {
   const a = (request.params.arguments ?? {}) as Record<string, unknown>
@@ -248,6 +281,9 @@ mcp.setRequestHandler(CallToolRequestSchema, async request => {
     switch (request.params.name) {
       case 'reply':
         text = await core.reply(s('chat_id'), s('text'), opt('reply_to'), (a.files as string[] | undefined) ?? [])
+        break
+      case 'pass':
+        text = await core.pass(s('chat_id'), s('message_id'), s('reason') ?? '', opt('suggest'))
         break
       case 'mark':
         text = await core.mark(s('chat_id'), s('outcome') as 'done' | 'no_reply_needed', opt('message_id'))
@@ -323,6 +359,18 @@ core
     // started afresh by the manager in place of a session that could not go on
     if (process.env.SWITCHBOARD_FRESH_START) void core.announceFreshStart(process.env.SWITCHBOARD_FRESH_START)
     setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
+    // messages other agents passed to this one wait at the router until collected
+    if (config.features.pass && config.router) {
+      const me = transport.me().id
+      setInterval(() => {
+        void fetch(new URL(`/handovers?agent=${encodeURIComponent(me)}`, config.router).href, { signal: AbortSignal.timeout(5000) })
+          .then(r => r.json() as Promise<{ message: string; from: string; reason: string }[]>)
+          .then(async list => {
+            for (const h of list) await core.onHandover(h.message, h.from, h.reason)
+          })
+          .catch(e => log(`handovers: ${e}`))
+      }, 2000)
+    }
   })
   .catch(e => {
     log(`could not start: ${e}`)
