@@ -13,6 +13,7 @@ import { z } from 'zod'
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard, type Selector } from './core.ts'
 import { DiscordTransport } from './discord.ts'
+import { probeSession } from './probe.ts'
 import { loadScenario } from './scenario.ts'
 import { Store } from './store.ts'
 import type { Transport } from './types.ts'
@@ -97,6 +98,8 @@ const core = new Switchboard({
   store,
   transport,
   selector,
+  // in a scenario there is no need; everywhere else Claude Code is asked what the session is doing
+  probe: scenario || process.env.SWITCHBOARD_NO_PROBE ? undefined : probeSession,
   log,
   emit: notification => {
     mcp

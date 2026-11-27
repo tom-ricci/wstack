@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
 import { Switchboard, type Selector } from './core.ts'
+import { pick, type Probe } from './probe.ts'
 import { createRouter, parse, type RouterConfig } from './router.ts'
 import { FakeServer, FakeTransport } from './fake.ts'
 import { chunk } from './format.ts'
@@ -14,7 +15,7 @@ const GENERAL = 'general'
 type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
-function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector) {
+function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, probe?: () => Promise<Probe | null>) {
   let time = 1_700_000_000_000
   const clock = { now: () => time, advance: (ms: number) => (time += ms) }
   const server = new FakeServer(clock.now)
@@ -38,6 +39,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector) {
       config, store, transport, now: clock.now,
       emit: n => got.push(n),
       selector,
+      probe,
       permissionAnswer: (requestId, allow) => permissions.push([requestId, allow]),
     })
     return { id, core, store, transport, got, permissions }
@@ -784,6 +786,43 @@ describe('a session that goes quiet', () => {
     w.clock.advance(30_000)
     await w.tick()
     expect(w.server.messages[w.server.messages.length - 1]!.content).toContain('waiting for an answer there: "Claude needs your input: Model switch"')
+  })
+})
+
+describe('asking Claude Code what the session is doing', () => {
+  test('a session stopped at a dialog is reported with what it waits for, once, and the status says so', async () => {
+    let state: Probe = { status: 'idle' }
+    const w = world(['agentA'], undefined, async () => state)
+    await w.start()
+    const asked = w.server.post(ADMIN, GENERAL, '<@agentA> do the risky thing')
+    await w.settle()
+    state = { status: 'waiting', waitingFor: 'dialog open' }
+    w.clock.advance(10_000)
+    await w.tick()
+    expect(w.server.reactionsOf('agentA', asked.id)).not.toContain('⚠️')
+    w.clock.advance(30_000)
+    await w.tick()
+    expect(w.server.reactionsOf('agentA', asked.id)).toContain('⚠️')
+    expect(w.server.messages[w.server.messages.length - 1]!.content).toContain('stopped at my own terminal (dialog open)')
+    expect(w.server.presences.get('agentA')).toEqual({ status: 'idle', text: 'Stopped at its terminal: dialog open' })
+    const count = w.server.messages.length
+    w.clock.advance(120_000)
+    await w.tick()
+    expect(w.server.messages.length).toBe(count)
+    // answered: it works again, and the status follows
+    state = { status: 'busy' }
+    w.clock.advance(30_000)
+    await w.tick()
+    expect(w.server.presences.get('agentA')!.text).toBe('Working')
+  })
+
+  test('this agent\'s session is the one that started this process', () => {
+    const listed = [
+      { pid: 10, status: 'busy' },
+      { pid: 20, status: 'waiting', waitingFor: 'dialog open' },
+    ]
+    expect(pick(listed, [33, 20, 1])).toEqual({ status: 'waiting', waitingFor: 'dialog open' })
+    expect(pick(listed, [33, 44])).toBeNull()
   })
 })
 

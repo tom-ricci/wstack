@@ -14,6 +14,7 @@ import { realpathSync } from 'fs'
 import { homedir } from 'os'
 import { join, sep } from 'path'
 import type { Config } from './config.ts'
+import type { Probe } from './probe.ts'
 import type { SelectRequest } from './router.ts'
 import { attr, bodyText, chunk, clock, contextLine, deliveryText, excerpt, neutral, place, roleWord } from './format.ts'
 import { idAfter, textOf, type Row, type Store } from './store.ts'
@@ -40,8 +41,11 @@ const ROUTER_WAIT_MS = 15_000
 /** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
 const ASSUMED_WORK_MS = 90_000
 
-/** `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing. */
-export type Session = { state: 'working' | 'idle' | 'failed'; at: number; hook: boolean; error?: string }
+/**
+ * `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing.
+ * `waiting`: Claude Code is stopped at its terminal, waiting for an answer there.
+ */
+export type Session = { state: 'working' | 'idle' | 'failed' | 'waiting'; at: number; hook: boolean; error?: string; waitingFor?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
 export type Selector = (request: SelectRequest) => Promise<string[] | null>
@@ -53,6 +57,8 @@ export type CoreOptions = {
   emit: (notification: Notification) => void
   permissionAnswer?: (requestId: string, allow: boolean) => void
   selector?: Selector
+  /** Asks Claude Code what state the session is in (see probe.ts). Without it, state is worked out from hooks and silence. */
+  probe?: () => Promise<Probe | null>
   now?: () => number
   log?: (line: string) => void
 }
@@ -76,6 +82,10 @@ export class Switchboard {
   private now: () => number
   private log: (line: string) => void
   private selector: Selector | null
+  private probe: (() => Promise<Probe | null>) | null
+  /** What Claude Code last said about the session, when, and since when it has been waiting. */
+  private probed: { value: Probe; at: number; waitingSince: number } | null = null
+  private probing = false
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
   /** When the agent last called one of this harness's tools: a sign of life, unlike being handed something. */
@@ -101,6 +111,7 @@ export class Switchboard {
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
     this.selector = options.selector ?? null
+    this.probe = options.probe ?? null
   }
 
   private get selfId(): string {
@@ -568,6 +579,7 @@ export class Switchboard {
       if (!current || current.state !== 'queued') continue
       await this.deliver(current)
     }
+    await this.refreshProbe(now)
     await this.reportFailure(now)
     await this.reportStuck(now)
     this.remind(now)
@@ -651,6 +663,25 @@ export class Switchboard {
     }
   }
 
+  /** Asks Claude Code for the session's state every few seconds; the answer is trusted while fresh. */
+  private async refreshProbe(now: number): Promise<void> {
+    if (!this.probe || this.probing || (this.probed && now - this.probed.at < 8000)) return
+    this.probing = true
+    try {
+      const value = await this.probe()
+      if (value) {
+        const was = this.probed?.value.status === 'waiting' ? this.probed.waitingSince : 0
+        this.probed = { value, at: now, waitingSince: value.status === 'waiting' ? was || now : 0 }
+      }
+    } finally {
+      this.probing = false
+    }
+  }
+
+  private freshProbe(now: number): Probe | null {
+    return this.probed && now - this.probed.at < 45_000 ? this.probed.value : null
+  }
+
   /** The last sign that the session is doing anything: a hook, a tool call, or something handed to it. */
   private lastSign(): number {
     const known = this.readSession()
@@ -660,6 +691,8 @@ export class Switchboard {
   /** How long a session that should be working has shown no activity, or 0 when that is not the case. */
   quietFor(now: number): number {
     const wait = this.config.timing.quietMs
+    // Claude Code's own word on the session is better than inferring from silence
+    if (this.freshProbe(now)) return 0
     if (wait <= 0 || this.store.getFact('hook_seen') === null) return 0
     const known = this.readSession()
     if (known?.state !== 'working') return 0
@@ -679,8 +712,17 @@ export class Switchboard {
     let text: string | null = null
     let key = ''
 
+    const probe = this.freshProbe(now)
     const attention = this.store.getFact('attention')
-    if (attention) {
+    if (probe?.status === 'waiting' && this.probed && now - this.probed.waitingSince > 20_000) {
+      key = `waiting:${this.probed.waitingSince}`
+      let detail = ''
+      if (attention) {
+        const note = JSON.parse(attention) as { at: number; message: string }
+        if (note.at >= this.probed.waitingSince - 30_000) detail = `: "${excerpt(note.message, 200)}"`
+      }
+      text = `(automatic) I am stopped at my own terminal (${probe.waitingFor ?? 'waiting for input'})${detail}. I cannot continue until someone answers it there.`
+    } else if (!probe && attention) {
       const note = JSON.parse(attention) as { at: number; message: string }
       // only while it is still waiting: any activity after the notice means it was answered
       if (note.at >= this.lastSign() - 1000 && now - note.at > 20_000 && now - note.at < 6 * 60 * 60_000) {
@@ -777,6 +819,14 @@ export class Switchboard {
   session(now: number): Session {
     const hookSeen = this.store.getFact('hook_seen') !== null
     const known = this.readSession()
+    const probe = this.freshProbe(now)
+    if (probe) {
+      const at = known?.at ?? this.lastActivity
+      if (probe.status === 'waiting') return { state: 'waiting', at, hook: true, waitingFor: probe.waitingFor }
+      if (probe.status === 'busy') return { state: 'working', at, hook: true }
+      // idle. a turn that ended in an error stays "failed" until the next one starts
+      return known?.state === 'failed' ? known : { state: 'idle', at, hook: true }
+    }
     if (known && hookSeen) {
       const stale = known.state === 'working' && now - Math.max(known.at, this.lastActivity) > STALE_WORK_MS
       return stale ? { state: 'idle', at: known.at, hook: true } : known
@@ -791,6 +841,7 @@ export class Switchboard {
     let presence: Presence
     const quiet = this.quietFor(now)
     if (session.state === 'failed') presence = { status: 'idle', text: 'Stopped: last turn failed' }
+    else if (session.state === 'waiting') presence = { status: 'idle', text: `Stopped at its terminal: ${session.waitingFor ?? 'waiting for input'}` }
     else if (quiet > 0) presence = { status: 'idle', text: `No sign of life for ${Math.round(quiet / 60_000)} min` }
     else if (session.state === 'working') presence = { status: 'dnd', text: waiting > 1 ? `Working · ${waiting} messages open` : 'Working' }
     else if (waiting > 0) presence = { status: 'idle', text: `${waiting} message${waiting === 1 ? '' : 's'} open` }

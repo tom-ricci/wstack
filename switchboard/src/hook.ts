@@ -47,7 +47,9 @@ async function main(): Promise<void> {
   if (event === 'StopFailure') {
     // the turn ended in an error. the server makes that visible (see reportFailure in core.ts)
     const raw = input as Record<string, unknown>
-    const error = [raw.error, raw.error_message, raw.message, raw.reason].find(v => typeof v === 'string') as string | undefined
+    const kind = typeof raw.error === 'string' ? raw.error : 'error'
+    const details = typeof raw.error_details === 'string' ? raw.error_details : ''
+    const error = details ? `${kind}: ${details}` : kind
     store.setFact('session', JSON.stringify({ state: 'failed', at: now, hook: true, error }))
     return
   }
