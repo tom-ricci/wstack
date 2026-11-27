@@ -30,7 +30,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
     const config: Config = {
       token: 'x', stateDir: '/tmp/switchboard-test', admins: [ADMIN], members: [MEMBER],
       agents: agentIds.filter(a => a !== id), servers: [], channels: [GENERAL],
-      timing: { ...DEFAULT_TIMING }, reactions: { ...DEFAULT_REACTIONS }, protectedPaths: [],
+      timing: { ...DEFAULT_TIMING }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
     }
     const transport = new FakeTransport(server, server.users.get(id)!)
     const got: Notification[] = []
@@ -694,10 +694,19 @@ describe('digests', () => {
     w.clock.advance(DEFAULT_TIMING.digestMs * 4)
     await w.tick()
     expect(a.got).toHaveLength(1)
+    // an agent that does nothing with its digests gets them less often: twice the wait each time
+    w.server.post(ADMIN, GENERAL, '<@agentB> more for you')
+    await w.settle()
+    w.clock.advance(DEFAULT_TIMING.digestMs + 1000)
+    await w.tick()
+    expect(a.got).toHaveLength(1)
+    w.clock.advance(DEFAULT_TIMING.digestMs)
+    await w.tick()
+    expect(a.got).toHaveLength(2)
     // already shown, so it does not come again as context of the next delivery
     w.server.post(ADMIN, GENERAL, '<@agentA> can you?')
     await w.settle()
-    expect(a.got[1]!.content).toBe('@Ada can you?')
+    expect(a.got[2]!.content).toBe('@Ada can you?')
   })
 })
 
@@ -866,7 +875,9 @@ describe('naming people', () => {
     expect(sent.content).toBe('<@agentB> what do you think? (cc <@admin1>)')
     const b = w.agents.agentB!
     expect(b.got[b.got.length - 1]!.meta.addressed).toBe('you')
-    expect(await a.core.status()).toContain('Bo (agent, user id: agentB)')
+    const status = await a.core.status()
+    expect(status).toContain('Bo (agent, dnd, user id: agentB)')
+    expect(status).toContain('not on the team (their messages are not shown to you): Mallory')
   })
 })
 

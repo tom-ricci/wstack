@@ -101,6 +101,8 @@ export class Switchboard {
   private roster = new Map<string, string>()
   /** Messages the agent was shown when it went to send, so it is not stopped for the same ones twice. */
   private warned = new Set<string>()
+  /** How many digests in a row the agent has done nothing with, and when the agent last acted before the latest. */
+  private digests = { ignored: 0, actedAt: 0 }
 
   constructor(options: CoreOptions) {
     this.config = options.config
@@ -762,10 +764,15 @@ export class Switchboard {
    * to be someone else's, would sit unseen by the one agent who could have dealt with it.
    */
   private digest(now: number): void {
-    const wait = this.config.timing.digestMs
-    if (wait <= 0) return
+    const base = this.config.timing.digestMs
+    if (base <= 0) return
+    // an agent that keeps finding nothing in its digests gets them less often, up to eight
+    // times the wait; one that acts gets them at the usual pace again
+    if (this.lastToolAt > this.digests.actedAt) this.digests = { ignored: 0, actedAt: this.lastToolAt }
+    const wait = base * 2 ** Math.min(this.digests.ignored, 3)
     const rows = this.store.unshownContext(60)
     if (rows.length === 0 || now - rows[0]!.createdAt < wait) return
+    this.digests.ignored++
     const name = (id: string) => this.store.channel(id)?.name ?? null
     const parts: string[] = [
       '[Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.',
@@ -1094,9 +1101,22 @@ export class Switchboard {
     const queued = this.store.due(Number.MAX_SAFE_INTEGER)
     if (queued.length > 0) lines.push(`Waiting their turn: ${queued.length}`)
     const team = [...this.roster].filter(([id]) => id !== this.selfId)
+    // who is in the server and who is online, where the platform shows this bot that
+    let members: { id: string; name: string; bot: boolean; status?: string }[] = []
+    try {
+      members = await this.transport.members()
+    } catch {}
+    const online = new Map(members.map(m => [m.id, m.status]))
     if (team.length > 0) {
       lines.push('People and agents (write @ and the name in a message to mention one):')
-      for (const [id, name] of team) lines.push(`  ${name} (${roleWord(this.kindOf(id, false))}, user id: ${id})`)
+      for (const [id, name] of team) {
+        const status = online.get(id)
+        lines.push(`  ${name} (${roleWord(this.kindOf(id, false))}${status ? ', ' + status : ''}, user id: ${id})`)
+      }
+    }
+    const others = members.filter(m => !this.roster.has(m.id) && m.id !== this.selfId)
+    if (others.length > 0) {
+      lines.push(`Also in the server, not on the team (their messages are not shown to you): ${others.slice(0, 40).map(m => m.name + (m.status ? ` (${m.status})` : '')).join(', ')}`)
     }
     const channels = this.store.channels().filter(c => c.name)
     lines.push(`Listening in ${channels.length} chats:`)

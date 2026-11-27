@@ -23,6 +23,7 @@ export type DiscordOptions = {
   servers: string[]
   /** Channel ids listened in, with their threads and forum posts. */
   channels: string[]
+  intents?: { members: boolean; presence: boolean }
   log?: (line: string) => void
 }
 
@@ -55,6 +56,9 @@ export class DiscordTransport implements Transport {
         GatewayIntentBits.MessageContent,
         GatewayIntentBits.DirectMessages,
         GatewayIntentBits.DirectMessageReactions,
+        // privileged: each must be turned on for the bot in the developer portal first
+        ...(options.intents?.members ? [GatewayIntentBits.GuildMembers] : []),
+        ...(options.intents?.presence ? [GatewayIntentBits.GuildPresences] : []),
       ],
       // DMs, and messages and reactions older than this process, arrive as partials
       partials: [Partials.Channel, Partials.Message, Partials.Reaction],
@@ -133,6 +137,22 @@ export class DiscordTransport implements Transport {
         }
       } catch (e) {
         this.log(`server ${guildId} is not reachable: ${e}`)
+      }
+    }
+    return [...out.values()]
+  }
+
+  async members(): Promise<{ id: string; name: string; bot: boolean; status?: string }[]> {
+    if (!this.options.intents?.members) return []
+    const out = new Map<string, { id: string; name: string; bot: boolean; status?: string }>()
+    for (const guild of this.client.guilds.cache.values()) {
+      try {
+        const members = await guild.members.fetch({ withPresences: this.options.intents.presence })
+        for (const m of members.values()) {
+          out.set(m.id, { id: m.id, name: m.displayName, bot: m.user.bot, status: this.options.intents.presence ? (m.presence?.status ?? 'offline') : undefined })
+        }
+      } catch (e) {
+        this.log(`could not list the members of ${guild.id}: ${e}`)
       }
     }
     return [...out.values()]

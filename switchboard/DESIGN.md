@@ -238,3 +238,39 @@ together, it does not order them), and claims on work. What it costs: a process 
 must be able to reach, which is simple on one machine and a real question across several, and a
 model call per unaddressed message. The agent descriptions it decides by are one line each in
 its configuration.
+
+## Added after the live tests
+
+These came out of running three real agents in a test server with the admin talking to them.
+
+- **Digest.** What an agent was not woken for is handed to it in one bundle once the oldest such
+  message has waited three minutes, so nothing sits unseen by the one agent who could deal with
+  it. An agent that does nothing with its digests gets them less often, up to eight times the
+  wait.
+- **The router goes by recent work**, not a fixed description: each ask carries what the agent
+  was lately asked and said.
+- **A quoted reply only when other messages came in between.** Answering the latest message is
+  a plain message.
+- **A check before sending.** If others have spoken in the chat since the agent last read it,
+  the send is held once and the agent is shown them. Two agents woken together otherwise kept
+  answering a state the other had already left.
+- **Permission prompts** are one card with the command in a code block, and can be answered
+  with a note for the agent through a small form.
+- **Knowing the session's state.** The harness asks Claude Code itself (`claude agents --json`)
+  whether its session is busy, idle, or waiting at its terminal and for what. Hooks and a
+  sign-of-life watchdog are the fallback.
+- **A stopped agent says so.** A turn that ends in an error, a session waiting at a terminal
+  dialog, and a session that shows no activity after being handed something each put a mark on
+  the message, one automatic line in the chat, and a status on the bot. The message is closed
+  as failed and not retried.
+- **Seeing who is there.** With the Server Members and Presence intents turned on for the bot
+  and in the configuration, `status` lists who is in the server and who is online.
+
+Known and not solved here:
+
+- **A message the model's safeguards refuse stays in the session's history**, and every later
+  turn of that session is refused with it. Only a fresh session recovers. Whether an agent
+  switches model on a refusal, or stops and waits for a person, is the operator's setting in
+  Claude Code (`switchModelsOnFlag`, `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`), not the harness's.
+- **Fast exchanges between agents** still lag behind the channel, since a model's turn takes
+  seconds to minutes and the agent sees new messages only between turns.

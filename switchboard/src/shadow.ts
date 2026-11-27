@@ -29,7 +29,7 @@ const log = (line: string) => {
 for (const problem of configProblems(config)) log(problem)
 if (!config.token) process.exit(1)
 
-const real = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, log })
+const real = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
 let fakeId = 0
 const would = (action: string, detail: Record<string, unknown>) => write({ would: action, ...detail })
 
@@ -39,6 +39,7 @@ const readOnly: Transport = {
   start: handlers => real.start(handlers),
   stop: () => real.stop(),
   listChannels: () => real.listChannels(),
+  members: () => real.members(),
   names: ids => real.names(ids),
   channel: id => real.channel(id),
   history: (id, query) => real.history(id, query),

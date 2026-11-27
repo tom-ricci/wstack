@@ -59,6 +59,12 @@ export type Config = {
   channels: string[]
   timing: Timing
   reactions: Reactions
+  /**
+   * Ask Discord for the member list and for who is online. Both must first be turned on for
+   * the bot in Discord's developer portal (Server Members Intent, Presence Intent): a bot that
+   * asks for one it does not have cannot log in. Off unless set.
+   */
+  intents: { members: boolean; presence: boolean }
   /** The address of a shared router (see router.ts), if one decides who is woken. Without it, agents take turns. */
   router?: string
   /** Files and directories the agent must never upload: wherever the token was read from. */
@@ -112,6 +118,7 @@ function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     timing: { ...DEFAULT_TIMING, ...((raw.timing as Partial<Timing> | undefined) ?? {}) },
     reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
     router: typeof raw.router === 'string' ? raw.router : undefined,
+    intents: { members: false, presence: false, ...((raw.intents as Partial<Config['intents']> | undefined) ?? {}) },
     protectedPaths: [path],
   }
 }
@@ -146,6 +153,7 @@ function fromStockPlugin(dir: string, env: NodeJS.ProcessEnv): Config {
     channels,
     timing: DEFAULT_TIMING,
     reactions: DEFAULT_REACTIONS,
+    intents: { members: false, presence: false },
     protectedPaths: [dir],
   }
 }

@@ -73,7 +73,7 @@ const recordPath = join(config.stateDir, 'record.sqlite')
 if (scenario) for (const suffix of ['', '-wal', '-shm']) rmSync(recordPath + suffix, { force: true })
 const store = new Store(recordPath)
 const transport: Transport =
-  scenario?.transport ?? new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, log })
+  scenario?.transport ?? new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
 /** Asks the shared router, if one is configured. No answer in time means no decision. */
 const selector: Selector | undefined = config.router
   ? async request => {

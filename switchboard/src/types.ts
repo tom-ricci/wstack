@@ -120,6 +120,11 @@ export interface Transport {
   stop(): Promise<void>
   /** Channels, forums, threads and forum posts this agent listens in. */
   listChannels(): Promise<ChannelInfo[]>
+  /**
+   * The people and bots in the servers this agent listens in, with whether each is online, as
+   * far as the platform lets this bot see. Empty when it does not.
+   */
+  members(): Promise<{ id: string; name: string; bot: boolean; status?: string }[]>
   /** The names people see for these users, for those that can be found. */
   names(ids: string[]): Promise<Record<string, string>>
   channel(id: string): Promise<ChannelInfo | null>
