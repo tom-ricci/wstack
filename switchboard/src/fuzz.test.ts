@@ -97,17 +97,10 @@ async function run(seed: number): Promise<Run> {
         if (n.content.includes(SECRET)) problems.push(`${id} was shown a stranger's words`)
       },
       selector: routerMode === 'none' ? async () => null : async request => (await router.select(request)).wake,
+      // as in the real harness, what was passed waits at the router until collected (collect())
       passer: async request => {
         const result = await router.pass(request)
         stats.passes!++
-        for (const target of AGENTS) {
-          for (const h of router.handovers(target)) {
-            const list = handedTo.get(h.message) ?? []
-            if (list.includes(target)) problems.push(`message ${h.message} was passed to ${target} twice`)
-            handedTo.set(h.message, [...list, target])
-            await agents[target]!.core.onHandover(h.message, h.from, h.reason)
-          }
-        }
         return result
       },
     })
@@ -116,14 +109,27 @@ async function run(seed: number): Promise<Run> {
   const settle = async () => {
     for (let i = 0; i < 6; i++) await new Promise(res => setTimeout(res, 0))
   }
+  const collect = async () => {
+    for (const target of AGENTS) {
+      for (const h of router.handovers(target)) {
+        const list = handedTo.get(h.message) ?? []
+        if (list.includes(target)) problems.push(`message ${h.message} was passed to ${target} twice`)
+        handedTo.set(h.message, [...list, target])
+        await agents[target]!.core.onHandover(h.message, h.from, h.reason)
+      }
+    }
+  }
   const tickAll = async () => {
+    await collect()
     for (const a of Object.values(agents)) await a.core.tick()
     await settle()
   }
   for (const a of Object.values(agents)) await a.core.start()
 
   /** An agent deals with one thing it was handed, the way a model might. */
+  const trace = process.env.FUZZ_TRACE ? (line: string) => process.stderr.write(`[${(time - 1_700_000_000_000) / 1000}] ${line}\n`) : () => {}
   const act = async (a: Agent, n: Notification, careful: boolean) => {
+    trace(`${a.id} acts on ${n.meta.kind ?? 'message'} ${n.meta.message_id} todo=${a.todo.length}`)
     const chat = n.meta.chat_id
     const id = n.meta.message_id
     if (!chat || !id || n.meta.kind === 'digest' || n.meta.kind === 'reaction' || n.meta.kind === 'permission_note') return
@@ -241,20 +247,24 @@ async function run(seed: number): Promise<Run> {
 describe('fuzz', () => {
   const runs = Number(process.env.FUZZ_RUNS ?? 60)
   const seeds = process.env.FUZZ_SEED ? [Number(process.env.FUZZ_SEED)] : Array.from({ length: runs }, (_, i) => i + 1)
-  test(`${seeds.length} random rooms keep every invariant`, async () => {
-    const failed: Run[] = []
-    const total: Record<string, number> = {}
-    for (const seed of seeds) {
-      const result = await run(seed)
-      for (const [k, v] of Object.entries(result.stats)) total[k] = (total[k] ?? 0) + v
-      if (result.problems.length > 0) failed.push(result)
-    }
-    if (process.env.FUZZ_REPORT) {
-      console.log(JSON.stringify({ runs: seeds.length, total, failed: failed.length }))
-      const kinds = new Map<string, number[]>()
-      for (const f of failed) for (const p of new Set(f.problems.map(p => p.replace(/\d{4,}/g, 'N').replace(/"[^"]*"/g, '"…"')))) kinds.set(p, [...(kinds.get(p) ?? []), f.seed])
-      for (const [k, s] of kinds) console.log(`${s.length}× ${k}  seeds ${s.slice(0, 6).join(',')}`)
-    }
-    expect(failed.map(f => ({ seed: f.seed, features: f.features, timing: f.timing, first: f.problems.slice(0, 3) }))).toEqual([])
-  }, 600_000)
+  // in chunks, so a long run is not one test that times out
+  for (let from = 0; from < seeds.length; from += 100) {
+    const chunk = seeds.slice(from, from + 100)
+    test(`random rooms ${chunk[0]}–${chunk[chunk.length - 1]} keep every invariant`, async () => {
+      const failed: Run[] = []
+      const total: Record<string, number> = {}
+      for (const seed of chunk) {
+        const result = await run(seed)
+        for (const [k, v] of Object.entries(result.stats)) total[k] = (total[k] ?? 0) + v
+        if (result.problems.length > 0) failed.push(result)
+      }
+      if (process.env.FUZZ_REPORT) {
+        console.log(JSON.stringify({ seeds: [chunk[0], chunk[chunk.length - 1]], total, failed: failed.length }))
+        const kinds = new Map<string, number[]>()
+        for (const f of failed) for (const p of new Set(f.problems.map(p => p.replace(/\d{4,}/g, 'N').replace(/"[^"]*"/g, '"…"')))) kinds.set(p, [...(kinds.get(p) ?? []), f.seed])
+        for (const [k, s] of kinds) console.log(`${s.length}× ${k}  seeds ${s.slice(0, 6).join(',')}`)
+      }
+      expect(failed.map(f => ({ seed: f.seed, features: f.features, timing: f.timing, first: f.problems.slice(0, 3) }))).toEqual([])
+    }, 900_000)
+  }
 })
