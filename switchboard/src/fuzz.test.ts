@@ -157,11 +157,23 @@ async function run(seed: number): Promise<Run> {
     }
   }
 
+  /** A piece is settled with the message it was handed over in, at once, not when a reminder comes. */
+  const orphans = (a: Agent) => {
+    for (const row of a.store.open()) {
+      for (const other of a.core.piecesOf(row.id)) {
+        const o = a.store.get(other)
+        if (other !== row.id && o?.state === 'resolved' && o.outcome !== 'deleted') {
+          problems.push(`${a.id}: piece ${row.id} is still open though ${other}, handed over with it, was settled as ${o.outcome}`)
+        }
+      }
+    }
+  }
+
   const steps = r.int(15, 60)
   const lastBy = new Map<string, string>()
   const gone = new Set<string>()
   // every message ever posted, deleted ones included (the fake server forgets those)
-  const everything = () => [...server.messages, ...deletedMsgs]
+  const everything = () => [...server.messages, ...deletedMsgs].sort((x, y) => x.createdAt - y.createdAt || Number(x.id) - Number(y.id))
   const deletedMsgs: typeof server.messages = []
   for (let step = 0; step < steps; step++) {
     const roll = r.next()
@@ -194,7 +206,10 @@ async function run(seed: number): Promise<Run> {
     time += r.pick([500, 1500, 2500, 4000, 8000, 20_000, 70_000])
     await tickAll()
     for (const a of Object.values(agents)) {
-      while (a.todo.length > 0 && r.chance(0.6)) await act(a, a.todo.shift()!, false)
+      while (a.todo.length > 0 && r.chance(0.6)) {
+        await act(a, a.todo.shift()!, false)
+        orphans(a)
+      }
     }
   }
 
@@ -202,7 +217,12 @@ async function run(seed: number): Promise<Run> {
   for (let i = 0; i < 40; i++) {
     time += 30_000
     await tickAll()
-    for (const a of Object.values(agents)) while (a.todo.length > 0) await act(a, a.todo.shift()!, true)
+    for (const a of Object.values(agents)) {
+      while (a.todo.length > 0) {
+        await act(a, a.todo.shift()!, true)
+        orphans(a)
+      }
+    }
   }
 
   // --- what must hold
@@ -215,7 +235,8 @@ async function run(seed: number): Promise<Run> {
     })
     const told = notices.some(n => n.replyToId === m.id)
     const outcomes = AGENTS.map(id => agents[id]!.store.get(m.id)?.outcome ?? null).filter(o => o !== null)
-    if (outcomes.length > 0 && outcomes.every(o => o === 'passed') && !told) {
+    // a piece is passed with its whole message, and the notice goes on the whole
+    if (deliveredTo.has(m.id) && outcomes.length > 0 && outcomes.every(o => o === 'passed') && !told) {
       problems.push(`a person's message ${m.id} was passed by everyone who had it, and nobody said so`)
     }
     if (told && outcomes.some(o => o === 'replied' || o === 'done')) problems.push(`message ${m.id} got a "nobody took this" notice though an agent took it`)

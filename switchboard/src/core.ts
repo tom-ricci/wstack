@@ -1123,6 +1123,11 @@ export class Switchboard {
     if (outcome === 'no_reply_needed') await this.signal(row, this.config.reactions.noted, true)
   }
 
+  /** The pieces a message was handed over with, itself included; empty if it came whole. For tests. */
+  piecesOf(id: string): string[] {
+    return [...(this.together.get(id) ?? [])]
+  }
+
   /** The other pieces of a message sent in pieces take the outcome one of them got. */
   private async settleParts(id: string, outcome: Outcome): Promise<void> {
     const group = this.together.get(id)
