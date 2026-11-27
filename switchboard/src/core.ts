@@ -59,7 +59,7 @@ export type Selector = (request: SelectRequest) => Promise<string[] | { wake: st
  * Tells the router this agent passed a message, and returns who it went to next: an agent's
  * name, or null when every agent has had it. `reasons` are everyone's reasons so far.
  */
-export type Passer = (request: { message: string; agent: string; reason: string; suggest?: string }) => Promise<{ next: string | null; reasons: string[]; stillHeld?: boolean } | null>
+export type Passer = (request: { message: string; agent: string; reason: string; suggest?: string; addressed?: boolean }) => Promise<{ next: string | null; reasons: string[]; stillHeld?: boolean } | null>
 
 export type CoreOptions = {
   config: Config
@@ -1291,13 +1291,14 @@ export class Switchboard {
     const row = this.store.get(messageId)
     if (!row || row.channelId !== chatId) throw new Error(`no message ${messageId} in that chat`)
     if (row.state !== 'delivered') return `message ${messageId} has no open outcome, so there is nothing to pass`
-    if (!this.given.has(row.id)) return `message ${messageId} was not given to you by the router, so it cannot be passed: answer or mark it`
+    // a message named for this agent can be passed too: "not you, one of the others please"
+    if (!this.given.has(row.id) && row.addressed !== 'you') return `message ${messageId} was not given to you by the router or addressed to you, so it cannot be passed: answer or mark it`
     return this.passOn(row, reason, suggest)
   }
 
   private async passOn(row: Row, reason: string, suggest?: string): Promise<string> {
     this.given.delete(row.id)
-    const answer = await this.passer!({ message: row.id, agent: this.selfId, reason: reason.slice(0, 300), suggest })
+    const answer = await this.passer!({ message: row.id, agent: this.selfId, reason: reason.slice(0, 300), suggest, ...(row.addressed === 'you' ? { addressed: true } : {}) })
     if (!answer) return 'the router could not be reached, so the message is still yours: answer or mark it'
     this.store.resolve(row.id, 'passed', this.now())
     await this.settleParts(row.id, 'passed')

@@ -1146,6 +1146,19 @@ describe('passing a message on', () => {
     expect(await w.agents.agentC!.core.pass(GENERAL, id, 'no idea', 'Ada')).toBe('passed to Bo')
   })
 
+  test('a message addressed to the agent that asks for someone else can be passed (found live: "not you, one of the others")', async () => {
+    const { w } = setup()
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'Not you <@agentA>, one of the others please: what is 4 times 15?')
+    await w.settle()
+    const a = w.agents.agentA!
+    const id = a.got[0]!.meta.message_id!
+    expect(await a.core.pass(GENERAL, id, 'asked for one of the others', 'Bo')).toBe('passed to Bo')
+    await w.settle()
+    await w.agents.agentB!.core.tick()
+    expect(w.agents.agentB!.got.map(n => n.meta.message_id)).toContain(id)
+  })
+
   test('when every agent has passed, the sender is told, with the reasons, once', async () => {
     const { w } = setup()
     await w.start()
@@ -1164,16 +1177,6 @@ describe('passing a message on', () => {
     expect(told).toHaveLength(1)
     expect(told[0]!.content).toContain('Ada: not me')
     expect(told[0]!.content).toContain('nor me')
-  })
-
-  test('cannot pass what the router did not give: a message addressed to the agent', async () => {
-    const { w } = setup()
-    await w.start()
-    w.server.post(ADMIN, GENERAL, '<@agentB> your job')
-    await w.settle()
-    const id = w.agents.agentB!.got[0]!.meta.message_id!
-    expect(await w.agents.agentB!.core.pass(GENERAL, id, 'nah')).toContain('not given to you by the router')
-    expect(w.agents.agentB!.store.open()).toHaveLength(1)
   })
 
   test('silence counts as passing, but not while the agent is working', async () => {

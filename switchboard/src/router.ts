@@ -70,7 +70,8 @@ Answer with one line of JSON and nothing else: {"wake": ["<agent id>", ...], "re
 export type AgentState = { state: string; open: number; work?: string[] }
 
 /** What an agent's harness sends when it passes a message on. */
-export type PassRequest = { message: string; agent: string; reason: string; suggest?: string }
+/** addressed: the message named the agent passing it, so whom the router woke for it does not matter. */
+export type PassRequest = { message: string; agent: string; reason: string; suggest?: string; addressed?: boolean }
 
 /** A message passed to an agent, waiting for that agent's harness to collect it. */
 export type Handover = { message: string; from: string; reason: string }
@@ -200,7 +201,7 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
       const name = (id: string) => config.agents.find(a => a.id === id)?.name ?? id
       let entry = passes.get(request.message)
       if (!entry) {
-        const decided = await decisions.get(request.message)?.catch(() => null)
+        const decided = request.addressed ? null : await decisions.get(request.message)?.catch(() => null)
         entry = { had: new Set(decided?.wake ?? []), holding: new Set(decided?.wake ?? []), reasons: [], told: false }
         passes.set(request.message, entry)
       }

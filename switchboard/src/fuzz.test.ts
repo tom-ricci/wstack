@@ -108,6 +108,7 @@ async function run(seed: number): Promise<Run> {
       // as in the real harness, what was passed waits at the router until collected (collect())
       passer: async request => {
         const result = await router.pass(request)
+        trace(`router.pass ${JSON.stringify(request)} -> ${JSON.stringify(result)}`)
         stats.passes!++
         return result
       },
@@ -129,10 +130,21 @@ async function run(seed: number): Promise<Run> {
       }
     }
   }
+  // messages that travelled as a piece of a later one, for some agent
+  const travelled = new Set<string>()
+  const notePieces = () => {
+    for (const a of Object.values(agents)) {
+      for (const n of a.got) {
+        const group = n.meta.message_id ? a.core.piecesOf(n.meta.message_id) : []
+        for (const id of group) if (id !== n.meta.message_id) travelled.add(id)
+      }
+    }
+  }
   const tickAll = async () => {
     await collect()
     for (const a of Object.values(agents)) await a.core.tick()
     await settle()
+    notePieces()
   }
   for (const a of Object.values(agents)) await a.core.start()
 
@@ -148,6 +160,7 @@ async function run(seed: number): Promise<Run> {
       if (choice === 'ignore') return
       if (choice === 'pass' && features.pass) {
         const said = await a.core.pass(chat, id, 'fuzz', r.chance(0.3) ? r.pick(AGENTS.map(x => NAMES[x]!)) : undefined)
+        trace(`${a.id} passes ${id}: ${said}`)
         if (said.includes('every agent has passed')) stats.nobodyTook!++
         if (!said.startsWith('passed') && !said.includes('every agent') && !said.includes('still has it') && !said.includes('cannot be passed') && !said.includes('no open outcome') && !said.includes('could not be reached')) {
           problems.push(`unexpected pass answer: ${said}`)
@@ -264,6 +277,7 @@ async function run(seed: number): Promise<Run> {
     }
   }
 
+  if (process.env.FUZZ_WATCH) for (const w of process.env.FUZZ_WATCH.split(',')) trace(`end ${w}: ${AGENTS.map(id => JSON.stringify(agents[id]!.store.get(w))).join(' | ')}`)
   // --- what must hold
   const notices = server.messages.filter(m => m.content.startsWith('(automatic) None of us'))
   for (const m of server.messages) {
@@ -275,7 +289,7 @@ async function run(seed: number): Promise<Run> {
     const told = notices.some(n => n.replyToId === m.id)
     const outcomes = AGENTS.map(id => agents[id]!.store.get(m.id)?.outcome ?? null).filter(o => o !== null)
     // a piece is passed with its whole message, and the notice goes on the whole
-    if (deliveredTo.has(m.id) && outcomes.length > 0 && outcomes.every(o => o === 'passed') && !told) {
+    if (deliveredTo.has(m.id) && !travelled.has(m.id) && outcomes.length > 0 && outcomes.every(o => o === 'passed') && !told) {
       problems.push(`a person's message ${m.id} was passed by everyone who had it, and nobody said so`)
     }
     if (told && outcomes.some(o => o === 'replied' || o === 'done')) problems.push(`message ${m.id} got a "nobody took this" notice though an agent took it`)
