@@ -1135,6 +1135,7 @@ describe('passing a message on', () => {
     const a = w.agents.agentA!
     expect(a.got).toHaveLength(1)
     expect(a.got[0]!.meta.passable).toBe('yes') // the agent is told it may pass this one
+    expect(a.got[0]!.meta.likely_for).toBeUndefined() // the router's pick is not second-guessed
     const id = a.got[0]!.meta.message_id!
     expect(await a.core.pass(GENERAL, id, 'Cy was told it', 'Cy')).toBe('passed to Cy')
     await w.settle()
@@ -1144,6 +1145,21 @@ describe('passing a message on', () => {
     expect(a.store.open()).toHaveLength(0)
     // the one it was passed to may pass it again; the one who already had it is not asked twice
     expect(await w.agents.agentC!.core.pass(GENERAL, id, 'no idea', 'Ada')).toBe('passed to Bo')
+  })
+
+  test('an agent the router picked is not told who the conversation was with (found live: it made the right agent stand aside)', async () => {
+    const { w } = setup()
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentB> what is 2 times 2?')
+    await w.settle()
+    await w.agents.agentB!.core.reply(GENERAL, '4')
+    await w.settle()
+    w.server.post(ADMIN, GENERAL, 'which room did I tell one of you?')
+    await w.settle()
+    const a = w.agents.agentA!
+    const got = a.got.find(n => n.content.includes('which room'))!
+    expect(got.meta.passable).toBe('yes')
+    expect(got.meta.likely_for).toBeUndefined()
   })
 
   test('a message addressed to the agent that asks for someone else can be passed (found live: "not you, one of the others")', async () => {

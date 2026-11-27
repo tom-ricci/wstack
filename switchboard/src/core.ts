@@ -786,7 +786,10 @@ export class Switchboard {
     }
 
     const meta = this.metaOf(row, channel)
-    if (row.addressed === 'nobody' || row.addressed === 'everyone') {
+    // who the conversation was with is a guess the router has already weighed when it picked this
+    // agent; shown anyway, it overrode the router (found live: the agent holding the answer marked
+    // the question not for it because likely_for named the agent the sender had just been talking to)
+    if ((row.addressed === 'nobody' || row.addressed === 'everyone') && !this.given.has(row.id)) {
       const likely = this.likelyForRow(row)
       if (likely) meta.likely_for = likely
     }
