@@ -120,7 +120,17 @@ session = query({
   },
 })
 
-await core.start()
+// not connected within two minutes (Discord or DNS down at start, found when the cluster's DNS
+// was restarting): exit, so the container starts again, rather than wait forever not listening
+const deadline = setTimeout(() => {
+  log('could not connect within two minutes; exiting so the container restarts')
+  process.exit(1)
+}, 120_000)
+await core.start().catch(e => {
+  log(`could not start: ${e}`)
+  process.exit(1)
+})
+clearTimeout(deadline)
 if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
 setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
 pollHandovers(core, config, transport, log)
