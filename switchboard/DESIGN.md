@@ -355,6 +355,14 @@ machine reach a headless agent through a local socket (`say.ts`). The plan repla
   repository, each its own process with its own token, like airlock. The whole system is deployed
   as one set of containers (Kubernetes, or Docker Compose), with each program in its own
   container, so it runs anywhere without system-specific packaging.
+- **The manager has its own Discord bot, and it is a plain program, not an agent.** It must work
+  when the agents, or Claude itself, do not, and its levers should not be reachable by talking a
+  model into them. Admins use slash commands (`/status`, `/restart`, `/fresh`, `/stop`, `/start`,
+  for one agent or all), checked in code and logged in an ops channel, and buttons on its notices
+  ("Bo is stuck on a permission prompt": Restart, Fresh start). It does not chat. An agent asked
+  for judgement ("why is Bo stuck?") reads the manager's status and logs like any program. When
+  it thinks something should be done, the manager posts that as a request, and an admin presses
+  the button.
 
 ## Defaults
 
