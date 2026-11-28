@@ -374,6 +374,11 @@ machine reach a headless agent through a local socket (`say.ts`). The plan repla
   so deleting one is done by hand. The manager gets a small volume for messages it could not yet
   deliver and its log. Programs get one only if they ask for it. Backups are the cluster's
   business.
+- **Images are built with Nix** (`dockerTools.streamLayeredImage`), one per component (agent,
+  manager, each program), and CI publishes them to a registry, so a deploy only pulls them. The
+  flake exports `mkAgentImage { extraPackages }` for anyone who wants more tools baked in.
+  Configuration is never in an image; it comes from the chart's values. The agent image carries
+  Nix and its database (`includeNixDB`), so an agent can still `nix shell` a tool it lacks.
 
 ## Defaults
 
