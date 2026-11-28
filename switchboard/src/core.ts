@@ -641,8 +641,15 @@ export class Switchboard {
       }
       return
     }
-    // already handed over: tell the agent what it says now
+    // already handed over: tell the agent what it says now. If it is still working on it, the
+    // turn is stopped first, so it does not finish an answer to what the message no longer says
     const fresh = this.store.get(msg.id)!
+    if (
+      this.config.features.interrupt && this.interrupter && (fresh.kind === 'admin' || fresh.kind === 'member') &&
+      fresh.state === 'delivered' && this.session(this.now()).state === 'working'
+    ) {
+      await this.interruptTurn(fresh)
+    }
     this.emit({
       content: `[Edited. It now reads:]\n${bodyText(fresh, id => this.store.channel(id)?.name ?? null)}`,
       meta: { ...this.metaOf(fresh, channel), edited: 'true', kind: 'edit' },

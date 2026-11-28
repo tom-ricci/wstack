@@ -1119,6 +1119,29 @@ describe('interrupting a turn for a follow-up', () => {
     expect(stops).toHaveLength(1)
   })
 
+  test('an edit to a message the agent is still working on stops the turn before the edit goes in', async () => {
+    const order: string[] = []
+    let a: { got: unknown[] } | undefined
+    const w = world(['agentA'], undefined, undefined, {
+      features: { interrupt: true },
+      interrupter: () => async () => void order.push(`stop with ${a!.got.length} handed over`),
+    })
+    await w.start()
+    a = w.agents.agentA!
+    const m = w.server.post(ADMIN, GENERAL, '<@agentA> what is 14 times 17?')
+    await w.settle()
+    w.clock.advance(2000)
+    w.server.editMessage(m.id, '<@agentA> what is 18 times 10?')
+    await w.settle()
+    expect(order).toEqual(['stop with 1 handed over'])
+    expect(w.agents.agentA!.got[1]!.meta.kind).toBe('edit')
+    // once answered, a later edit is only passed on
+    await w.agents.agentA!.core.reply(GENERAL, '180')
+    w.server.editMessage(m.id, '<@agentA> what is 18 times 11?')
+    await w.settle()
+    expect(order).toHaveLength(1)
+  })
+
   test('without the switch nothing is interrupted', async () => {
     const stops: string[] = []
     const w = world(['agentA'], undefined, undefined, { interrupter: id => async () => void stops.push(id) })
