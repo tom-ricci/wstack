@@ -142,6 +142,14 @@ const deadline = setTimeout(() => {
   log('could not connect within two minutes; exiting so the container restarts')
   process.exit(1)
 }, 120_000)
+// when many pods start at once the cluster's DNS can fail for a few seconds (seen with 24 test silos
+// starting together): wait for it here, rather than exit and wait out the container's restart backoff
+for (let i = 0; i < 12; i++) {
+  const ok = await import('dns/promises').then(d => d.lookup('discord.com')).then(() => true, () => false)
+  if (ok) break
+  log(`discord.com does not resolve yet; trying again in 5 s`)
+  await new Promise(r => setTimeout(r, 5000))
+}
 await core.start().catch(e => {
   log(`could not start: ${e}`)
   process.exit(1)
