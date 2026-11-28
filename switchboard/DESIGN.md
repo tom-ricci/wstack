@@ -350,6 +350,11 @@ machine reach a headless agent through a local socket (`say.ts`). The plan repla
   any machine with a token.
 - The watchers and monitors an agent sets up for itself inside Claude Code are its own and are
   not touched by any of this.
+- **The manager holds the router, the supervisor and the post office, and nothing else.** What
+  sends messages (scheduled prompts, the idle nudge, CI watches) are programs of their own in this
+  repository, each its own process with its own token, like airlock. The whole system is deployed
+  as one set of containers (Kubernetes, or Docker Compose), with each program in its own
+  container, so it runs anywhere without system-specific packaging.
 
 ## Defaults
 
