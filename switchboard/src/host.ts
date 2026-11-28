@@ -76,7 +76,8 @@ host.onRead = messageId => core.markRead(messageId)
 const remoteName = process.env.SWITCHBOARD_REMOTE_CONTROL
 async function remoteControl(): Promise<void> {
   if (!remoteName || !session) return
-  if (!(await enableRemoteControl(session, store, remoteName, log))) setTimeout(() => void remoteControl(), 60_000)
+  const on = await enableRemoteControl(session, store, remoteName, log)
+  if (on === false) setTimeout(() => void remoteControl(), 60_000)
 }
 
 // the tools run in this process, next to the harness

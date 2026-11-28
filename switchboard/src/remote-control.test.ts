@@ -29,7 +29,13 @@ describe('Remote Control for a headless session', () => {
     const failing = { enableRemoteControl: async () => { throw new Error('session not found') } }
     expect(await enableRemoteControl(failing, store, 'Agent C', l => void lines.push(l))).toBe(false)
     expect(store.getFact('rc_session')).toBe('')
-    expect(await enableRemoteControl({}, store, 'Agent C', l => void lines.push(l))).toBe(false)
+    expect(await enableRemoteControl({}, store, 'Agent C', l => void lines.push(l))).toBe('never')
     expect(lines.join('\n')).toContain('no enableRemoteControl')
+  })
+  test('a login that cannot do Remote Control is said once and not tried again', async () => {
+    const lines: string[] = []
+    const r = await enableRemoteControl({ enableRemoteControl: async () => { throw new Error('/login') } }, new Store(':memory:'), 'Agent C', l => void lines.push(l))
+    expect(r).toBe('never')
+    expect(lines.join('\n')).toContain('claude.ai sign-in')
   })
 })

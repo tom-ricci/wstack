@@ -19,12 +19,20 @@ export type RemoteControllable = {
   enableRemoteControl(enabled: boolean, name?: string, options?: { reattachSessionId?: string; keepSessionOnExit?: boolean }): Promise<Enabled>
 }
 
-/** Turns Remote Control on under `name`, reattaching to the agent's session in the app if it has one. */
-export async function enableRemoteControl(session: unknown, store: Store, name: string, log: (line: string) => void): Promise<boolean> {
+/** Whether turning it on failed for good: a login that cannot do Remote Control (a setup token, not a claude.ai sign-in). */
+export function hopeless(error: unknown): boolean {
+  return /\/login|not logged in|subscription/i.test(String(error instanceof Error ? error.message : error))
+}
+
+/**
+ * Turns Remote Control on under `name`, reattaching to the agent's session in the app if it has one.
+ * true: on. false: failed, worth another try. 'never': cannot work here, so not tried again.
+ */
+export async function enableRemoteControl(session: unknown, store: Store, name: string, log: (line: string) => void): Promise<boolean | 'never'> {
   const s = session as Partial<RemoteControllable>
   if (typeof s.enableRemoteControl !== 'function') {
     log('remote control: this Agent SDK has no enableRemoteControl(); the session is not in the app')
-    return false
+    return 'never'
   }
   const prior = store.getFact('rc_session') || undefined
   try {
@@ -36,6 +44,10 @@ export async function enableRemoteControl(session: unknown, store: Store, name: 
     // the session it had may be gone in the app: forget it, so the next try makes a new one
     if (prior) store.setFact('rc_session', '')
     log(`remote control: could not turn it on (${e instanceof Error ? e.message : e})`)
+    if (hopeless(e)) {
+      log('remote control: this login cannot do Remote Control (it needs a claude.ai sign-in, not a setup token); not trying again')
+      return 'never'
+    }
     return false
   }
 }
