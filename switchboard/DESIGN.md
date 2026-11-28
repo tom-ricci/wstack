@@ -266,6 +266,12 @@ These came out of running three real agents in a test server with the admin talk
 - **Seeing who is there.** With the Server Members and Presence intents turned on for the bot
   and in the configuration, `status` lists who is in the server and who is online.
 
+- **Never put the wording of a wrong answer into the agents' instructions.** An instruction that
+  said telling the sender "you weren't told" is not an answer made Haiku agents answer with those
+  very words, and other agents copied the line from their digests: misrouted facts went from 12
+  of 12 to 3 of 12. Agents do converge on each other's wording through digests ("That was me: you
+  told me …"), Opus as much as Haiku; with the fact in it, that is harmless.
+
 Known and not solved here:
 
 - **A message the model's safeguards refuse stays in the session's history**, and every later
