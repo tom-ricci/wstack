@@ -59,6 +59,12 @@ export type Features = {
    * of what was said. Needs an interrupter: the headless host, or Escape into Claude Code in tmux.
    */
   interrupt: boolean
+  /**
+   * Only messages that name the agent (or everyone) reach it; one that names nobody stays context,
+   * as the stock Discord plugin does with requireMention. For an agent on switchboard among agents
+   * that are not, where nobody else would take turns on those messages. Off by default.
+   */
+  addressedOnly: boolean
 }
 
 export type Reactions = {
@@ -111,7 +117,7 @@ export const DEFAULT_TIMING: Timing = {
   passAfterMs: 4 * 60_000,
 }
 
-export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true }
+export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false }
 
 export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
 

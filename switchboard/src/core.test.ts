@@ -10,7 +10,7 @@ import { Store } from './store.ts'
 import type { Notification } from './types.ts'
 
 // the tests start from every switch off and turn on what they are about (the defaults are on)
-const ALL_OFF: Features = { ...DEFAULT_FEATURES, plainHistory: false, pass: false, interrupt: false }
+const ALL_OFF: Features = { ...DEFAULT_FEATURES, plainHistory: false, pass: false, interrupt: false, addressedOnly: false }
 
 const ADMIN = 'admin1'
 const MEMBER = 'member1'
@@ -1324,6 +1324,26 @@ describe('the router\'s reading', () => {
 })
 
 test('a new team gets the setup that tested best: plain history, passing and interrupts on, no burst wait', () => {
-  expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true })
+  expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true, addressedOnly: false })
   expect(DEFAULT_TIMING.burstMs).toBe(0)
+})
+
+test('addressedOnly: in a team of plugin agents, a message that names nobody stays context; a mention and "everyone" arrive', async () => {
+  const w = world(['agentA'], undefined, undefined, { features: { addressedOnly: true } })
+  await w.start()
+  w.server.post(ADMIN, GENERAL, 'anyone around?')
+  await w.settle()
+  w.clock.advance(60_000)
+  await w.settle()
+  expect(w.agents.agentA!.got).toHaveLength(0)
+  w.server.post(ADMIN, GENERAL, '<@agentA> you there?')
+  await w.settle()
+  expect(w.agents.agentA!.got).toHaveLength(1)
+  // what was said before comes with it, as context
+  expect((w.agents.agentA!.got[0] as { content: string }).content).toContain('anyone around?')
+  w.server.post(ADMIN, GENERAL, '@everyone heads up: rebuild in 5')
+  await w.settle()
+  w.clock.advance(60_000)
+  await w.settle()
+  expect(w.agents.agentA!.got).toHaveLength(2)
 })

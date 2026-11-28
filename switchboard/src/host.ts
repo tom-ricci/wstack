@@ -17,7 +17,7 @@
 import { query, type Query } from '@anthropic-ai/claude-agent-sdk'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
@@ -107,6 +107,16 @@ Bun.serve({
   },
 })
 
+/** Whether Claude Code has a conversation to continue in this folder (it keeps them by folder). */
+function hasConversation(cwd: string): boolean {
+  const dir = join(process.env.HOME ?? '', '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+  try {
+    return readdirSync(dir).some(f => f.endsWith('.jsonl'))
+  } catch {
+    return false
+  }
+}
+
 const freshMarker = join(config.stateDir, 'fresh-start')
 const fresh = existsSync(freshMarker) ? readFileSync(freshMarker, 'utf8') : null
 if (fresh !== null) rmSync(freshMarker, { force: true })
@@ -125,8 +135,9 @@ session = query({
       ? { permissionMode: 'default' as const, canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal) }
       : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
     // the conversation goes on across restarts, unless the manager asked for a fresh one (or
-    // there has never been one: continuing nothing is an error)
-    ...(fresh === null && store.getFact('hook_seen') !== null ? { continue: true } : {}),
+    // there has never been one: continuing nothing is an error). An agent moving over from an
+    // interactive session continues that one
+    ...(fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd())) ? { continue: true } : {}),
     mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
     hooks: {
       Stop: [{ hooks: [async input => host.stop((input as { stop_hook_active?: boolean }).stop_hook_active === true)] }],
