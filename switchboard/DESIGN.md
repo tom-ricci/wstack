@@ -380,6 +380,19 @@ machine reach a headless agent through a local socket (`say.ts`). The plan repla
   Configuration is never in an image; it comes from the chart's values. The agent image carries
   Nix and its database (`includeNixDB`), so an agent can still `nix shell` a tool it lacks.
 
+### Order of work
+
+1. A trial on one real agent with the code as it is, headless.
+2. The deploy foundation: `deploy/k8s.ts` ported to the Helm chart (checked by rendering both
+   and comparing), Nix-built images, CI that builds and publishes them.
+3. The post office: Discord connections move into the manager; envelopes, a token per sender,
+   the "program" kind of sender.
+4. The manager's bot: slash commands, buttons on notices, an ops channel.
+5. The first programs: the schedule runner and the idle nudge.
+6. Moving the team to k3s on nexus, one agent at a time.
+
+A board the agents run themselves comes after, as its own design round.
+
 ## Defaults
 
 A team that sets nothing gets the setup that tested best: agents headless with the host, plain
