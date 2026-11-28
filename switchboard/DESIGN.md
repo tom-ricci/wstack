@@ -292,9 +292,10 @@ to make way for. When switchboard is the host, all of this is reported instead:
 - Every message handed over has a uuid. The CLI reports when it is queued, started, completed
   or cancelled. Every turn ends with a result. `session-host.ts` keeps the session's state in the
   record from those, in the same form the hook script writes for a terminal session.
-- A message sent while a turn runs is folded in at the next step (Claude Code's steering).
-- With `features.interrupt`, a person's follow-up to a message the agent is still on is sent after
-  `interrupt()`. That stops exactly what was running, because the SDK guarantees that a message
+- A message sent while a turn runs is folded in at the next step (Claude Code's steering). When it
+  starts, the host tells the harness the agent has read it, so a plain reply settles it as well.
+- With `features.interrupt`, a person's follow-up or edit to a message the agent is still on is
+  sent after `interrupt()`. That stops exactly what was running, because the SDK guarantees that a message
   enqueued after an interrupt is never stopped by it. The interrupt's receipt lists what was still
   queued. In a
   local test a 20 s command stopped at 8.0 s, the new message started at 8.1 s and was answered at
@@ -309,5 +310,9 @@ to make way for. When switchboard is the host, all of this is reported instead:
 - A fresh start is the host exiting with a marker, as before; the container restarts.
 
 It costs the terminal. Nobody can attach to an agent and watch it. Anything that relied on
-typing into tmux has to use the socket instead. The test agents also start in seconds instead of minutes (no
-terminal to bring up).
+typing into tmux has to use the socket instead. It does not start faster: most of an agent's start is reading what it
+missed, in both modes.
+
+Measured with Opus agents and a Sonnet router, with no burst wait: 31 of 32 on the split set and 50
+of 50 on round 2 headless, against 32 of 32 and 46 of 50 in a terminal, where edits sent a second or
+two after a question were answered in their first form.
