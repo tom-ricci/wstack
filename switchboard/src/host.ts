@@ -23,7 +23,7 @@ import { callTool, instructions, makePasser, makeReport, makeSelector, pollHando
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
-import { readAccessToken, RemoteMirror, type Bridge } from './remote.ts'
+import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { Store } from './store.ts'
 
@@ -71,28 +71,12 @@ const core = new Switchboard({
 host.asker = request => core.askPermission(request)
 host.onRead = messageId => core.markRead(messageId)
 
-// Remote Control, as an interactive session has with --remote-control: the session is mirrored to
-// claude.ai/code and the app under this name, and what is typed there comes in as the owner's
+// Remote Control, as an interactive session has with --remote-control: the CLI inside the session
+// runs its own bridge, under this name (see remote-control.ts)
 const remoteName = process.env.SWITCHBOARD_REMOTE_CONTROL
-let remote: RemoteMirror | null = null
-if (remoteName) {
-  const bridge = (await import('@anthropic-ai/claude-agent-sdk/bridge')) as unknown as Bridge
-  remote = new RemoteMirror(bridge, store, remoteName, log, () => readAccessToken())
-  remote.onPrompt = content => void host.send(content as string | unknown[], 'remote control')
-  remote.onInterrupt = () => void host.interrupt(session)
-  remote.controls = {
-    setModel: model => session!.setModel(model),
-    setMaxThinkingTokens: (tokens, display) => session!.setMaxThinkingTokens(tokens, display),
-    applyFlagSettings: settings => session!.applyFlagSettings(settings as never),
-    setPermissionMode: mode => session!.setPermissionMode(mode as never),
-    stopTask: id => session!.stopTask(id),
-    backgroundTasks: id => session!.backgroundTasks(id),
-  }
-  // what the host hands the session shows in the app as the prompt it is; what came from the app
-  // is there already
-  host.onStart = (uuid, content, what) => {
-    if (what !== 'remote control') remote?.prompt(uuid, typeof content === 'string' ? content : JSON.stringify(content))
-  }
+async function remoteControl(): Promise<void> {
+  if (!remoteName || !session) return
+  if (!(await enableRemoteControl(session, store, remoteName, log))) setTimeout(() => void remoteControl(), 60_000)
 }
 
 // the tools run in this process, next to the harness
@@ -167,17 +151,16 @@ if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
 setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
 pollHandovers(core, config, transport, log)
 log('ready')
-void remote?.start()
+void remoteControl()
 
 for await (const message of session) {
   host.observe(message)
-  remote?.observe(message)
   const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
   if (m.type === 'command_lifecycle') log(`${m.command_uuid} ${m.state}`)
   else if (m.type === 'result') log(`turn ended: ${m.subtype}`)
+  else if (m.type === 'system' && m.subtype === 'bridge_state') log(`remote control: ${(message as { state?: string }).state}`)
 }
 
 log('the session ended')
-await remote?.stop()
 await core.stop()
 process.exit(0)

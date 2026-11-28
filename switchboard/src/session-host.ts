@@ -41,9 +41,6 @@ export class SessionHost {
   asker: Asker | null = null
   /** Told when the session starts on a delivery: the agent has now read that message. */
   onRead: ((messageId: string) => void) | null = null
-  /** Told when the session starts on anything sent, with what it was (for Remote Control). */
-  onStart: ((uuid: string, content: string | unknown[], what: string) => void) | null = null
-  private readonly contents = new Map<string, string | unknown[]>()
 
   constructor(
     private readonly store: Store,
@@ -65,8 +62,6 @@ export class SessionHost {
     const uuid = randomUUID()
     this.what.set(uuid, what)
     if (this.what.size > 500) this.what.delete(this.what.keys().next().value!)
-    this.contents.set(uuid, text)
-    if (this.contents.size > 100) this.contents.delete(this.contents.keys().next().value!)
     this.queue.push({ type: 'user', uuid, message: { role: 'user', content: text }, parent_tool_use_id: null, priority: 'next' })
     this.wake?.()
     return uuid
@@ -139,8 +134,6 @@ export class SessionHost {
       if (message.state === 'started') {
         const read = this.carried.get(message.command_uuid)
         if (read) this.onRead?.(read)
-        const content = this.contents.get(message.command_uuid)
-        if (content !== undefined) this.onStart?.(message.command_uuid, content, this.what.get(message.command_uuid) ?? 'message')
       }
       if (message.state === 'started' && !this.busy) {
         this.busy = true

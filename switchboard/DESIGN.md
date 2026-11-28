@@ -320,16 +320,16 @@ to make way for. When switchboard is the host, all of this is reported instead:
   what the session is doing and what became of the last messages.
 - A fresh start is the host exiting with a marker, as before; the container restarts.
 
-**Remote Control.** `--remote-control` is for interactive sessions only, so the host puts its
-session into Remote Control itself, with the Agent SDK's bridge module (`src/remote.ts`, turned on
-with `SWITCHBOARD_REMOTE_CONTROL=<name>`). It makes one session in claude.ai/code per agent, under
-the agent's own Claude login, and reattaches to it after a restart. What the session says is
-mirrored there. What is typed in the app comes in as a message, and images attached there are
-fetched and put into the prompt. Stop, the model, thinking, permission mode, stopping or
-backgrounding a task, and renaming are passed to the session. The bridge is marked alpha, and its
-`attachBridgeSession` does not pass on effort, connectors, slash commands, file suggestions, the
-diff or context usage, so the app cannot change those for a headless agent. Tried live from the
-iOS app: messages both ways, stop and a model switch worked.
+**Remote Control.** `--remote-control` is for interactive sessions only, so the host asks the CLI
+inside its session to run its own Remote Control bridge, the one `--rc` uses, through the SDK's
+`Query.enableRemoteControl()` (`src/remote-control.ts`, turned on with
+`SWITCHBOARD_REMOTE_CONTROL=<name>`). Everything the app does then works as with `--rc`: messages and
+images, stop, model and effort, permission mode, slash commands, context usage. Each agent has one
+session in the app, reattached after a restart and kept when the process exits. Tried live from the
+iOS app. The method is in the SDK but not in its type declarations (anthropics/claude-agent-sdk-typescript#460
+asks for that), so a test checks it is still there. The SDK's alpha `bridge` module was tried first
+and also works, but it passes on only part of what the app sends (no effort, connectors, slash
+commands or context usage).
 
 It costs the terminal. Nobody can attach to an agent and watch it. Anything that relied on
 typing into tmux has to use the socket instead. It does not start faster: most of an agent's start is reading what it
