@@ -278,6 +278,11 @@ Known and not solved here:
   turn of that session is refused with it. Only a fresh session recovers. Whether an agent
   switches model on a refusal, or stops and waits for a person, is the operator's setting in
   Claude Code (`switchModelsOnFlag`, `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`), not the harness's.
+- **A restart inside a burst wait.** With `timing.burstMs` on, each agent joins a person's quick
+  pieces into one message on its own. Which pieces belong together is saved, so it survives a
+  restart, but an agent that restarts at the wrong moment could still join them differently from
+  the others, and the router's picks would then not line up. The fuzzer found it once in 2,000
+  rooms, and that case is fixed. The burst wait is off by default.
 - **Fast exchanges between agents** still lag behind the channel, since a model's turn takes
   seconds to minutes and the agent sees new messages only between turns.
 
