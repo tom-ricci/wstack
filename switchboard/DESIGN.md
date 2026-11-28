@@ -283,30 +283,31 @@ is the process that starts it, writes its input and reads its output. The harnes
 the record, the router, the tools) is the same in both modes; what to say to the agent and its
 tools are in `agent.ts`, shared with the channel in `server.ts`.
 
-Why: in a terminal, switchboard can only push a channel notification and guess the rest. Claude
-Code queues every channel message behind the current step and gives no receipt, the session's state
-comes from hooks and from polling `claude agents --json`, and the only way to stop a turn is an
-Escape typed into tmux, which can stop the turn that was about to read the message it was meant to
-make way for. Hosted, all of that is reported:
+In a terminal, switchboard can only push a channel notification and guess the rest. Claude Code
+queues every channel message behind the current step and gives no receipt. The session's state
+comes from hooks and from polling `claude agents --json`. The only way to stop a turn is an Escape
+typed into tmux, which can land on the very turn that was about to read the message it was meant
+to make way for. When switchboard is the host, all of this is reported instead:
 
-- Every message handed over has a uuid, and the CLI reports when it is queued, started, completed
+- Every message handed over has a uuid. The CLI reports when it is queued, started, completed
   or cancelled. Every turn ends with a result. `session-host.ts` keeps the session's state in the
   record from those, in the same form the hook script writes for a terminal session.
 - A message sent while a turn runs is folded in at the next step (Claude Code's steering).
 - With `features.interrupt`, a person's follow-up to a message the agent is still on is sent after
-  `interrupt()`. That stops exactly what was running: per the SDK, a message enqueued after an
-  interrupt is never stopped by it, and the interrupt's receipt lists what was still queued. In a
+  `interrupt()`. That stops exactly what was running, because the SDK guarantees that a message
+  enqueued after an interrupt is never stopped by it. The interrupt's receipt lists what was still
+  queued. In a
   local test a 20 s command stopped at 8.0 s, the new message started at 8.1 s and was answered at
   8.6 s.
 - The tools run in the same process (an in-process MCP server), and the Stop gate is a hook
   callback with the same rule as the script (`stopgate.ts`).
-- Nobody answers dialogs: AskUserQuestion is removed, so the agent asks on Discord. With
+- Since nobody answers dialogs, AskUserQuestion is removed and the agent asks on Discord. With
   `SWITCHBOARD_PERMISSIONS=ask`, permission prompts go to the admins as the permission card.
 - Programs on the same machine (watchers, start scripts) reach the session through `host.sock`
   with `say.ts`, where a terminal session would have keys typed into it. `say.ts --status` shows
   what the session is doing and what became of the last messages.
 - A fresh start is the host exiting with a marker, as before; the container restarts.
 
-What it costs: there is no terminal to attach to and watch, and anything that relied on typing into
-tmux has to use the socket instead. The test agents also start in seconds instead of minutes (no
+It costs the terminal. Nobody can attach to an agent and watch it. Anything that relied on
+typing into tmux has to use the socket instead. The test agents also start in seconds instead of minutes (no
 terminal to bring up).
