@@ -368,6 +368,12 @@ machine reach a headless agent through a local socket (`say.ts`). The plan repla
   the chart and its values as Nix, so nexus needs only a few lines. Secrets are named in the
   values, never put in them. `deploy/k8s.ts` is ported to the chart's templates, checked by
   rendering both and comparing them.
+- **What survives a restart.** Each agent keeps one volume for its home through restarts and
+  fresh starts, and the manager can never delete one. An agent taken out of the team file is
+  stopped and its volume kept (Helm leaves a StatefulSet's volumes in place, even on uninstall),
+  so deleting one is done by hand. The manager gets a small volume for messages it could not yet
+  deliver and its log. Programs get one only if they ask for it. Backups are the cluster's
+  business.
 
 ## Defaults
 
