@@ -1,0 +1,186 @@
+#!/usr/bin/env bun
+/**
+ * Switchboard as the host of a headless Claude Code session (the Agent SDK, which runs the CLI in
+ * stream-json mode). The other way to run is server.ts, a channel inside an interactive Claude
+ * Code in tmux.
+ *
+ * Here the harness owns the session's input and reads its output, so what server.ts has to guess
+ * is known: each message handed over has a uuid, and the CLI reports when it is queued, started,
+ * completed or cancelled; a turn ends with a result. A follow-up that should stop the turn is sent
+ * after interrupt(), which stops exactly what was running at that moment: a message enqueued after
+ * it is never stopped by it. See session-host.ts for the session side.
+ *
+ * Programs on the same machine (watchers, start scripts) reach the session through a local
+ * socket, with say.ts, where an interactive session would have keys typed into its terminal.
+ */
+
+import { query, type Query } from '@anthropic-ai/claude-agent-sdk'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
+import { configProblems, loadConfig } from './config.ts'
+import { Switchboard } from './core.ts'
+import { DiscordTransport } from './discord.ts'
+import { enableRemoteControl } from './remote-control.ts'
+import { channelTag, SessionHost } from './session-host.ts'
+import { Store } from './store.ts'
+
+let connected = false
+const log = (line: string) => {
+  if (line.startsWith('connected as')) connected = true
+  process.stderr.write(`switchboard host: ${line}\n`)
+}
+process.on('unhandledRejection', e => log(`unhandled rejection: ${e}`))
+process.on('uncaughtException', e => log(`uncaught exception: ${e}`))
+
+const config = loadConfig()
+for (const problem of configProblems(config)) log(problem)
+if (!config.token) process.exit(1)
+
+const store = new Store(join(config.stateDir, 'record.sqlite'))
+const transport = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
+const host = new SessionHost(store, log)
+let session: Query | null = null
+
+function startAfresh(reason: string): void {
+  log(`starting afresh: ${reason}`)
+  writeFileSync(join(config.stateDir, 'fresh-start'), reason.replace(/[^\w ,.-]/g, ' '))
+  setTimeout(() => process.exit(0), 4000)
+}
+
+const core = new Switchboard({
+  config,
+  store,
+  transport,
+  selector: makeSelector(config, log),
+  passer: makePasser(config, log),
+  // a message sent after interrupt() is never stopped by it, so the follow-up can go in at once
+  interrupter: () => host.interrupt(session),
+  // no probe: the host writes the session's state to the record as the CLI reports it, and the
+  // harness reads it there at once (a probe is cached for seconds, which is too slow here)
+  report: makeReport(config, transport, startAfresh, log),
+  permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
+  log,
+  emit: notification => {
+    const uuid = host.deliver(notification)
+    log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as ${uuid}`)
+  },
+})
+host.asker = request => core.askPermission(request)
+host.onRead = messageId => core.markRead(messageId)
+
+// Remote Control, as an interactive session has with --remote-control: the CLI inside the session
+// runs its own bridge, under this name (see remote-control.ts)
+const remoteName = process.env.SWITCHBOARD_REMOTE_CONTROL
+async function remoteControl(): Promise<void> {
+  if (!remoteName || !session) return
+  const on = await enableRemoteControl(session, store, remoteName, log)
+  if (on === false) setTimeout(() => void remoteControl(), 60_000)
+}
+
+// the tools run in this process, next to the harness
+const LOCAL_NOTE =
+  '\n\nA <channel source="local"> message comes from a program on your own machine (a watcher or start script), not from Discord: act on it as its text says; it needs no outcome on Discord.'
+const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: instructions(config) + LOCAL_NOTE })
+tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolList(config) }))
+tools.server.setRequestHandler(CallToolRequestSchema, async request =>
+  callTool(core, request.params.name, request.params.arguments as Record<string, unknown> | undefined),
+)
+
+// programs on this machine reach the session here (see say.ts)
+const socketPath = join(config.stateDir, 'host.sock')
+rmSync(socketPath, { force: true })
+Bun.serve({
+  unix: socketPath,
+  async fetch(request) {
+    const url = new URL(request.url)
+    if (request.method === 'POST' && url.pathname === '/say') {
+      const body = (await request.json().catch(() => ({}))) as { text?: string; from?: string }
+      if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
+      const uuid = host.send(channelTag('local', { from: body.from ?? 'local' }, body.text), `local ${body.from ?? ''}`.trim())
+      return Response.json({ uuid })
+    }
+    if (url.pathname === '/status') return Response.json(host.status())
+    return new Response('not found', { status: 404 })
+  },
+})
+
+/** Whether Claude Code has a conversation to continue in this folder (it keeps them by folder). */
+function hasConversation(cwd: string): boolean {
+  const dir = join(process.env.HOME ?? '', '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+  try {
+    return readdirSync(dir).some(f => f.endsWith('.jsonl'))
+  } catch {
+    return false
+  }
+}
+
+const freshMarker = join(config.stateDir, 'fresh-start')
+const fresh = existsSync(freshMarker) ? readFileSync(freshMarker, 'utf8') : null
+if (fresh !== null) rmSync(freshMarker, { force: true })
+
+session = query({
+  prompt: host.input() as AsyncIterable<never>,
+  options: {
+    cwd: process.cwd(),
+    pathToClaudeCodeExecutable: process.env.CLAUDE_BIN ?? Bun.which('claude') ?? 'claude',
+    systemPrompt: { type: 'preset', preset: 'claude_code' },
+    settingSources: ['user', 'project', 'local'],
+    // nobody answers a dialog here: the agent asks its questions on Discord, where the people are
+    disallowedTools: ['AskUserQuestion'],
+    // permission prompts go to the admins as a card when asked for; otherwise nothing prompts
+    ...(process.env.SWITCHBOARD_PERMISSIONS === 'ask'
+      ? { permissionMode: 'default' as const, canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal) }
+      : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
+    // the conversation goes on across restarts, unless the manager asked for a fresh one (or
+    // there has never been one: continuing nothing is an error). An agent moving over from an
+    // interactive session continues that one
+    ...(fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd())) ? { continue: true } : {}),
+    mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
+    hooks: {
+      Stop: [{ hooks: [async input => host.stop((input as { stop_hook_active?: boolean }).stop_hook_active === true)] }],
+    },
+    stderr: data => process.stderr.write(data),
+  },
+})
+
+// not connected to Discord within two minutes (Discord or DNS down at start, found when the
+// cluster's DNS was restarting): exit, so the container starts again, rather than wait forever not
+// listening. Only the connection counts: reading what was missed can take longer on a big server.
+const deadline = setTimeout(() => {
+  if (connected) return
+  log('could not connect within two minutes; exiting so the container restarts')
+  process.exit(1)
+}, 120_000)
+// when many pods start at once the cluster's DNS can fail for a few seconds (seen with 24 test silos
+// starting together): wait for it here, rather than exit and wait out the container's restart backoff
+for (let i = 0; i < 12; i++) {
+  const ok = await import('dns/promises').then(d => d.lookup('discord.com')).then(() => true, () => false)
+  if (ok) break
+  log(`discord.com does not resolve yet; trying again in 5 s`)
+  await new Promise(r => setTimeout(r, 5000))
+}
+await core.start().catch(e => {
+  log(`could not start: ${e}`)
+  process.exit(1)
+})
+clearTimeout(deadline)
+if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
+setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
+pollHandovers(core, config, transport, log)
+log('ready')
+void remoteControl()
+
+for await (const message of session) {
+  host.observe(message)
+  const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
+  if (m.type === 'command_lifecycle') log(`${m.command_uuid} ${m.state}`)
+  else if (m.type === 'result') log(`turn ended: ${m.subtype}`)
+  else if (m.type === 'system' && m.subtype === 'bridge_state') log(`remote control: ${(message as { state?: string }).state}`)
+}
+
+log('the session ended')
+await core.stop()
+process.exit(0)

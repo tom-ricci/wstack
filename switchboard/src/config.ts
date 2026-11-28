@@ -1,0 +1,221 @@
+/**
+ * Configuration. One JSON file (see config.example.json), found through SWITCHBOARD_CONFIG or
+ * at ~/.config/switchboard/config.json. Secrets and ids live there, never in this repo.
+ *
+ * With no such file, the configuration is derived from the stock Discord channel plugin's state
+ * (~/.claude/channels/discord: the token in .env, the admins and channels in access.json), so
+ * switchboard can take the stock plugin's place without anything being rewritten.
+ */
+
+import { existsSync, readFileSync } from 'fs'
+import { homedir } from 'os'
+import { join } from 'path'
+
+export type Timing = {
+  /** How long a broadcast waits per place in the answering order, so later agents see earlier answers. */
+  staggerMs: number
+  /** How long a message from a person may sit without an outcome before the agent is reminded. */
+  nudgeAfterMs: number
+  /** After this many agent messages in a row with no person speaking, unaddressed agent messages become context only. */
+  maxAgentRun: number
+  /** Most messages fetched per channel when catching up after downtime. */
+  catchUpLimit: number
+  /** Most earlier messages shown as context with one delivery. */
+  contextLimit: number
+  /**
+   * How long a message this agent was not woken for may wait before it is handed over anyway,
+   * bundled with the others, as a digest. 0 turns digests off.
+   */
+  digestMs: number
+  /**
+   * How long an agent that was handed something may show no activity at all before people are
+   * told it may be stuck. 0 turns this off.
+   */
+  quietMs: number
+  /**
+   * How long to wait after a person's message for another from them in the same chat, so a
+   * message sent in pieces is handled as one. Each new piece restarts the wait. 0 turns it off.
+   */
+  burstMs: number
+  /**
+   * How long a message the router gave this agent may go without an outcome, while the session
+   * is not working, before it is passed on as if the agent had passed it. 0 turns this off.
+   */
+  passAfterMs: number
+}
+
+/** Behaviours that can be switched, to compare with and without them. */
+export type Features = {
+  /**
+   * Earlier messages are shown as the conversation the message belongs to, including the ones
+   * already seen, and not labelled as "context only". Off: the older labelled form.
+   */
+  plainHistory: boolean
+  /** The agent may pass a message the router gave it, so the router hands it to another. Needs a router. */
+  pass: boolean
+  /**
+   * A person's follow-up interrupts the turn the agent is taking on that person's open message, so
+   * that the agent starts again with both in front of it, instead of finishing an answer to half
+   * of what was said. Needs an interrupter: the headless host, or Escape into Claude Code in tmux.
+   */
+  interrupt: boolean
+  /**
+   * Only messages that name the agent (or everyone) reach it; one that names nobody stays context,
+   * as the stock Discord plugin does with requireMention. For an agent on switchboard among agents
+   * that are not, where nobody else would take turns on those messages. Off by default.
+   */
+  addressedOnly: boolean
+}
+
+export type Reactions = {
+  /** Handed to the agent's session. Empty string turns a signal off. */
+  seen: string
+  /** The agent replied, or did what was asked. */
+  done: string
+  /** The agent read it and has nothing to add. */
+  noted: string
+}
+
+export type Config = {
+  token: string
+  /** Where the message record, downloads and session state are kept. */
+  stateDir: string
+  /** User ids of the administrative identity. */
+  admins: string[]
+  /** User ids of other people on the team. */
+  members: string[]
+  /** User ids of fellow agents' bots. */
+  agents: string[]
+  /** Server ids: every channel this bot can see there is listened in. */
+  servers: string[]
+  /** Channel ids listened in, with their threads and forum posts. */
+  channels: string[]
+  timing: Timing
+  features: Features
+  reactions: Reactions
+  /**
+   * Ask Discord for the member list and for who is online. Both must first be turned on for
+   * the bot in Discord's developer portal (Server Members Intent, Presence Intent): a bot that
+   * asks for one it does not have cannot log in. Off unless set.
+   */
+  intents: { members: boolean; presence: boolean }
+  /** The address of a shared router (see router.ts), if one decides who is woken. Without it, agents take turns. */
+  router?: string
+  /** Files and directories the agent must never upload: wherever the token was read from. */
+  protectedPaths: string[]
+}
+
+export const DEFAULT_TIMING: Timing = {
+  staggerMs: 8_000,
+  nudgeAfterMs: 5 * 60_000,
+  maxAgentRun: 40,
+  catchUpLimit: 300,
+  contextLimit: 15,
+  digestMs: 3 * 60_000,
+  quietMs: 10 * 60_000,
+  burstMs: 0,
+  passAfterMs: 4 * 60_000,
+}
+
+export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false }
+
+export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
+
+function readJson(path: string): unknown {
+  return JSON.parse(readFileSync(path, 'utf8'))
+}
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
+}
+
+function envFile(path: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  try {
+    for (const line of readFileSync(path, 'utf8').split('\n')) {
+      const m = line.match(/^(\w+)=(.*)$/)
+      if (m) out[m[1]!] = m[2]!
+    }
+  } catch {}
+  return out
+}
+
+/** The configuration, from a switchboard config file. */
+function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
+  const raw = readJson(path) as Record<string, unknown>
+  const stateDir = (raw.stateDir as string | undefined) ?? join(homedir(), '.local', 'state', 'switchboard')
+  const token = env.DISCORD_BOT_TOKEN ?? (raw.token as string | undefined) ?? ''
+  return {
+    token,
+    stateDir,
+    admins: strings(raw.admins),
+    members: strings(raw.members),
+    agents: strings(raw.agents),
+    servers: strings(raw.servers),
+    channels: strings(raw.channels),
+    timing: { ...DEFAULT_TIMING, ...((raw.timing as Partial<Timing> | undefined) ?? {}) },
+    features: { ...DEFAULT_FEATURES, ...((raw.features as Partial<Features> | undefined) ?? {}) },
+    reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
+    router: typeof raw.router === 'string' ? raw.router : undefined,
+    intents: { members: false, presence: false, ...((raw.intents as Partial<Config['intents']> | undefined) ?? {}) },
+    protectedPaths: [path],
+  }
+}
+
+/**
+ * The configuration, from the stock plugin's state directory. Its access.json lists who may DM
+ * (the admins) and, per channel, who is heard: those who are not admins are fellow agents, unless
+ * SWITCHBOARD_AGENTS_FILE names a JSON list of the agents' bot ids.
+ */
+function fromStockPlugin(dir: string, env: NodeJS.ProcessEnv): Config {
+  const access = (existsSync(join(dir, 'access.json')) ? readJson(join(dir, 'access.json')) : {}) as {
+    allowFrom?: unknown
+    groups?: Record<string, { allowFrom?: unknown }>
+  }
+  const admins = strings(access.allowFrom)
+  const channels = Object.keys(access.groups ?? {})
+  const heard = new Set<string>()
+  for (const group of Object.values(access.groups ?? {})) for (const id of strings(group.allowFrom)) heard.add(id)
+
+  let agents: string[]
+  const agentsFile = env.SWITCHBOARD_AGENTS_FILE
+  if (agentsFile && existsSync(agentsFile)) agents = strings(readJson(agentsFile))
+  else agents = [...heard].filter(id => !admins.includes(id))
+
+  return {
+    token: env.DISCORD_BOT_TOKEN ?? envFile(join(dir, '.env')).DISCORD_BOT_TOKEN ?? '',
+    stateDir: join(dir, 'switchboard'),
+    admins,
+    members: [...heard].filter(id => !admins.includes(id) && !agents.includes(id)),
+    agents,
+    servers: [],
+    channels,
+    timing: DEFAULT_TIMING,
+    features: DEFAULT_FEATURES,
+    reactions: DEFAULT_REACTIONS,
+    intents: { members: false, presence: false },
+    protectedPaths: [dir],
+  }
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const explicit = env.SWITCHBOARD_CONFIG
+  const standard = join(homedir(), '.config', 'switchboard', 'config.json')
+  let config: Config
+  if (explicit) config = fromFile(explicit, env)
+  else if (existsSync(standard)) config = fromFile(standard, env)
+  else config = fromStockPlugin(env.DISCORD_STATE_DIR ?? join(homedir(), '.claude', 'channels', 'discord'), env)
+  if (env.SWITCHBOARD_STATE_DIR) config.stateDir = env.SWITCHBOARD_STATE_DIR
+  return config
+}
+
+/** What is wrong with a configuration, in words, or nothing. */
+export function configProblems(config: Config): string[] {
+  const problems: string[] = []
+  if (!config.token) problems.push('no bot token (DISCORD_BOT_TOKEN, or "token" in the config file)')
+  if (config.admins.length === 0) problems.push('no admins: nobody could reach the agent or approve anything')
+  if (config.channels.length === 0 && config.servers.length === 0) {
+    problems.push('no servers or channels: the agent would only hear DMs')
+  }
+  return problems
+}

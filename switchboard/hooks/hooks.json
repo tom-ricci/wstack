@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts SessionStart" }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts UserPromptSubmit" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts PostToolUse" }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts Notification" }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts StopFailure" }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "bun ${CLAUDE_PLUGIN_ROOT}/src/hook.ts Stop" }] }]
+  }
+}

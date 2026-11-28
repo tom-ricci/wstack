@@ -1,0 +1,24 @@
+{
+  "name": "workshop",
+  "image": "switchboard-agent:latest",
+  "admins": ["000000000000000001"],
+  "members": [],
+  "servers": ["000000000000000900"],
+  "router": { "model": "sonnet" },
+  "agents": [
+    {
+      "id": "ada",
+      "name": "Ada",
+      "botId": "000000000000000101",
+      "instructions": "You are Ada. You look after the backend.",
+      "storage": "10Gi"
+    },
+    {
+      "id": "bo",
+      "name": "Bo",
+      "botId": "000000000000000102",
+      "instructions": "You are Bo. You look after the frontend.",
+      "storage": "10Gi"
+    }
+  ]
+}
