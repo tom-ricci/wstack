@@ -103,9 +103,12 @@ session = query({
     pathToClaudeCodeExecutable: process.env.CLAUDE_BIN ?? Bun.which('claude') ?? 'claude',
     systemPrompt: { type: 'preset', preset: 'claude_code' },
     settingSources: ['user', 'project', 'local'],
-    permissionMode: process.env.SWITCHBOARD_PERMISSIONS === 'ask' ? 'default' : 'bypassPermissions',
-    allowDangerouslySkipPermissions: true,
-    canUseTool: (toolName, input, { signal }) => host.canUseTool(toolName, input, signal),
+    // nobody answers a dialog here: the agent asks its questions on Discord, where the people are
+    disallowedTools: ['AskUserQuestion'],
+    // permission prompts go to the admins as a card when asked for; otherwise nothing prompts
+    ...(process.env.SWITCHBOARD_PERMISSIONS === 'ask'
+      ? { permissionMode: 'default' as const, canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal) }
+      : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
     // the conversation goes on across restarts, unless the manager asked for a fresh one (or
     // there has never been one: continuing nothing is an error)
     ...(fresh === null && store.getFact('hook_seen') !== null ? { continue: true } : {}),
