@@ -363,6 +363,11 @@ machine reach a headless agent through a local socket (`say.ts`). The plan repla
   for judgement ("why is Bo stuck?") reads the manager's status and logs like any program. When
   it thinks something should be done, the manager posts that as a request, and an admin presses
   the button.
+- **The team file is the values of a Helm chart**, and the chart is the one way to deploy:
+  Kubernetes only, with k3s for a single machine. On NixOS, `services.k3s.autoDeployCharts` takes
+  the chart and its values as Nix, so nexus needs only a few lines. Secrets are named in the
+  values, never put in them. `deploy/k8s.ts` is ported to the chart's templates, checked by
+  rendering both and comparing them.
 
 ## Defaults
 
