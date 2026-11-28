@@ -16,7 +16,7 @@ const GENERAL = 'general'
 type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
-type Extra = { features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer }
+type Extra = { features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
 
 function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, probe?: () => Promise<Probe | null>, extra: Extra = {}) {
   let time = 1_700_000_000_000
@@ -43,6 +43,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
       emit: n => got.push(n),
       selector,
       passer: extra.passer?.(id),
+      interrupter: extra.interrupter?.(id),
       probe,
       permissionAnswer: (requestId, allow) => permissions.push([requestId, allow]),
     })
@@ -1077,6 +1078,47 @@ describe('a message sent in pieces', () => {
     v.server.post(ADMIN, GENERAL, '<@agentA> now')
     await v.settle()
     expect(v.agents.agentA!.got).toHaveLength(1)
+  })
+})
+
+describe('interrupting a turn for a follow-up', () => {
+  test('a follow-up from the same person, while the agent works on their message, stops the turn once; other messages do not', async () => {
+    const stops: string[] = []
+    const w = world(['agentA'], undefined, undefined, { features: { interrupt: true }, interrupter: id => async () => void stops.push(id) })
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, '<@agentA> hey, got a sec?')
+    await w.settle()
+    expect(a.got).toHaveLength(1)
+    expect(stops).toHaveLength(0) // nothing to interrupt yet
+    // the agent is still on it (with no hook, it counts as working for a while after a delivery)
+    w.clock.advance(3000)
+    w.server.post(ADMIN, GENERAL, '<@agentA> what is 18 times 18?')
+    await w.settle()
+    expect(a.got).toHaveLength(2)
+    expect(stops).toEqual(['agentA'])
+    // a message from someone else does not interrupt
+    w.server.post(MEMBER, GENERAL, '<@agentA> unrelated')
+    await w.settle()
+    expect(stops).toHaveLength(1)
+    // once the first is answered, a later message from the same person does not interrupt either
+    await a.core.reply(GENERAL, '324')
+    w.clock.advance(5000)
+    w.server.post(ADMIN, GENERAL, '<@agentA> thanks')
+    await w.settle()
+    expect(stops).toHaveLength(1)
+  })
+
+  test('without the switch nothing is interrupted', async () => {
+    const stops: string[] = []
+    const w = world(['agentA'], undefined, undefined, { interrupter: id => async () => void stops.push(id) })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentA> hey')
+    await w.settle()
+    w.clock.advance(3000)
+    w.server.post(ADMIN, GENERAL, '<@agentA> and another thing')
+    await w.settle()
+    expect(stops).toHaveLength(0)
   })
 })
 

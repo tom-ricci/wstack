@@ -131,12 +131,22 @@ const passer: Passer | undefined = config.router
     }
   : undefined
 
+/** Stops the turn this agent's Claude Code is taking, when it runs in a tmux session the harness can reach. */
+const tmuxSession = process.env.SWITCHBOARD_TMUX
+const interrupter = tmuxSession
+  ? async () => {
+      const done = Bun.spawn(['tmux', 'send-keys', '-t', tmuxSession, 'Escape'], { stdout: 'ignore', stderr: 'pipe' })
+      if ((await done.exited) !== 0) throw new Error(await new Response(done.stderr).text())
+    }
+  : undefined
+
 const core = new Switchboard({
   config,
   store,
   transport,
   selector,
   passer,
+  interrupter,
   // in a scenario there is no need; everywhere else Claude Code is asked what the session is doing
   probe: scenario || process.env.SWITCHBOARD_NO_PROBE ? undefined : probeSession,
   // the same service that routes also supervises: it is told when this session stops

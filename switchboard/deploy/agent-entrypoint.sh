@@ -47,6 +47,8 @@ JSON
 export CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1
 export SWITCHBOARD_STATE_DIR="$state"
 export SWITCHBOARD_SELF_RESTART=1
+# the harness can stop a turn (features.interrupt) by sending Escape to this session
+export SWITCHBOARD_TMUX=agent
 # the harness's tools are in the session from the start: deferred, a model reaches only for the
 # ones it already knows (found live: with passing on, no agent ever loaded the pass tool)
 export ENABLE_TOOL_SEARCH=false

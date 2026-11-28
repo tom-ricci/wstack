@@ -70,6 +70,8 @@ export type CoreOptions = {
   selector?: Selector
   /** Passes a message on through the router; with features.pass. */
   passer?: Passer
+  /** Stops the turn the session is taking (Escape to Claude Code); with features.interrupt. */
+  interrupter?: () => Promise<void>
   /** Asks Claude Code what state the session is in (see probe.ts). Without it, state is worked out from hooks and silence. */
   probe?: () => Promise<Probe | null>
   /** Tells the manager, if there is one, what has happened to this session. */
@@ -98,6 +100,9 @@ export class Switchboard {
   private log: (line: string) => void
   private selector: Selector | null
   private passer: Passer | null
+  private interrupter: (() => Promise<void>) | null
+  /** When the turn was last interrupted, so that a burst of follow-ups interrupts it once. */
+  private interruptedAt = 0
   /** Person's messages waiting for the burst to end before the router is asked, by when to ask. */
   private toRoute = new Map<string, number>()
   /** The earlier pieces of a message sent in pieces, by the id of the last piece. */
@@ -152,6 +157,7 @@ export class Switchboard {
     this.log = options.log ?? (() => {})
     this.selector = options.selector ?? null
     this.passer = options.passer ?? null
+    this.interrupter = options.interrupter ?? null
     this.probe = options.probe ?? null
     this.report = options.report ?? null
   }
@@ -806,7 +812,18 @@ export class Switchboard {
       meta.pass_reason = attr(handed.reason, 300)
       this.handedOver.delete(row.id)
     }
+    // a follow-up to a message the agent is still working on: stop that turn, so the agent starts
+    // again with both in front of it (Claude Code holds a channel message until the turn ends)
+    const followUp =
+      this.config.features.interrupt && this.interrupter && (row.kind === 'admin' || row.kind === 'member') &&
+      this.session(this.now()).state === 'working' &&
+      this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory), meta })
+    if (followUp && this.now() - this.interruptedAt > 2000) {
+      this.interruptedAt = this.now()
+      this.log(`interrupting the turn for a follow-up from ${row.authorName} (${row.id})`)
+      await this.interrupter!().catch(e => this.log(`interrupt failed: ${e}`))
+    }
     const now = this.now()
     this.store.markDelivered(row.id, now)
     // the earlier pieces of it are handed over with it, and settled with it

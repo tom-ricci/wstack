@@ -41,7 +41,7 @@ type Run = { seed: number; features: Features; timing: Partial<Timing>; problems
 
 async function run(seed: number): Promise<Run> {
   const r = rng(seed)
-  const features: Features = { plainHistory: r.chance(0.5), pass: r.chance(0.6) }
+  const features: Features = { plainHistory: r.chance(0.5), pass: r.chance(0.6), interrupt: r.chance(0.3) }
   const timing: Partial<Timing> = {
     burstMs: r.pick([0, 0, 3000, 6000, 10000]),
     passAfterMs: r.pick([0, 60_000, 240_000]),
@@ -49,7 +49,7 @@ async function run(seed: number): Promise<Run> {
   }
   const routerMode = r.pick(['good', 'good', 'garbage', 'none', 'nobody'] as const)
   const problems: string[] = []
-  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, pieces: 0, restarts: 0 }
+  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, pieces: 0, restarts: 0, interrupts: 0 }
 
   let time = 1_700_000_000_000
   const now = () => time
@@ -104,6 +104,8 @@ async function run(seed: number): Promise<Run> {
         }
         if (n.content.includes(SECRET)) problems.push(`${id} was shown a stranger's words`)
       },
+      // an interrupt stops the session's turn: in the fake world nothing is lost, it is only counted
+      interrupter: async () => void stats.interrupts!++,
       selector: routerMode === 'none' ? async () => null : async request => (await router.select(request)).wake,
       // as in the real harness, what was passed waits at the router until collected (collect())
       passer: async request => {
