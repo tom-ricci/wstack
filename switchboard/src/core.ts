@@ -644,15 +644,16 @@ export class Switchboard {
     // already handed over: tell the agent what it says now. If it is still working on it, the
     // turn is stopped first, so it does not finish an answer to what the message no longer says
     const fresh = this.store.get(msg.id)!
+    let stopped = false
     if (
       this.config.features.interrupt && this.interrupter && (fresh.kind === 'admin' || fresh.kind === 'member') &&
       fresh.state === 'delivered' && this.session(this.now()).state === 'working'
     ) {
-      await this.interruptTurn(fresh)
+      stopped = await this.interruptTurn(fresh)
     }
     this.emit({
       content: `[Edited. It now reads:]\n${bodyText(fresh, id => this.store.channel(id)?.name ?? null)}`,
-      meta: { ...this.metaOf(fresh, channel), edited: 'true', kind: 'edit' },
+      meta: { ...this.metaOf(fresh, channel), edited: 'true', kind: 'edit', ...(stopped ? { interrupted: 'by switchboard, to hand you this edit' } : {}) },
     })
     this.active()
   }
@@ -839,7 +840,9 @@ export class Switchboard {
       this.config.features.interrupt && this.interrupter && (row.kind === 'admin' || row.kind === 'member') &&
       this.session(this.now()).state === 'working' &&
       this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
-    if (followUp) await this.interruptTurn(row)
+    // Claude Code marks the stopped turn "[Request interrupted by user]": say who it was, or an agent
+    // can take it for a person telling it to stop and hold everything after (seen with Haiku)
+    if (followUp && (await this.interruptTurn(row))) meta.interrupted = 'by switchboard, to hand you this follow-up'
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory), meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
@@ -1261,8 +1264,8 @@ export class Switchboard {
    * A reply being sent is let finish first, and the follow-up waits until Claude Code says the
    * session is idle (or a few seconds pass). Escape on a session that has just gone idle does nothing.
    */
-  private async interruptTurn(row: Row): Promise<void> {
-    if (this.now() - this.interruptedAt < 2000) return
+  private async interruptTurn(row: Row): Promise<boolean> {
+    if (this.now() - this.interruptedAt < 2000) return false
     const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
     for (let i = 0; i < 50 && this.sending > 0; i++) await pause(200)
     this.interruptedAt = this.now()
@@ -1271,18 +1274,19 @@ export class Switchboard {
       await this.interrupter!()
     } catch (e) {
       this.log(`interrupt failed: ${e}`)
-      return
+      return false
     }
-    if (!this.probe) return
+    if (!this.probe) return true
     for (let i = 0; i < 12; i++) {
       await pause(500)
       const state = await this.probe().catch(() => null)
       if (state && state.status !== 'busy') {
         this.probed = null // what the session was doing before no longer holds
-        return
+        return true
       }
     }
     this.log('the session still reports busy after the interrupt; handing the follow-up over anyway')
+    return true
   }
 
   /** The pieces a message was handed over with, itself included; empty if it came whole. For tests. */

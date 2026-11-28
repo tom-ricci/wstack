@@ -1110,6 +1110,11 @@ describe('interrupting a turn for a follow-up', () => {
     expect(stops).toEqual(['agentA'])
     // the turn is stopped before the follow-up goes in, so the stop cannot hit the turn that answers it
     expect(handedAtStop).toEqual([1])
+    // and the follow-up says who stopped the turn: Claude Code's "[Request interrupted by user]" alone
+    // was once read by an agent as the person telling it to stop and hold everything
+    const got = w.agents.agentA!.got as { meta: Record<string, string> }[]
+    expect(got[1]!.meta.interrupted).toContain('switchboard')
+    expect(got[0]!.meta.interrupted).toBeUndefined()
     // a message from someone else does not interrupt
     w.server.post(MEMBER, GENERAL, '<@agentA> unrelated')
     await w.settle()
