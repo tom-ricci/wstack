@@ -812,18 +812,14 @@ export class Switchboard {
       meta.pass_reason = attr(handed.reason, 300)
       this.handedOver.delete(row.id)
     }
-    // a follow-up to a message the agent is still working on: stop that turn, so the agent starts
-    // again with both in front of it (Claude Code holds a channel message until the turn ends)
+    // a follow-up to a message the agent is still working on: stop that turn first, so the agent
+    // starts again with both in front of it (Claude Code holds a channel message until the turn ends)
     const followUp =
       this.config.features.interrupt && this.interrupter && (row.kind === 'admin' || row.kind === 'member') &&
       this.session(this.now()).state === 'working' &&
       this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
+    if (followUp) await this.interruptTurn(row)
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory), meta })
-    if (followUp && this.now() - this.interruptedAt > 2000) {
-      this.interruptedAt = this.now()
-      this.log(`interrupting the turn for a follow-up from ${row.authorName} (${row.id})`)
-      await this.interrupter!().catch(e => this.log(`interrupt failed: ${e}`))
-    }
     const now = this.now()
     this.store.markDelivered(row.id, now)
     // the earlier pieces of it are handed over with it, and settled with it
@@ -1236,6 +1232,36 @@ export class Switchboard {
     } catch {
       // an unreadable record of pieces only costs the joining of pieces that were waiting
     }
+  }
+
+  /**
+   * Stops the session's turn before a follow-up is handed over. The order matters: Escape is sent
+   * only before the follow-up goes in, never after, so it cannot stop the turn that answers it.
+   * A reply being sent is let finish first, and the follow-up waits until Claude Code says the
+   * session is idle (or a few seconds pass). Escape on a session that has just gone idle does nothing.
+   */
+  private async interruptTurn(row: Row): Promise<void> {
+    if (this.now() - this.interruptedAt < 2000) return
+    const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
+    for (let i = 0; i < 50 && this.sending > 0; i++) await pause(200)
+    this.interruptedAt = this.now()
+    this.log(`interrupting the turn for a follow-up from ${row.authorName} (${row.id})`)
+    try {
+      await this.interrupter!()
+    } catch (e) {
+      this.log(`interrupt failed: ${e}`)
+      return
+    }
+    if (!this.probe) return
+    for (let i = 0; i < 12; i++) {
+      await pause(500)
+      const state = await this.probe().catch(() => null)
+      if (state && state.status !== 'busy') {
+        this.probed = null // what the session was doing before no longer holds
+        return
+      }
+    }
+    this.log('the session still reports busy after the interrupt; handing the follow-up over anyway')
   }
 
   /** The pieces a message was handed over with, itself included; empty if it came whole. For tests. */

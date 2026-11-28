@@ -1084,25 +1084,35 @@ describe('a message sent in pieces', () => {
 describe('interrupting a turn for a follow-up', () => {
   test('a follow-up from the same person, while the agent works on their message, stops the turn once; other messages do not', async () => {
     const stops: string[] = []
-    const w = world(['agentA'], undefined, undefined, { features: { interrupt: true }, interrupter: id => async () => void stops.push(id) })
+    const handedAtStop: number[] = []
+    let a: { got: unknown[] } | undefined
+    const w = world(['agentA'], undefined, undefined, {
+      features: { interrupt: true },
+      interrupter: id => async () => {
+        stops.push(id)
+        handedAtStop.push(a!.got.length)
+      },
+    })
     await w.start()
-    const a = w.agents.agentA!
+    a = w.agents.agentA!
     w.server.post(ADMIN, GENERAL, '<@agentA> hey, got a sec?')
     await w.settle()
-    expect(a.got).toHaveLength(1)
+    expect(w.agents.agentA!.got).toHaveLength(1)
     expect(stops).toHaveLength(0) // nothing to interrupt yet
     // the agent is still on it (with no hook, it counts as working for a while after a delivery)
     w.clock.advance(3000)
     w.server.post(ADMIN, GENERAL, '<@agentA> what is 18 times 18?')
     await w.settle()
-    expect(a.got).toHaveLength(2)
+    expect(w.agents.agentA!.got).toHaveLength(2)
     expect(stops).toEqual(['agentA'])
+    // the turn is stopped before the follow-up goes in, so the stop cannot hit the turn that answers it
+    expect(handedAtStop).toEqual([1])
     // a message from someone else does not interrupt
     w.server.post(MEMBER, GENERAL, '<@agentA> unrelated')
     await w.settle()
     expect(stops).toHaveLength(1)
     // once the first is answered, a later message from the same person does not interrupt either
-    await a.core.reply(GENERAL, '324')
+    await w.agents.agentA!.core.reply(GENERAL, '324')
     w.clock.advance(5000)
     w.server.post(ADMIN, GENERAL, '<@agentA> thanks')
     await w.settle()
