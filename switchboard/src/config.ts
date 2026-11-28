@@ -56,7 +56,7 @@ export type Features = {
   /**
    * A person's follow-up interrupts the turn the agent is taking on that person's open message, so
    * that the agent starts again with both in front of it, instead of finishing an answer to half
-   * of what was said. Needs an interrupter (the agent's Claude Code in tmux).
+   * of what was said. Needs an interrupter: the headless host, or Escape into Claude Code in tmux.
    */
   interrupt: boolean
 }
@@ -111,7 +111,7 @@ export const DEFAULT_TIMING: Timing = {
   passAfterMs: 4 * 60_000,
 }
 
-export const DEFAULT_FEATURES: Features = { plainHistory: false, pass: false, interrupt: false }
+export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true }
 
 export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
 

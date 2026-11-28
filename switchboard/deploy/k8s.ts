@@ -35,8 +35,12 @@ type Team = {
   /** Passed to every agent's harness as they are (see Timing and Features in src/config.ts). */
   timing?: Record<string, number>
   features?: Record<string, boolean>
-  /** How agents run: Claude Code in tmux with switchboard as its channel (default), or headless through the Agent SDK. */
-  mode?: 'tui' | 'sdk'
+  /**
+   * How agents run: headless, with switchboard hosting the session through the Agent SDK (the
+   * default), or Claude Code in tmux with switchboard as its channel ("tmux", also "tui"), which
+   * keeps a terminal to attach to.
+   */
+  mode?: 'sdk' | 'tmux' | 'tui'
   agents: { id: string; name: string; botId: string; instructions?: string; storage?: string }[]
 }
 
@@ -52,8 +56,8 @@ docs.push({ apiVersion: 'v1', kind: 'Namespace', metadata: { name: ns } })
 const managerConfig = {
   port: 8765,
   host: '0.0.0.0',
-  model: team.router?.model ?? 'haiku',
-  ...(team.router?.reading ? { reading: true } : {}),
+  model: team.router?.model ?? 'sonnet',
+  reading: team.router?.reading ?? true,
   runner: 'kubernetes',
   namespace: ns,
   // inside the manager's pod; read with kubectl exec. manager.jsonl sits beside it
@@ -156,8 +160,8 @@ for (const agent of team.agents) {
                 { name: 'SWITCHBOARD_CONFIG', value: '/config/config.json' },
                 { name: 'AGENT_INSTRUCTIONS', value: '/config/CLAUDE.md' },
                 { name: 'IS_SANDBOX', value: '1' },
-                // headless sessions hosted through the Agent SDK, in place of Claude Code in tmux
-                ...(team.mode === 'sdk' ? [{ name: 'SWITCHBOARD_MODE', value: 'sdk' }] : []),
+                // headless sessions hosted through the Agent SDK, unless the team asks for tmux
+                ...(team.mode === 'tmux' || team.mode === 'tui' ? [] : [{ name: 'SWITCHBOARD_MODE', value: 'sdk' }]),
               ],
               // the bot token and the Claude login come from Secrets, never from this file
               envFrom: [{ secretRef: { name: `agent-${agent.id}` } }, { secretRef: { name: 'claude-login' } }],

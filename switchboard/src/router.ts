@@ -263,7 +263,7 @@ if (import.meta.main) {
     console.error('SWITCHBOARD_ROUTER_CONFIG is not set')
     process.exit(1)
   }
-  const config = { port: 8765, model: 'haiku', ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<RouterConfig>) } as RouterConfig
+  const config = { port: 8765, model: 'sonnet', reading: true, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<RouterConfig>) } as RouterConfig
   const router = createRouter(config)
   Bun.serve({
     port: config.port,

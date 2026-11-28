@@ -243,7 +243,7 @@ if (import.meta.main) {
     console.error('SWITCHBOARD_MANAGER_CONFIG is not set')
     process.exit(1)
   }
-  const config = { port: 8765, model: 'haiku', ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<ManagerConfig>) } as ManagerConfig
+  const config = { port: 8765, model: 'sonnet', reading: true, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<ManagerConfig>) } as ManagerConfig
   const logFile = config.log?.replace(/decisions\.jsonl$/, 'manager.jsonl')
   const runner = config.runner === 'kubernetes' ? kubernetesRunner(config.namespace ?? 'default') : config.runner === 'self' ? selfRunner : tmuxRunner
   // the orders that stop and restart agents are only taken with this secret. agents never have it

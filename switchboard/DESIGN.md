@@ -277,7 +277,7 @@ Known and not solved here:
 
 ## Running headless: switchboard as the host
 
-`src/host.ts` is a second way to run an agent, chosen per team with `"mode": "sdk"`. Claude Code
+`src/host.ts` is how an agent runs unless its team asks for `"mode": "tmux"`. Claude Code
 runs headless through the Agent SDK (the same `claude` binary in stream-json mode), and switchboard
 is the process that starts it, writes its input and reads its output. The harness itself (`core.ts`,
 the record, the router, the tools) is the same in both modes; what to say to the agent and its
@@ -316,3 +316,11 @@ missed, in both modes.
 Measured with Opus agents and a Sonnet router, with no burst wait: 31 of 32 on the split set and 50
 of 50 on round 2 headless, against 32 of 32 and 46 of 50 in a terminal, where edits sent a second or
 two after a question were answered in their first form.
+
+## Defaults
+
+A team that sets nothing gets the setup that tested best: agents headless with the host, plain
+history, router reading, passing and interrupts switched on, a Sonnet router, and no burst wait.
+Sonnet and Opus routed equally well in the tests, at 1.8 s and 4.8 s a decision. Each switch can
+still be turned off in the team file (`features`, `timing`, `router`), and `"mode": "tmux"` keeps
+Claude Code in a terminal for an agent someone wants to watch.

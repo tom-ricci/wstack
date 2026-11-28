@@ -9,6 +9,9 @@ import { chunk } from './format.ts'
 import { Store } from './store.ts'
 import type { Notification } from './types.ts'
 
+// the tests start from every switch off and turn on what they are about (the defaults are on)
+const ALL_OFF: Features = { ...DEFAULT_FEATURES, plainHistory: false, pass: false, interrupt: false }
+
 const ADMIN = 'admin1'
 const MEMBER = 'member1'
 const GENERAL = 'general'
@@ -33,7 +36,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
     const config: Config = {
       token: 'x', stateDir: '/tmp/switchboard-test', admins: [ADMIN], members: [MEMBER],
       agents: agentIds.filter(a => a !== id), servers: [], channels: [GENERAL],
-      timing: { ...DEFAULT_TIMING, ...extra.timing }, features: { ...DEFAULT_FEATURES, ...extra.features }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
+      timing: { ...DEFAULT_TIMING, ...extra.timing }, features: { ...ALL_OFF, ...extra.features }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
     }
     const transport = new FakeTransport(server, server.users.get(id)!)
     const got: Notification[] = []
@@ -1313,4 +1316,9 @@ describe('the router\'s reading', () => {
     await v.settle()
     expect(v.agents.agentA!.got[0]!.meta.router_reading).toBeUndefined()
   })
+})
+
+test('a new team gets the setup that tested best: plain history, passing and interrupts on, no burst wait', () => {
+  expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true })
+  expect(DEFAULT_TIMING.burstMs).toBe(0)
 })

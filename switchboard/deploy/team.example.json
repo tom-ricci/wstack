@@ -4,7 +4,7 @@
   "admins": ["000000000000000001"],
   "members": [],
   "servers": ["000000000000000900"],
-  "router": { "model": "haiku" },
+  "router": { "model": "sonnet" },
   "agents": [
     {
       "id": "ada",
