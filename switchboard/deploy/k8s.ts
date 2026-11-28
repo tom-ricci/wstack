@@ -41,7 +41,8 @@ type Team = {
    * keeps a terminal to attach to.
    */
   mode?: 'sdk' | 'tmux' | 'tui'
-  agents: { id: string; name: string; botId: string; instructions?: string; storage?: string }[]
+  /** remoteControl: the agent's session shows in claude.ai/code and the Claude app under this name (headless only). */
+  agents: { id: string; name: string; botId: string; instructions?: string; storage?: string; remoteControl?: string }[]
 }
 
 const team = JSON.parse(readFileSync(process.argv[2] ?? 'deploy/team.example.json', 'utf8')) as Team
@@ -162,6 +163,7 @@ for (const agent of team.agents) {
                 { name: 'IS_SANDBOX', value: '1' },
                 // headless sessions hosted through the Agent SDK, unless the team asks for tmux
                 ...(team.mode === 'tmux' || team.mode === 'tui' ? [] : [{ name: 'SWITCHBOARD_MODE', value: 'sdk' }]),
+                ...(agent.remoteControl ? [{ name: 'SWITCHBOARD_REMOTE_CONTROL', value: agent.remoteControl }] : []),
               ],
               // the bot token and the Claude login come from Secrets, never from this file
               envFrom: [{ secretRef: { name: `agent-${agent.id}` } }, { secretRef: { name: 'claude-login' } }],
