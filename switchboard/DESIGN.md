@@ -328,6 +328,29 @@ Measured with Opus agents and a Sonnet router, with no burst wait: 31 of 32 on t
 of 50 on round 2 headless, against 32 of 32 and 46 of 50 in a terminal, where edits sent a second or
 two after a question were answered in their first form.
 
+## Planned: one post office for every message
+
+Not built yet. Today each harness holds its agent's Discord connection, and programs on the same
+machine reach a headless agent through a local socket (`say.ts`). The plan replaces both.
+
+- **Every message is an envelope with a `from` and a `to`**, and the manager delivers every one.
+  That covers Discord events, an agent's replies, a program's messages and the manager's own
+  (restart notices, scheduled prompts, idle nudges).
+- **An address is anywhere a message can go**: an agent, a place in Discord (a channel, a
+  thread, a DM to a person), or the team, where the router picks as it does now. Any sender may
+  address anything.
+- **Every sender has its own token, and the token decides `from`.** Each agent's harness, each
+  program and the manager hold one. A sender cannot claim to be another, and a token can be
+  revoked on its own.
+- **Trust is the receiver's.** An agent is shown exactly who a message is from, and only an
+  admin, a person, can approve anything, whatever path the message took. So no route needs to be
+  blocked.
+- With Discord moved into the manager, the manager is each agent's one inbox and outbox, with
+  one log. The local socket goes, and `say.ts` becomes a client of the manager's API, usable from
+  any machine with a token.
+- The watchers and monitors an agent sets up for itself inside Claude Code are its own and are
+  not touched by any of this.
+
 ## Defaults
 
 A team that sets nothing gets the setup that tested best: agents headless with the host, plain
