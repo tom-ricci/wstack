@@ -53,6 +53,12 @@ export SWITCHBOARD_TMUX=agent
 # ones it already knows (found live: with passing on, no agent ever loaded the pass tool)
 export ENABLE_TOOL_SEARCH=false
 
+# headless: switchboard hosts the session through the Agent SDK (src/host.ts), with no tmux and
+# no terminal to answer. When it exits, the container restarts, as it does when a session ends.
+if [ "${SWITCHBOARD_MODE:-}" = sdk ]; then
+  exec bun /opt/switchboard/src/host.ts
+fi
+
 claude="claude --strict-mcp-config --mcp-config $state/mcp.json --settings $state/settings.json --dangerously-load-development-channels server:discord --dangerously-skip-permissions"
 if [ -f "$state/fresh-start" ]; then
   # started afresh in place of a session that could not go on: say why, and do not continue it

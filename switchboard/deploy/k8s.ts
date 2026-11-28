@@ -35,6 +35,8 @@ type Team = {
   /** Passed to every agent's harness as they are (see Timing and Features in src/config.ts). */
   timing?: Record<string, number>
   features?: Record<string, boolean>
+  /** How agents run: Claude Code in tmux with switchboard as its channel (default), or headless through the Agent SDK. */
+  mode?: 'tui' | 'sdk'
   agents: { id: string; name: string; botId: string; instructions?: string; storage?: string }[]
 }
 
@@ -154,6 +156,8 @@ for (const agent of team.agents) {
                 { name: 'SWITCHBOARD_CONFIG', value: '/config/config.json' },
                 { name: 'AGENT_INSTRUCTIONS', value: '/config/CLAUDE.md' },
                 { name: 'IS_SANDBOX', value: '1' },
+                // headless sessions hosted through the Agent SDK, in place of Claude Code in tmux
+                ...(team.mode === 'sdk' ? [{ name: 'SWITCHBOARD_MODE', value: 'sdk' }] : []),
               ],
               // the bot token and the Claude login come from Secrets, never from this file
               envFrom: [{ secretRef: { name: `agent-${agent.id}` } }, { secretRef: { name: 'claude-login' } }],
