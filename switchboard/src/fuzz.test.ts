@@ -11,6 +11,7 @@ import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type 
 import { Switchboard } from './core.ts'
 import { FakeServer, FakeTransport } from './fake.ts'
 import { createRouter, type RouterConfig } from './router.ts'
+import { SessionHost } from './session-host.ts'
 import { Store } from './store.ts'
 import type { Notification } from './types.ts'
 
@@ -48,8 +49,11 @@ async function run(seed: number): Promise<Run> {
     digestMs: r.pick([0, 180_000]),
   }
   const routerMode = r.pick(['good', 'good', 'garbage', 'none', 'nobody'] as const)
+  // some rooms run their agents hosted (host.ts): the session's state then comes from what the
+  // CLI reports, through SessionHost, and an interrupt stops the running turn
+  const hosted = r.chance(0.4)
   const problems: string[] = []
-  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, pieces: 0, restarts: 0, interrupts: 0 }
+  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, pieces: 0, restarts: 0, interrupts: 0, stopBlocks: 0 }
 
   let time = 1_700_000_000_000
   const now = () => time
@@ -68,12 +72,31 @@ async function run(seed: number): Promise<Run> {
     return said
   }, 0)
 
-  type Agent = { id: string; core: Switchboard; store: Store; got: Notification[]; todo: Notification[]; logs: string[] }
+  type Agent = { id: string; core: Switchboard; store: Store; got: Notification[]; todo: Notification[]; logs: string[]; host?: SessionHost; turn?: { running: string | null; waiting: string[] } }
   const agents: Record<string, Agent> = {}
   const deliveredTo = new Map<string, Set<string>>() // message id -> agents it was the message of
   const handedTo = new Map<string, string[]>() // message id -> agents it was passed to
   // what each agent was handed since it last started: a restarted agent may be handed again what it had open
   const sinceStart = new Map<string, Set<string>>()
+  const uuids = new Map<Notification, string>()
+  /** A hosted session takes the next waiting message, as the CLI starts its next turn. */
+  const startTurn = (a: Agent) => {
+    const next = a.turn!.waiting.shift()
+    if (!next) return
+    a.turn!.running = next
+    a.host!.observe({ type: 'command_lifecycle', command_uuid: next, state: 'started' })
+  }
+  /** Once the agent has dealt with everything in hand, the turn ends; the Stop gate may hold it once. */
+  const endTurn = (a: Agent) => {
+    if (!a.host || !a.turn?.running || a.todo.length > 0) return
+    const gate = a.host.stop(false)
+    if ('decision' in gate) stats.stopBlocks!++
+    a.host.observe({ type: 'command_lifecycle', command_uuid: a.turn.running, state: 'completed' })
+    a.host.observe({ type: 'result', subtype: 'success' })
+    a.turn.running = null
+    if (a.turn.waiting.length > 0) startTurn(a)
+  }
+
   const make = (id: string, store: Store, agent?: Agent) => {
     const config: Config = {
       token: 'x', stateDir: '/tmp/switchboard-fuzz', admins: ['admin1'], members: ['member1'],
@@ -85,6 +108,11 @@ async function run(seed: number): Promise<Run> {
     // the session is continued across a restart (claude --continue), so what it had in hand it still has
     agent ??= { id, core: null as unknown as Switchboard, store, got, todo: [], logs }
     const self = agent
+    // a hosted session keeps going across a restart of the harness, as a continued session does
+    if (hosted && !self.host) {
+      self.host = new SessionHost(store, line => logs.push(line), now)
+      self.turn = { running: null, waiting: [] }
+    }
     sinceStart.set(id, new Set())
     self.core = new Switchboard({
       config, store, transport: new FakeTransport(server, server.users.get(id)!), now,
@@ -92,6 +120,13 @@ async function run(seed: number): Promise<Run> {
       emit: n => {
         got.push(n)
         self.todo.push(n)
+        // hosted: the message goes in as a uuid, and starts a turn if none is running
+        if (self.host && self.turn) {
+          const uuid = self.host.deliver(n)
+          uuids.set(n, uuid)
+          self.turn.waiting.push(uuid)
+          if (!self.turn.running) startTurn(self)
+        }
         const kind = n.meta.kind
         if (!kind && n.meta.message_id) {
           stats.deliveries!++
@@ -104,8 +139,17 @@ async function run(seed: number): Promise<Run> {
         }
         if (n.content.includes(SECRET)) problems.push(`${id} was shown a stranger's words`)
       },
-      // an interrupt stops the session's turn: in the fake world nothing is lost, it is only counted
-      interrupter: async () => void stats.interrupts!++,
+      // an interrupt stops the session's turn: in the fake world nothing is lost, it is only counted;
+      // a hosted session reports the turn cancelled, as the CLI does
+      interrupter: async () => {
+        stats.interrupts!++
+        if (self.host && self.turn?.running) {
+          self.host.observe({ type: 'command_lifecycle', command_uuid: self.turn.running, state: 'cancelled' })
+          self.turn.running = null
+          await self.host.interrupt({ async *[Symbol.asyncIterator]() {}, interrupt: async () => ({ still_queued: [...self.turn!.waiting] }) })
+          self.host.observe({ type: 'result', subtype: 'error_during_execution' })
+        }
+      },
       selector: routerMode === 'none' ? async () => null : async request => (await router.select(request)).wake,
       // as in the real harness, what was passed waits at the router until collected (collect())
       passer: async request => {
@@ -115,6 +159,7 @@ async function run(seed: number): Promise<Run> {
         return result
       },
     })
+    if (self.host) self.host.onRead = messageId => self.core.markRead(messageId)
     agents[id] = self
     return self
   }
@@ -153,6 +198,12 @@ async function run(seed: number): Promise<Run> {
   /** An agent deals with one thing it was handed, the way a model might. */
   const trace = process.env.FUZZ_TRACE ? (line: string) => process.stderr.write(`[${(time - 1_700_000_000_000) / 1000}] ${line}\n`) : () => {}
   const act = async (a: Agent, n: Notification, careful: boolean) => {
+    // hosted: what the agent acts on has been folded into its turn, so the CLI reports it started
+    const uuid = uuids.get(n)
+    if (a.host && a.turn && uuid && a.turn.waiting.includes(uuid)) {
+      a.turn.waiting.splice(a.turn.waiting.indexOf(uuid), 1)
+      a.host.observe({ type: 'command_lifecycle', command_uuid: uuid, state: 'started' })
+    }
     trace(`${a.id} acts on ${n.meta.kind ?? 'message'} ${n.meta.message_id} todo=${a.todo.length}`)
     const chat = n.meta.chat_id
     const id = n.meta.message_id
@@ -170,10 +221,12 @@ async function run(seed: number): Promise<Run> {
         if (!said.includes('cannot be passed')) return
       }
       if (choice === 'mark') {
-        await a.core.mark(chat, r.pick(['done', 'no_reply_needed'] as const), id)
+        const said = await a.core.mark(chat, r.pick(['done', 'no_reply_needed'] as const), id)
+        trace(`${a.id} marks ${id}: ${said}`)
         return
       }
       let said = await a.core.reply(chat, `answer from ${a.id}`, r.chance(0.5) ? id : undefined)
+      trace(`${a.id} replies in ${chat} for ${id}: ${said.slice(0, 80)}`)
       if (said.startsWith('NOT SENT')) said = await a.core.reply(chat, `answer from ${a.id}`, r.chance(0.5) ? id : undefined)
       if (said.startsWith('NOT SENT')) problems.push(`${a.id}: a second reply with the same text was not sent`)
     } catch (e) {
@@ -263,6 +316,7 @@ async function run(seed: number): Promise<Run> {
       while (a.todo.length > 0 && r.chance(0.6)) {
         await act(a, a.todo.shift()!, false)
         orphans(a)
+        endTurn(a)
       }
     }
   }
@@ -275,6 +329,7 @@ async function run(seed: number): Promise<Run> {
       while (a.todo.length > 0) {
         await act(a, a.todo.shift()!, true)
         orphans(a)
+        endTurn(a)
       }
     }
   }

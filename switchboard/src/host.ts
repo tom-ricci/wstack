@@ -26,7 +26,11 @@ import { DiscordTransport } from './discord.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { Store } from './store.ts'
 
-const log = (line: string) => process.stderr.write(`switchboard host: ${line}\n`)
+let connected = false
+const log = (line: string) => {
+  if (line.startsWith('connected as')) connected = true
+  process.stderr.write(`switchboard host: ${line}\n`)
+}
 process.on('unhandledRejection', e => log(`unhandled rejection: ${e}`))
 process.on('uncaughtException', e => log(`uncaught exception: ${e}`))
 
@@ -64,6 +68,7 @@ const core = new Switchboard({
   },
 })
 host.asker = request => core.askPermission(request)
+host.onRead = messageId => core.markRead(messageId)
 
 // the tools run in this process, next to the harness
 const LOCAL_NOTE =
@@ -120,9 +125,11 @@ session = query({
   },
 })
 
-// not connected within two minutes (Discord or DNS down at start, found when the cluster's DNS
-// was restarting): exit, so the container starts again, rather than wait forever not listening
+// not connected to Discord within two minutes (Discord or DNS down at start, found when the
+// cluster's DNS was restarting): exit, so the container starts again, rather than wait forever not
+// listening. Only the connection counts: reading what was missed can take longer on a big server.
 const deadline = setTimeout(() => {
+  if (connected) return
   log('could not connect within two minutes; exiting so the container restarts')
   process.exit(1)
 }, 120_000)

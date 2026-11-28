@@ -36,7 +36,11 @@ export class SessionHost {
   private readonly recent: Lifecycle[] = []
   private readonly what = new Map<string, string>()
   private readonly answers = new Map<string, (allow: boolean) => void>()
+  /** The Discord message each delivery carried, by uuid, so the harness can be told when it is read. */
+  private readonly carried = new Map<string, string>()
   asker: Asker | null = null
+  /** Told when the session starts on a delivery: the agent has now read that message. */
+  onRead: ((messageId: string) => void) | null = null
 
   constructor(
     private readonly store: Store,
@@ -65,7 +69,12 @@ export class SessionHost {
 
   /** A delivery from the harness, as the same <channel> tag Claude Code makes of a channel notification. */
   deliver(n: Notification): string {
-    return this.send(channelTag('discord', n.meta, n.content), `${n.meta.kind ?? 'message'} ${n.meta.message_id ?? ''}`.trim())
+    const uuid = this.send(channelTag('discord', n.meta, n.content), `${n.meta.kind ?? 'message'} ${n.meta.message_id ?? ''}`.trim())
+    if (n.meta.message_id && !n.meta.kind) {
+      this.carried.set(uuid, n.meta.message_id)
+      if (this.carried.size > 500) this.carried.delete(this.carried.keys().next().value!)
+    }
+    return uuid
   }
 
   /** The session's state, for the harness (what probing Claude Code gives an interactive session). */
@@ -122,6 +131,10 @@ export class SessionHost {
     if (message.type === 'command_lifecycle' && message.command_uuid && message.state) {
       this.recent.push({ uuid: message.command_uuid, state: message.state, at: this.now(), what: this.what.get(message.command_uuid) ?? 'unknown' })
       if (this.recent.length > 50) this.recent.shift()
+      if (message.state === 'started') {
+        const read = this.carried.get(message.command_uuid)
+        if (read) this.onRead?.(read)
+      }
       if (message.state === 'started' && !this.busy) {
         this.busy = true
         this.setSession('working')

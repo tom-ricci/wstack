@@ -153,6 +153,8 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
   /** Per message: who has had it, and the reasons of those who passed it. */
   const passes = new Map<string, { had: Set<string>; holding: Set<string>; reasons: string[]; told: boolean }>()
   const handovers = new Map<string, Handover[]>()
+  /** Per message: the agents that asked about it, so the ones a decision woke but that never asked (they took it in as part of a later message) are not counted as having it. */
+  const askers = new Map<string, Set<string>>()
   const states = new Map<string, AgentState>()
   const log = (entry: Record<string, unknown>) => {
     if (config.log) appendFileSync(config.log, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n')
@@ -177,6 +179,10 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
     /** The decision for a message: made once, however many agents ask. */
     select(request: SelectRequest): Promise<Decision> {
       states.set(request.agent.id, { state: request.agent.state, open: request.agent.open, work: request.agent.work })
+      const who = askers.get(request.message.id) ?? new Set<string>()
+      who.add(request.agent.id)
+      askers.set(request.message.id, who)
+      if (askers.size > 2000) askers.delete(askers.keys().next().value!)
       let decision = decisions.get(request.message.id)
       if (!decision) {
         // a moment for the other agents' asks to arrive, so the decision sees what each is doing now
@@ -202,7 +208,12 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
       let entry = passes.get(request.message)
       if (!entry) {
         const decided = request.addressed ? null : await decisions.get(request.message)?.catch(() => null)
-        entry = { had: new Set(decided?.wake ?? []), holding: new Set(decided?.wake ?? []), reasons: [], told: false }
+        // only an agent that asked was handed the message by this decision (found by the fuzzer: an
+        // agent that had folded it into a later message was counted as holding it, so when the
+        // others passed, the router said it was still held and nobody told the sender)
+        const asked_ = askers.get(request.message) ?? new Set<string>()
+        const woken = (decided?.wake ?? []).filter(id => asked_.has(id))
+        entry = { had: new Set(woken), holding: new Set(woken), reasons: [], told: false }
         passes.set(request.message, entry)
       }
       entry.had.add(request.agent)

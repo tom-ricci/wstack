@@ -144,6 +144,8 @@ export class Switchboard {
   private roster = new Map<string, string>()
   /** Messages the agent was shown when it went to send, so it is not stopped for the same ones twice. */
   private warned = new Set<string>()
+  /** Messages the session is known to have read (a hosted session reports each one as it starts). */
+  private readIds = new Set<string>()
   /** How many digests in a row the agent has done nothing with, and when the agent last acted before the latest. */
   private digests = { ignored: 0, actedAt: 0 }
 
@@ -575,7 +577,19 @@ export class Switchboard {
     const picked = Array.isArray(answer) ? answer : answer.wake
     const reading = Array.isArray(answer) ? undefined : answer.reading
     const row = this.store.get(msg.id)
-    if (!row || row.state !== 'queued') return
+    if (!row) return
+    // shown in the "since" block of another delivery while the router was asked: if the router
+    // picked this agent, it is still this agent's to answer, so it goes out as a message of its own
+    // (found by the fuzzer: the pick was dropped, the router counted the agent as holding it, and
+    // when the others passed, nobody told the sender)
+    const shownOnly = row.state === 'context' && row.shown === 1 && row.deliveredAt === null && ![...this.pieces.values()].some(ids => ids.includes(row.id))
+    if (shownOnly && picked.includes(this.selfId) && row.addressed !== 'someone_else') {
+      this.given.add(msg.id)
+      this.store.setState(msg.id, 'queued', this.now())
+      await this.tick()
+      return
+    }
+    if (row.state !== 'queued') return
     // edited while the router was asked: what it says now decides when it names someone
     if (row.addressed === 'you') {
       this.store.setState(msg.id, 'queued', this.now())
@@ -1321,7 +1335,7 @@ export class Switchboard {
     const seenBy = this.turnStart()
     const settled = replyTo
       ? target?.state === 'delivered' ? [target] : []
-      : this.store.open(chatId).filter(r => seenBy === null || (r.deliveredAt ?? 0) <= seenBy + 2000)
+      : this.store.open(chatId).filter(r => seenBy === null || (r.deliveredAt ?? 0) <= seenBy + 2000 || this.readIds.has(r.id))
     for (const row of settled) await this.settle(row, 'replied')
     const left = this.store.open(chatId).length
     const sent = ids.length === 1 ? `sent (id: ${ids[0]})` : `sent ${ids.length} parts (ids: ${ids.join(', ')})`
@@ -1536,6 +1550,16 @@ export class Switchboard {
   async askPermission(request: PermissionRequest): Promise<void> {
     this.pendingPermissions.set(request.requestId.toLowerCase(), request.toolName)
     await this.transport.askPermission(this.config.admins, request)
+  }
+
+  /**
+   * The session has read this message. Only a hosted session can say so (the CLI reports when each
+   * message starts, including one folded into a running turn); a plain reply then settles it like
+   * one the agent had in front of it when its turn began.
+   */
+  markRead(messageId: string): void {
+    this.readIds.add(messageId)
+    if (this.readIds.size > 1000) this.readIds.delete(this.readIds.values().next().value!)
   }
 
   /** What the Stop hook asks: messages from people still open, as a reason not to stop yet. */
