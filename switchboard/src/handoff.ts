@@ -95,7 +95,7 @@ export class Handoff {
     if (planned) writeFileSync(this.plannedMarker, '')
     return planned
       ? `This is a fresh session. Your previous one ended by writing a handoff for you: read ${file} first, and carry on from it.`
-      : `This is a fresh session after a restart nobody planned (a crash or a rebuild). Your latest handoff is ${file}, and your previous session went on working after writing it, so it is stale: read it first, and check what it does not cover before relying on it.`
+      : `This is a fresh session after a restart that did not come from a handoff (a deploy, a rebuild or a crash). Your latest handoff is ${file}, and your previous session went on after writing it, so it may be stale: read it first, and check what it does not cover before relying on it.`
   }
 
   /** The context's size in tokens and the model's context window, after a step; busy: a turn is running. */
