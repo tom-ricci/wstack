@@ -128,11 +128,16 @@ session = query({
     pathToClaudeCodeExecutable: process.env.CLAUDE_BIN ?? Bun.which('claude') ?? 'claude',
     systemPrompt: { type: 'preset', preset: 'claude_code' },
     settingSources: ['user', 'project', 'local'],
-    // nobody answers a dialog here: the agent asks its questions on Discord, where the people are
-    disallowedTools: ['AskUserQuestion'],
-    // permission prompts go to the admins as a card when asked for; otherwise nothing prompts
+    // the same tools as an interactive session. An SDK session leaves out the Artifact tools unless
+    // CLAUDE_CODE_ARTIFACT is set, and AskUserQuestion, plan mode and SendToProject unless the host
+    // takes permission prompts; so it does (canUseTool), in every mode
+    env: { ...process.env, CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? '1' },
+    canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal),
+    // with SWITCHBOARD_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
+    // Otherwise nothing asks, and only what needs a person reaches canUseTool: plan approval goes
+    // to the admins as a card, and a question for a person is turned back to be asked on Discord
     ...(process.env.SWITCHBOARD_PERMISSIONS === 'ask'
-      ? { permissionMode: 'default' as const, canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal) }
+      ? { permissionMode: 'default' as const }
       : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
     // the conversation goes on across restarts, unless the manager asked for a fresh one (or
     // there has never been one: continuing nothing is an error). An agent moving over from an
