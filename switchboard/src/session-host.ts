@@ -26,6 +26,7 @@ export type PermissionResult = { behavior: 'allow'; updatedInput?: Record<string
 /** What a person in Discord is asked, and how their answer comes back (core.askPermission and permissionAnswer). */
 export type Asker = (request: PermissionRequest) => Promise<void>
 
+type Cron = { schedule: string; recurring?: boolean; prompt?: string }
 type Lifecycle = { uuid: string; state: string; at: number; what: string }
 
 export class SessionHost {
@@ -118,6 +119,35 @@ export class SessionHost {
   /** An admin's answer to a permission card (core calls this). */
   permissionAnswer(requestId: string, allow: boolean): void {
     this.answers.get(requestId.toLowerCase())?.(allow)
+  }
+
+  /**
+   * The session's own timers (CronCreate, ScheduleWakeup), as the Stop hook reports them each turn.
+   * They live in the session's process and do not come back when it restarts headless, so the
+   * host keeps the last list and, after a restart, tells the agent what it had.
+   */
+  rememberCrons(crons: unknown): void {
+    if (!Array.isArray(crons)) return
+    const list = crons
+      .filter((c): c is Cron => typeof c === 'object' && c !== null && typeof (c as Cron).schedule === 'string')
+      .map(c => ({ schedule: c.schedule, recurring: c.recurring === true, prompt: String(c.prompt ?? '').slice(0, 500) }))
+    this.store.setFact('crons', JSON.stringify(list))
+  }
+
+  /** What to tell the agent about the timers it had before a restart, or null if it had none. */
+  cronNotice(): string | null {
+    let list: Cron[] = []
+    try {
+      list = JSON.parse(this.store.getFact('crons') ?? '[]') as Cron[]
+    } catch {}
+    this.store.setFact('crons', '[]')
+    if (list.length === 0) return null
+    const lines = list.map(c => `- ${c.recurring ? 'every' : 'once'} \`${c.schedule}\`: ${c.prompt}`)
+    return [
+      'Your session restarted, and its scheduled tasks (CronCreate, ScheduleWakeup) did not survive it. Before the restart you had:',
+      ...lines,
+      'Create again the ones you still need; a one-shot whose time has passed can be dropped.',
+    ].join('\n')
   }
 
   /** The Stop hook, as a callback: the same gate as the interactive hook script. */

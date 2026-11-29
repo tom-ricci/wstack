@@ -179,4 +179,17 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
     expect(host.status().recent.at(-1)).toMatchObject({ state: 'started' })
     expect(host.probe().status).toBe('busy')
   })
+
+  test("the session's timers are remembered from the Stop hook and listed once after a restart", () => {
+    const store = new Store(':memory:')
+    const host = new SessionHost(store, () => {})
+    host.rememberCrons([{ id: 'a1', schedule: '0 9 * * 1-5', recurring: true, prompt: 'check CI' }, { id: 'b2', schedule: '30 14 29 11 *', recurring: false, prompt: 'look at the PR' }])
+    const again = new SessionHost(store, () => {})
+    const notice = again.cronNotice()!
+    expect(notice).toContain('every `0 9 * * 1-5`: check CI')
+    expect(notice).toContain('once `30 14 29 11 *`: look at the PR')
+    expect(again.cronNotice()).toBeNull()
+    host.rememberCrons([])
+    expect(host.cronNotice()).toBeNull()
+  })
 })
