@@ -191,5 +191,8 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
     expect(again.cronNotice()).toBeNull()
     host.rememberCrons([])
     expect(host.cronNotice()).toBeNull()
+    // a long prompt comes back cut, and says so
+    host.rememberCrons([{ schedule: '* * * * *', recurring: true, prompt: 'x'.repeat(600) }])
+    expect(host.cronNotice()).toContain(`${'x'.repeat(500)}… (cut: the prompt was 600 characters)`)
   })
 })

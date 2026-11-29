@@ -130,7 +130,7 @@ export class SessionHost {
     if (!Array.isArray(crons)) return
     const list = crons
       .filter((c): c is Cron => typeof c === 'object' && c !== null && typeof (c as Cron).schedule === 'string')
-      .map(c => ({ schedule: c.schedule, recurring: c.recurring === true, prompt: String(c.prompt ?? '').slice(0, 500) }))
+      .map(c => ({ schedule: c.schedule, recurring: c.recurring === true, prompt: cut(String(c.prompt ?? ''), 500) }))
     this.store.setFact('crons', JSON.stringify(list))
   }
 
@@ -202,6 +202,11 @@ export class SessionHost {
 }
 
 /** The tag Claude Code wraps a channel message in: <channel source="…" key="value">content</channel>. */
+/** A prompt kept for the restart notice: a long one is cut, and says so. */
+function cut(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}… (cut: the prompt was ${text.length} characters)`
+}
+
 export function channelTag(source: string, meta: Record<string, string | undefined>, content: string): string {
   const attrs = Object.entries(meta)
     .filter(([key, value]) => /^[a-z_]+$/.test(key) && value !== undefined)
