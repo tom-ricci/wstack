@@ -13,12 +13,18 @@ describe('Remote Control for a headless session', () => {
   test('the first start makes a session in the app; later starts reattach to it and keep it on exit', async () => {
     const store = new Store(':memory:')
     const calls: unknown[] = []
-    const session = { enableRemoteControl: async (on: boolean, name?: string, options?: object) => (calls.push([on, name, options]), { bridge_session_id: 'cse_1', session_url: 'https://x/cse_1' }) }
+    const session = {
+      enableRemoteControl: async (on: boolean, name?: string, options?: object) => (calls.push([on, name, options]), { bridge_session_id: 'cse_1', session_url: 'https://x/cse_1' }),
+      renameSession: async (title: string) => void calls.push(['rename', title]),
+    }
     expect(await enableRemoteControl(session, store, 'Agent C', () => {})).toBe(true)
     expect(await enableRemoteControl(session, store, 'Agent C', () => {})).toBe(true)
+    // and named every time, since a reattached session keeps whatever name it was made with
     expect(calls).toEqual([
       [true, 'Agent C', { keepSessionOnExit: true }],
+      ['rename', 'Agent C'],
       [true, 'Agent C', { keepSessionOnExit: true, reattachSessionId: 'cse_1' }],
+      ['rename', 'Agent C'],
     ])
   })
 
