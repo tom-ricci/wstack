@@ -313,8 +313,14 @@ to make way for. When switchboard is the host, all of this is reported instead:
   8.6 s.
 - The tools run in the same process (an in-process MCP server), and the Stop gate is a hook
   callback with the same rule as the script (`stopgate.ts`).
-- Since nobody answers dialogs, AskUserQuestion is removed and the agent asks on Discord. With
-  `SWITCHBOARD_PERMISSIONS=ask`, permission prompts go to the admins as the permission card.
+- The session has the tools an interactive one has. An SDK session leaves some out unless the host
+  says it can handle them: the Artifact tools need `CLAUDE_CODE_ARTIFACT` (the host sets it), and
+  AskUserQuestion, plan mode and SendToProject need a host that takes permission prompts, so the
+  host always passes `canUseTool`. In bypass mode only what needs a person reaches it: plan
+  approval goes to the admins as the permission card, and AskUserQuestion is answered with "ask on
+  Discord", where the people are. With `SWITCHBOARD_PERMISSIONS=ask`, every permission prompt goes
+  to the admins as the card. Still missing headless: EndConversation and SendFeedback, which only
+  an interactive session has.
 - Programs on the same machine (watchers, start scripts) reach the session through `host.sock`
   with `say.ts`, where a terminal session would have keys typed into it. `say.ts --status` shows
   what the session is doing and what became of the last messages.
