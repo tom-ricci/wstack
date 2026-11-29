@@ -23,6 +23,7 @@ import { callTool, instructions, makePasser, makeReport, makeSelector, pollHando
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
+import { Handoff } from './handoff.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { Store } from './store.ts'
@@ -76,7 +77,7 @@ host.onRead = messageId => core.markRead(messageId)
 const remoteName = process.env.SWITCHBOARD_REMOTE_CONTROL
 async function remoteControl(): Promise<void> {
   if (!remoteName || !session) return
-  const on = await enableRemoteControl(session, store, remoteName, log)
+  const on = await enableRemoteControl(session, store, remoteName, log, config.features.handoff)
   if (on === false) setTimeout(() => void remoteControl(), 60_000)
 }
 
@@ -117,6 +118,22 @@ function hasConversation(cwd: string): boolean {
   }
 }
 
+// with handoffs, every session starts fresh and reads the last handoff; none is compacted
+const handoff = config.features.handoff
+  ? new Handoff(
+      { stateDir: config.stateDir, softRatio: config.timing.handoffAt, hardRatio: config.timing.handoffNowAt },
+      {
+        send: text => void host.send(channelTag('local', { from: 'switchboard' }, text), 'local handoff'),
+        interrupt: () => host.interrupt(session),
+        restart: reason => {
+          log(`restarting: ${reason}`)
+          setTimeout(() => process.exit(0), 2000)
+        },
+        log,
+      },
+    )
+  : null
+
 const freshMarker = join(config.stateDir, 'fresh-start')
 const fresh = existsSync(freshMarker) ? readFileSync(freshMarker, 'utf8') : null
 if (fresh !== null) rmSync(freshMarker, { force: true })
@@ -142,9 +159,11 @@ session = query({
     // the conversation goes on across restarts, unless the manager asked for a fresh one (or
     // there has never been one: continuing nothing is an error). An agent moving over from an
     // interactive session continues that one
-    ...(fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd())) ? { continue: true } : {}),
+    ...(!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd())) ? { continue: true } : {}),
     mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
     hooks: {
+      // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
+      ...(handoff ? { PostCompact: [{ hooks: [async () => (handoff.onCompacted(), {})] }] } : {}),
       Stop: [
         {
           hooks: [
@@ -186,13 +205,34 @@ if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
 setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
 pollHandovers(core, config, transport, log)
 log('ready')
+// a fresh session after a handoff reads it first
+const handed = handoff?.startNotice()
+if (handed) host.send(channelTag('local', { from: 'switchboard' }, handed), 'local handoff')
 // the timers the agent had before this restart, which do not survive one headless
 const crons = fresh === null ? host.cronNotice() : null
 if (crons) host.send(channelTag('local', { from: 'switchboard' }, crons), 'local switchboard')
 void remoteControl()
 
+let checkingUsage = false
 for await (const message of session) {
   host.observe(message)
+  if (handoff) {
+    const t = (message as { type?: string }).type
+    if (t === 'result') handoff.onTurnEnd()
+    // after each step, how full the context is against the compaction threshold (from the last
+    // response's usage and local estimates: no extra model calls)
+    if ((t === 'assistant' || t === 'result') && !checkingUsage) {
+      checkingUsage = true
+      void session
+        .getContextUsage({ detail: 'summary' })
+        .then(u => {
+          // the model's own window, so the marks follow whatever model the agent runs
+          return handoff.onUsage(u.totalTokens, u.maxTokens, host.probe().status === 'busy')
+        })
+        .catch(e => log(`handoff: could not read the context usage (${e})`))
+        .finally(() => (checkingUsage = false))
+    }
+  }
   const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
   if (m.type === 'command_lifecycle') log(`${m.command_uuid} ${m.state}`)
   else if (m.type === 'result') log(`turn ended: ${m.subtype}`)

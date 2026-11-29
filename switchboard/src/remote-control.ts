@@ -29,15 +29,17 @@ export function hopeless(error: unknown): boolean {
  * Turns Remote Control on under `name`, reattaching to the agent's session in the app if it has one.
  * true: on. false: failed, worth another try. 'never': cannot work here, so not tried again.
  */
-export async function enableRemoteControl(session: unknown, store: Store, name: string, log: (line: string) => void): Promise<boolean | 'never'> {
+export async function enableRemoteControl(session: unknown, store: Store, name: string, log: (line: string) => void, fresh = false): Promise<boolean | 'never'> {
   const s = session as Partial<RemoteControllable>
   if (typeof s.enableRemoteControl !== 'function') {
     log('remote control: this Agent SDK has no enableRemoteControl(); the session is not in the app')
     return 'never'
   }
-  const prior = store.getFact('rc_session') || undefined
+  // a session that starts afresh after every handoff gets a new Remote Control session each time,
+  // named when it is made, and the old one ends with its process
+  const prior = fresh ? undefined : store.getFact('rc_session') || undefined
   try {
-    const result = await s.enableRemoteControl(true, name, { keepSessionOnExit: true, ...(prior ? { reattachSessionId: prior } : {}) })
+    const result = await s.enableRemoteControl(true, name, { keepSessionOnExit: !fresh, ...(prior ? { reattachSessionId: prior } : {}) })
     if (result?.bridge_session_id) store.setFact('rc_session', result.bridge_session_id)
     // the app keeps the name a session got when it was made, which for a reattached one may be a
     // generated "<hostname>-<two words>": renaming puts the agent's name on it every start
