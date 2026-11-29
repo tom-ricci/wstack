@@ -335,7 +335,11 @@ inside its session to run its own Remote Control bridge, the one `--rc` uses, th
 `Query.enableRemoteControl()` (`src/remote-control.ts`, turned on with
 `SWITCHBOARD_REMOTE_CONTROL=<name>`). Everything the app does then works as with `--rc`: messages and
 images, stop, model and effort, permission mode, slash commands, context usage. Each agent has one
-session in the app, reattached after a restart and kept when the process exits. Tried live from the
+session in the app, reattached after a restart and kept when the process exits. Claude Code ties
+that session to the conversation, so a continued conversation gets the same session back, under
+the name it was made with: a session made before the host named it keeps a generated
+"<hostname>-<two words>" name (renaming it from the host does not reach the app; renaming it in
+the app does). Tried live from the
 iOS app. The method is in the SDK but not in its type declarations (anthropics/claude-agent-sdk-typescript#460
 asks for that), so a test checks it is still there. The SDK's alpha `bridge` module was tried first
 and also works, but it passes on only part of what the app sends (no effort, connectors, slash

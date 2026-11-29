@@ -41,8 +41,10 @@ export async function enableRemoteControl(session: unknown, store: Store, name: 
   try {
     const result = await s.enableRemoteControl(true, name, { keepSessionOnExit: !fresh, ...(prior ? { reattachSessionId: prior } : {}) })
     if (result?.bridge_session_id) store.setFact('rc_session', result.bridge_session_id)
-    // the app keeps the name a session got when it was made, which for a reattached one may be a
-    // generated "<hostname>-<two words>": renaming puts the agent's name on it every start
+    // names a new session after the agent. A session Claude Code resumes with the conversation
+    // (the usual case: it keeps the Remote Control session that conversation had) keeps the name
+    // it was made with; renaming it from here does not change what the app shows, renaming it in
+    // the app does
     await s.renameSession?.(name).catch(e => log(`remote control: could not rename the session (${e})`))
     log(`remote control: on as "${name}", ${result?.session_url ?? 'no url given'}${prior && prior === result?.bridge_session_id ? ' (reattached)' : ''}`)
     return true
