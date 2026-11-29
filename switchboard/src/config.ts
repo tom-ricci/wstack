@@ -42,8 +42,10 @@ export type Timing = {
    * is not working, before it is passed on as if the agent had passed it. 0 turns this off.
    */
   passAfterMs: number
-  /** With features.handoff: the context size, in tokens, at which to hand off whatever the window. 0: at 70% of the compaction threshold only. */
-  handoffAtTokens: number
+  /** With features.handoff: the first mark, as a share of the model's context window: a handoff at the next turn end. */
+  handoffAt: number
+  /** With features.handoff: the second mark: the turn is interrupted for a handoff. */
+  handoffNowAt: number
 }
 
 /** Behaviours that can be switched, to compare with and without them. */
@@ -122,7 +124,8 @@ export const DEFAULT_TIMING: Timing = {
   quietMs: 10 * 60_000,
   burstMs: 0,
   passAfterMs: 4 * 60_000,
-  handoffAtTokens: 300_000,
+  handoffAt: 0.3,
+  handoffNowAt: 0.4,
 }
 
 export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false }

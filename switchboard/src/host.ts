@@ -121,7 +121,7 @@ function hasConversation(cwd: string): boolean {
 // with handoffs, every session starts fresh and reads the last handoff; none is compacted
 const handoff = config.features.handoff
   ? new Handoff(
-      { stateDir: config.stateDir, atTokens: config.timing.handoffAtTokens },
+      { stateDir: config.stateDir, softRatio: config.timing.handoffAt, hardRatio: config.timing.handoffNowAt },
       {
         send: text => void host.send(channelTag('local', { from: 'switchboard' }, text), 'local handoff'),
         interrupt: () => host.interrupt(session),
@@ -162,9 +162,8 @@ session = query({
     ...(!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd())) ? { continue: true } : {}),
     mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
     hooks: {
-      ...(handoff
-        ? { PreCompact: [{ hooks: [async (input: unknown) => handoff.onPreCompact((input as { trigger?: 'auto' | 'manual' }).trigger ?? 'auto')] }] }
-        : {}),
+      // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
+      ...(handoff ? { PostCompact: [{ hooks: [async () => (handoff.onCompacted(), {})] }] } : {}),
       Stop: [
         {
           hooks: [
@@ -227,8 +226,8 @@ for await (const message of session) {
       void session
         .getContextUsage({ detail: 'summary' })
         .then(u => {
-          const limit = u.autoCompactThreshold ?? u.rawMaxTokens
-          return handoff.onUsage(u.totalTokens, limit, host.probe().status === 'busy')
+          // the model's own window, so the marks follow whatever model the agent runs
+          return handoff.onUsage(u.totalTokens, u.maxTokens, host.probe().status === 'busy')
         })
         .catch(e => log(`handoff: could not read the context usage (${e})`))
         .finally(() => (checkingUsage = false))

@@ -1,44 +1,43 @@
 /**
- * Handoff instead of compaction, for a headless agent (host.ts). A session is never compacted:
- * before its context fills, the agent writes a handoff note and the host starts a fresh session
- * that reads it first. Compaction summarizes at whatever moment the window fills, and the
- * summaries drop what the agent was told about how to work more than what it was working on
- * (arXiv 2610.31778); a handoff is the same summary, written on purpose, by the agent.
+ * Handoffs for a headless agent (host.ts): before its context gets long, the agent writes a handoff
+ * note and the host starts a fresh session that reads it first. Compaction summarizes at whatever
+ * moment the window fills, and its summaries drop what the agent was told about how to work more
+ * than what it was working on (arXiv 2610.31778); a handoff is the same summary, written on purpose,
+ * by the agent. Compaction stays on as the safety net, so the window is never at risk:
  *
- * - At turn end, once the context is past `softRatio` of the auto-compact threshold: ask for the
- *   handoff, and restart when it is written.
- * - Mid-turn, past `hardRatio`: interrupt the turn first, then the same.
- * - If auto-compaction is about to happen anyway (one step jumped past both marks), the PreCompact
- *   hook blocks it and the same happens at once; compaction starts at a buffer below the hard
- *   limit, so there is room to write the note. A compaction someone asked for (/compact) goes on.
+ * - Past the first mark (30% of the model's context window): at the end of the turn, ask for a
+ *   handoff, and restart once it is written. The marks follow the window, whatever the model.
+ * - Past the second mark (40%) mid-turn: interrupt, then the same.
+ * - After a compaction: if no handoff was written for the open request, ask again (the request may
+ *   have been summarized away); if one was, ask the agent to check whether anything new needs
+ *   adding to it.
  *
- * A fresh session after a handoff is told to read it. One after a restart nobody planned (a crash,
- * a rebuild) is told the last handoff is stale: the session went on after it was written.
+ * Each request has an id, and its note is written to handoffs/<id>.md, so the host knows which
+ * request a note answers and which is the latest. A fresh session reads the latest: told it is
+ * current when the last session ended by writing it, and stale after a restart nobody planned (a
+ * crash, a rebuild).
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 export type HandoffOptions = {
   stateDir: string
+  /** The first mark, as a share of the model's context window (0.3: 300k of a 1M window). */
   softRatio?: number
+  /** The second mark, mid-turn (0.4). */
   hardRatio?: number
   /** How long the agent gets to write it before the host restarts anyway. */
   writeTimeoutMs?: number
-  /**
-   * A size at which to hand off whatever the window: with a 1M-token window the compaction
-   * threshold is near 1M, far past where long contexts start to lose quality. 0: the ratios only.
-   * Mid-turn, the hard mark is a quarter above it.
-   */
-  atTokens?: number
 }
 
 type Phase = 'running' | 'asked' | 'restarting'
 
 export class Handoff {
-  readonly file: string
+  readonly dir: string
   private readonly plannedMarker: string
   private phase: Phase = 'running'
+  private id: string | null = null
   private askedAt = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private readonly soft: number
@@ -58,75 +57,105 @@ export class Handoff {
       now?(): number
     },
   ) {
-    this.file = join(options.stateDir, 'handoff.md')
+    this.dir = join(options.stateDir, 'handoffs')
     this.plannedMarker = join(options.stateDir, 'handoff-planned')
-    this.soft = options.softRatio ?? 0.7
-    this.hard = options.hardRatio ?? 0.9
+    this.soft = options.softRatio ?? 0.3
+    this.hard = options.hardRatio ?? 0.4
     this.writeTimeoutMs = options.writeTimeoutMs ?? 10 * 60_000
-    mkdirSync(options.stateDir, { recursive: true })
+    mkdirSync(this.dir, { recursive: true })
   }
 
   private now(): number {
     return this.actions.now?.() ?? Date.now()
   }
 
+  /** The file a request's note goes to. */
+  file(id: string): string {
+    return join(this.dir, `${id}.md`)
+  }
+
+  /** The newest note, by id (ids sort by time). */
+  latest(): string | null {
+    const ids = readdirSync(this.dir).filter(f => /^h-\d{8}-\d{6}(-\d+)?\.md$/.test(f)).sort()
+    return ids.length ? join(this.dir, ids.at(-1)!) : null
+  }
+
+  private written(): boolean {
+    return this.id !== null && existsSync(this.file(this.id)) && statSync(this.file(this.id)).mtimeMs >= this.askedAt
+  }
+
   /**
-   * What the fresh session is told first: read the handoff, and whether it is current (the
+   * What the fresh session is told first: read the latest handoff, and whether it is current (the
    * last session ended by writing it) or stale (it went on after, and stopped unplanned).
    */
   startNotice(): string | null {
-    if (!existsSync(this.file)) return null
-    const written = new Date(statSync(this.file).mtimeMs).toISOString()
-    const planned = existsSync(this.plannedMarker)
-    if (planned) renameSync(this.plannedMarker, `${this.plannedMarker}.done`)
+    const file = this.latest()
+    if (!file) return null
+    const planned = existsSync(this.plannedMarker) && readFileSync(this.plannedMarker, 'utf8').trim() === file
+    if (planned) writeFileSync(this.plannedMarker, '')
     return planned
-      ? `This is a fresh session. Your previous one ended by writing a handoff for you, at ${written}: read ${this.file} first, and carry on from it.`
-      : `This is a fresh session after a restart nobody planned (a crash or a rebuild). Your last handoff, at ${this.file}, was written at ${written}, and your previous session went on working after it, so it is stale: read it first, and check what it does not cover before relying on it.`
+      ? `This is a fresh session. Your previous one ended by writing a handoff for you: read ${file} first, and carry on from it.`
+      : `This is a fresh session after a restart nobody planned (a crash or a rebuild). Your latest handoff is ${file}, and your previous session went on working after writing it, so it is stale: read it first, and check what it does not cover before relying on it.`
   }
 
-  /** The context's size in tokens and the auto-compact threshold, after a step; busy: a turn is running. */
-  async onUsage(tokens: number, threshold: number, busy: boolean): Promise<void> {
-    if (this.phase !== 'running' || threshold <= 0) return
-    // as a share of the threshold, counting a set size as reaching the soft mark
-    const at = this.options.atTokens ?? 0
-    const ratio = Math.max(tokens / threshold, at > 0 ? (tokens / at) * this.soft : 0)
+  /** The context's size in tokens and the model's context window, after a step; busy: a turn is running. */
+  async onUsage(tokens: number, window: number, busy: boolean): Promise<void> {
+    if (this.phase !== 'running' || window <= 0) return
+    const ratio = tokens / window
     if (busy && ratio >= this.hard) {
-      this.actions.log(`handoff: context at ${Math.round(ratio * 100)}% of its hand-off mark mid-turn; interrupting for a handoff`)
+      this.actions.log(`handoff: past the second mark mid-turn (${tokens} of ${window} tokens); interrupting for a handoff`)
       await this.actions.interrupt()
-      this.ask('Your context is nearly full, so your turn was stopped')
+      this.ask('Your context is getting long, so your turn was stopped')
     } else if (!busy && ratio >= this.soft) {
-      this.actions.log(`handoff: context at ${Math.round(ratio * 100)}% of its hand-off mark; asking for a handoff`)
-      this.ask('Your context is filling up')
+      this.actions.log(`handoff: past the first mark (${tokens} of ${window} tokens); asking for a handoff`)
+      this.ask('Your context is getting long')
     }
   }
 
   /**
-   * The PreCompact hook. An automatic compaction is blocked and turned into a handoff; one a
-   * person asked for goes ahead.
+   * A compaction just happened (the safety net). Without a note for the open request, ask again,
+   * since the request may have been summarized away; with one, ask the agent to check it is
+   * complete; with no request open, ask for one.
    */
-  async onPreCompact(trigger: 'auto' | 'manual'): Promise<{ decision: 'block'; reason: string } | Record<string, never>> {
-    if (trigger === 'manual') return {}
-    if (this.phase === 'running') {
-      this.actions.log('handoff: blocked an automatic compaction; interrupting for a handoff')
-      await this.actions.interrupt()
-      this.ask('Your context is full, so your turn was stopped')
+  onCompacted(): void {
+    if (this.phase === 'restarting') return
+    if (this.phase === 'asked' && this.written()) {
+      this.actions.log(`handoff: compacted after ${this.id} was written; asking the agent to check it`)
+      this.actions.send(
+        `Your conversation was just compacted. You had already written your handoff ${this.file(this.id!)}: check whether anything new since needs adding to it, add it, then end your turn.`,
+      )
+      return
     }
-    return { decision: 'block', reason: 'switchboard hands off to a fresh session instead of compacting' }
+    this.actions.log(this.phase === 'asked' ? `handoff: compacted before ${this.id} was written; asking again` : 'handoff: compacted; asking for a handoff')
+    if (this.timer) clearTimeout(this.timer)
+    this.phase = 'running'
+    this.ask('Your conversation was just compacted')
+  }
+
+  private newId(): string {
+    const d = new Date(this.now())
+    const p = (n: number) => String(n).padStart(2, '0')
+    const base = `h-${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}-${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`
+    let id = base
+    for (let n = 2; existsSync(this.file(id)); n++) id = `${base}-${n}`
+    return id
   }
 
   private ask(why: string): void {
     this.phase = 'asked'
     this.askedAt = this.now()
+    this.id = this.newId()
+    const previous = this.latest()
     this.actions.send(
       [
-        `${why}. Before anything else, write your handoff to ${this.file}, then end your turn: the next session starts from it, with none of this conversation.`,
+        `${why}. Before anything else, write your handoff ${this.id} to ${this.file(this.id)}, then end your turn: the next session starts from it, with none of this conversation.`,
         'Write it for yourself, as one who knows nothing of this session:',
         '- what you are working on and where it stands, as a JSON list of tasks ({ "task", "status", "next" });',
         '- what you promised whom, and where (chat, thread, PR);',
         '- rules, decisions and constraints you were given in this conversation that are not already in your instructions or memory, in their own words where they matter;',
         '- files, branches and links you will need;',
         '- what you would do next.',
-        'Keep what you already keep in memory files there; the handoff is for the rest.',
+        `Keep what you already keep in memory files there; the handoff is for the rest.${previous ? ` Your previous handoff, ${previous}, may help as a starting point.` : ''}`,
       ].join('\n'),
     )
     // if the note never comes, restart anyway: the next session is told the handoff is stale
@@ -135,21 +164,15 @@ export class Handoff {
 
   /** A turn ended. If a handoff was asked for and has been written since, restart. */
   onTurnEnd(): void {
-    if (this.phase !== 'asked') return
-    if (existsSync(this.file) && statSync(this.file).mtimeMs >= this.askedAt) this.finish(true)
+    if (this.phase === 'asked' && this.written()) this.finish(true)
   }
 
   private finish(written: boolean): void {
     if (this.phase === 'restarting') return
     this.phase = 'restarting'
     if (this.timer) clearTimeout(this.timer)
-    if (written) writeFileSync(this.plannedMarker, String(this.now()))
-    this.actions.log(written ? 'handoff: written; restarting fresh' : 'handoff: not written in time; restarting fresh anyway')
-    this.actions.restart(written ? 'handoff' : 'handoff not written')
-  }
-
-  /** The note as written, for tests and logs. */
-  read(): string | null {
-    return existsSync(this.file) ? readFileSync(this.file, 'utf8') : null
+    if (written) writeFileSync(this.plannedMarker, this.file(this.id!))
+    this.actions.log(written ? `handoff: ${this.id} written; restarting fresh` : `handoff: ${this.id} not written in time; restarting fresh anyway`)
+    this.actions.restart(written ? `handoff ${this.id}` : 'handoff not written')
   }
 }

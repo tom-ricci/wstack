@@ -414,26 +414,29 @@ machine reach a headless agent through a local socket (`say.ts`). The plan repla
 
 A board the agents run themselves comes after, as its own design round.
 
-## Handoff instead of compaction
+## Handoffs, with compaction as the safety net
 
-With `features.handoff` (headless only), a session is never compacted. Compaction summarizes at
-whatever moment the window fills, and its summaries drop the agent's instructions on *how* to work
-more than *what* it works on (arXiv 2610.31778 found the first summary losing a third of a
-benchmark's rules, and more with each one). A handoff is the same summary, written on purpose by
-the agent (Amp's "handoff", Anthropic's long-running harness). `src/handoff.ts`:
+With `features.handoff` (headless only), the agent hands off before its context gets long.
+Compaction summarizes at whatever moment the window fills, and its summaries drop the agent's
+instructions on *how* to work more than *what* it works on (arXiv 2610.31778 found the first
+summary losing a third of a benchmark's rules, and more with each one). A handoff is the same
+summary, written on purpose by the agent (Amp's "handoff", Anthropic's long-running harness).
+Compaction stays on, so the window is never at risk. `src/handoff.ts`:
 
-- Once the context passes `timing.handoffAtTokens` (300k by default; the windows are 1M and their
-  compaction threshold near it, far past where long contexts lose quality) or 70% of the threshold,
-  the agent is asked at its next turn end to write `handoff.md` (tasks as JSON, promises, rules and
-  decisions from the conversation, files, next steps), and the host restarts into a fresh session.
-- Mid-turn, a quarter past that mark (or 90% of the threshold), the turn is interrupted first.
-- An automatic compaction is always blocked by the PreCompact hook (it can refuse; tested) and turns
-  into the same handoff at once; compaction starts a buffer below the hard limit, so there is room
-  for the note. A `/compact` someone asks for goes ahead.
-- Every session starts fresh and reads the last handoff: told it is current when the last session
+- The marks are shares of the model's context window, so they follow whatever model the agent
+  runs: past `timing.handoffAt` (30%), the agent is asked at its next turn end to write a handoff
+  (tasks as JSON, promises, rules and decisions from the conversation, files, next steps), and the
+  host restarts into a fresh session; past `timing.handoffNowAt` (40%) mid-turn, the turn is
+  interrupted first.
+- After a compaction (the PostCompact hook): with no note written for the open request, it is
+  asked for again, since the request may have been summarized away; with one written, the agent is
+  asked to check whether anything new needs adding to it.
+- Each request has an id (`h-<date>-<time>`) and its note is `handoffs/<id>.md`, so the host knows
+  which request a note answers and which is the latest.
+- Every session starts fresh and reads the latest handoff: told it is current when the last session
   ended by writing it, and stale when it stopped some other way (a crash, a rebuild). Nothing is
-  summarized for it in between, since a summary is what this avoids.
-- A note that is not written within ten minutes: restart anyway; the next session hears it is stale.
+  summarized for it in between.
+- A note not written within ten minutes: restart anyway; the next session hears it is stale.
 - Remote Control gets a new session with every process, named when it is made, and the old one
   ends with it.
 
