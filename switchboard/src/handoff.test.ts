@@ -83,6 +83,36 @@ describe('handoffs, with compaction as the safety net', () => {
     expect(events.at(-1)).toBe('restart handoff not written')
   })
 
+  test('a restart that did not come from a handoff resumes once, asks for the note, and then starts fresh from it', async () => {
+    const { h, write, dir, events } = setup()
+    // an agent moving over with a conversation and no note yet: resumed, and asked at once
+    expect(h.shouldResume(true, false)).toBe(true)
+    h.askAfterResume()
+    expect(events).toEqual(['send You were restarted by something other than a handoff (a deploy, a rebuild or a crash), and your conversation was resumed so that nothing in it is lost'])
+    write()
+    h.onTurnEnd()
+    expect(events.at(-1)).toBe('restart handoff ID')
+    // the start after that is planned: fresh, and told the note is current
+    const next = setup(60_000, dir).h
+    expect(next.shouldResume(true, false)).toBe(false)
+    expect(next.startNotice()).toContain('ended by writing a handoff')
+    // then a deploy: resumed again
+    const deployed = setup(60_000, dir).h
+    expect(deployed.shouldResume(true, false)).toBe(true)
+    // which stops before the note is written (it may be what crashes): the next start is fresh, told it may be stale
+    const crashed = setup(60_000, dir).h
+    expect(crashed.shouldResume(true, false)).toBe(false)
+    expect(crashed.startNotice()).toContain('may be stale')
+    // and the one after that may resume again
+    expect(setup(60_000, dir).h.shouldResume(true, false)).toBe(true)
+  })
+
+  test('a fresh start the manager asked for, or no conversation to resume, is never resumed', () => {
+    const { h } = setup()
+    expect(h.shouldResume(true, true)).toBe(false)
+    expect(h.shouldResume(false, false)).toBe(false)
+  })
+
   test('the next session reads the latest note: current after a planned handoff, stale after an unplanned restart', async () => {
     const { h, write, dir } = setup()
     expect(h.startNotice()).toBeNull() // never handed off

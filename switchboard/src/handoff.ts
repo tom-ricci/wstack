@@ -13,12 +13,17 @@
  *   adding to it.
  *
  * Each request has an id, and its note is written to handoffs/<id>.md, so the host knows which
- * request a note answers and which is the latest. A fresh session reads the latest: told it is
- * current when the last session ended by writing it, and stale after a restart nobody planned (a
- * crash, a rebuild).
+ * request a note answers and which is the latest. A fresh session reads the latest, told it is
+ * current: the last session ended by writing it.
+ *
+ * A restart that did not come from a handoff (a deploy, a rebuild, a crash) would lose whatever
+ * happened since the last note. So the host resumes that conversation once and asks for a handoff
+ * at once, and the fresh session after it starts from a current note. Only once: if the resumed
+ * session stops again before writing one (it may be what crashes), the next start is fresh, told
+ * the latest note may be stale. A fresh start the manager asked for is never resumed.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
 export type HandoffOptions = {
@@ -36,6 +41,7 @@ type Phase = 'running' | 'asked' | 'restarting'
 export class Handoff {
   readonly dir: string
   private readonly plannedMarker: string
+  private readonly resumedMarker: string
   private phase: Phase = 'running'
   private id: string | null = null
   private askedAt = 0
@@ -59,6 +65,7 @@ export class Handoff {
   ) {
     this.dir = join(options.stateDir, 'handoffs')
     this.plannedMarker = join(options.stateDir, 'handoff-planned')
+    this.resumedMarker = join(options.stateDir, 'handoff-resumed')
     this.soft = options.softRatio ?? 0.3
     this.hard = options.hardRatio ?? 0.4
     this.writeTimeoutMs = options.writeTimeoutMs ?? 10 * 60_000
@@ -84,6 +91,30 @@ export class Handoff {
     return this.id !== null && existsSync(this.file(this.id)) && statSync(this.file(this.id)).mtimeMs >= this.askedAt
   }
 
+  /** Whether the last session ended by writing the latest note. */
+  private planned(): boolean {
+    const file = this.latest()
+    return file !== null && existsSync(this.plannedMarker) && readFileSync(this.plannedMarker, 'utf8').trim() === file
+  }
+
+  /**
+   * Whether this start should resume the last conversation, to have its handoff written before
+   * anything is lost: not after a handoff, not when a fresh start was asked for, and not twice in a
+   * row. Call once, at start.
+   */
+  shouldResume(hasConversation: boolean, freshRequested: boolean): boolean {
+    const again = existsSync(this.resumedMarker)
+    rmSync(this.resumedMarker, { force: true })
+    if (this.planned() || freshRequested || !hasConversation || again) return false
+    writeFileSync(this.resumedMarker, String(this.now()))
+    return true
+  }
+
+  /** The resumed session is asked for its handoff before anything else. */
+  askAfterResume(): void {
+    this.ask('You were restarted by something other than a handoff (a deploy, a rebuild or a crash), and your conversation was resumed so that nothing in it is lost')
+  }
+
   /**
    * What the fresh session is told first: read the latest handoff, and whether it is current (the
    * last session ended by writing it) or stale (it went on after, and stopped unplanned).
@@ -91,7 +122,7 @@ export class Handoff {
   startNotice(): string | null {
     const file = this.latest()
     if (!file) return null
-    const planned = existsSync(this.plannedMarker) && readFileSync(this.plannedMarker, 'utf8').trim() === file
+    const planned = this.planned()
     if (planned) writeFileSync(this.plannedMarker, '')
     return planned
       ? `This is a fresh session. Your previous one ended by writing a handoff for you: read ${file} first, and carry on from it.`
@@ -172,6 +203,7 @@ export class Handoff {
     this.phase = 'restarting'
     if (this.timer) clearTimeout(this.timer)
     if (written) writeFileSync(this.plannedMarker, this.file(this.id!))
+    rmSync(this.resumedMarker, { force: true })
     this.actions.log(written ? `handoff: ${this.id} written; restarting fresh` : `handoff: ${this.id} not written in time; restarting fresh anyway`)
     this.actions.restart(written ? `handoff ${this.id}` : 'handoff not written')
   }

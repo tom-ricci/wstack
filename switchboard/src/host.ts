@@ -118,7 +118,7 @@ function hasConversation(cwd: string): boolean {
   }
 }
 
-// with handoffs, every session starts fresh and reads the last handoff; none is compacted
+// with handoffs, every session starts fresh from the last handoff (but see resume, below)
 const handoff = config.features.handoff
   ? new Handoff(
       { stateDir: config.stateDir, softRatio: config.timing.handoffAt, hardRatio: config.timing.handoffNowAt },
@@ -137,6 +137,9 @@ const handoff = config.features.handoff
 const freshMarker = join(config.stateDir, 'fresh-start')
 const fresh = existsSync(freshMarker) ? readFileSync(freshMarker, 'utf8') : null
 if (fresh !== null) rmSync(freshMarker, { force: true })
+// with handoffs, a restart that did not come from one resumes the conversation once, to have its
+// handoff written before anything is lost (see handoff.ts)
+const resume = handoff?.shouldResume(hasConversation(process.cwd()), fresh !== null) ?? false
 
 session = query({
   prompt: host.input() as AsyncIterable<never>,
@@ -159,7 +162,7 @@ session = query({
     // the conversation goes on across restarts, unless the manager asked for a fresh one (or
     // there has never been one: continuing nothing is an error). An agent moving over from an
     // interactive session continues that one
-    ...(!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd())) ? { continue: true } : {}),
+    ...(resume || (!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd()))) ? { continue: true } : {}),
     mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
     hooks: {
       // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
@@ -205,9 +208,12 @@ if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
 setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
 pollHandovers(core, config, transport, log)
 log('ready')
-// a fresh session after a handoff reads it first
-const handed = handoff?.startNotice()
-if (handed) host.send(channelTag('local', { from: 'switchboard' }, handed), 'local handoff')
+// a resumed session writes its handoff first; a fresh one reads the latest
+if (resume) handoff!.askAfterResume()
+else {
+  const handed = handoff?.startNotice()
+  if (handed) host.send(channelTag('local', { from: 'switchboard' }, handed), 'local handoff')
+}
 // the timers the agent had before this restart, which do not survive one headless
 const crons = fresh === null ? host.cronNotice() : null
 if (crons) host.send(channelTag('local', { from: 'switchboard' }, crons), 'local switchboard')

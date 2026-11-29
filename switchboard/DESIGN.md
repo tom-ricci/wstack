@@ -437,10 +437,17 @@ Compaction stays on, so the window is never at risk. `src/handoff.ts`:
   asked to check whether anything new needs adding to it.
 - Each request has an id (`h-<date>-<time>`) and its note is `handoffs/<id>.md`, so the host knows
   which request a note answers and which is the latest.
-- Every session starts fresh and reads the latest handoff: told it is current when the last session
-  ended by writing it, and stale when it stopped some other way (a crash, a rebuild). Nothing is
-  summarized for it in between.
-- A note not written within ten minutes: restart anyway; the next session hears it is stale.
+- After a handoff, the session starts fresh and reads the latest note, told it is current. Nothing
+  is summarized for it in between.
+- After a restart that did not come from a handoff (a deploy, a rebuild, a crash), the host
+  resumes the conversation once and asks for a handoff at once, then starts fresh from that note.
+  With only a "stale" notice, everything since the last note was lost: Agent C's first rebuild
+  lost almost two hours of work that way, and had to piece it back from Discord. An agent moving
+  over from an interactive session is resumed the same way, so it needs no handoff by hand.
+- Only once: if the resumed session stops before writing its note (it may be what crashes), the
+  next start is fresh and told the latest note may be stale. A fresh start the manager asked for
+  is never resumed.
+- A note not written within ten minutes: restart anyway; the next session hears it may be stale.
 - Remote Control gets a new session with every process, named when it is made, and the old one
   ends with it.
 
