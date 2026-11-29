@@ -5,9 +5,13 @@
  * than what it was working on (arXiv 2610.31778); a handoff is the same summary, written on purpose,
  * by the agent. Compaction stays on as the safety net, so the window is never at risk:
  *
- * - Past the first mark (30% of the model's context window): at the end of the turn, ask for a
+ * - Past the first mark (80% of the model's context window): at the end of the turn, ask for a
  *   handoff, and restart once it is written. The marks follow the window, whatever the model.
- * - Past the second mark (40%) mid-turn: interrupt, then the same.
+ * - Past the second mark (90%) mid-turn: interrupt, then the same.
+ * - Idle for 50 minutes with at least 200k tokens: the same, while the prompt cache (an hour) is
+ *   still warm, so writing the note is cheap. Claude Code would otherwise compact such a
+ *   conversation itself at about that moment ("idleCompaction"), so the host turns that off and
+ *   this takes its place: a note the agent writes instead of a summary.
  * - After a compaction: if no handoff was written for the open request, ask again (the request may
  *   have been summarized away); if one was, ask the agent to check whether anything new needs
  *   adding to it.
@@ -34,6 +38,9 @@ export type HandoffOptions = {
   hardRatio?: number
   /** How long the agent gets to write it before the host restarts anyway. */
   writeTimeoutMs?: number
+  /** Idle this long, with at least idleTokens of context: ask for it (50 min, 200k). */
+  idleMs?: number
+  idleTokens?: number
 }
 
 type Phase = 'running' | 'asked' | 'restarting'
@@ -49,6 +56,10 @@ export class Handoff {
   private readonly soft: number
   private readonly hard: number
   private readonly writeTimeoutMs: number
+  private readonly idleMs: number
+  private readonly idleTokens: number
+  private tokens = 0
+  private turnEndedAt: number | null = null
 
   constructor(
     private readonly options: HandoffOptions,
@@ -66,9 +77,11 @@ export class Handoff {
     this.dir = join(options.stateDir, 'handoffs')
     this.plannedMarker = join(options.stateDir, 'handoff-planned')
     this.resumedMarker = join(options.stateDir, 'handoff-resumed')
-    this.soft = options.softRatio ?? 0.3
-    this.hard = options.hardRatio ?? 0.4
+    this.soft = options.softRatio ?? 0.8
+    this.hard = options.hardRatio ?? 0.9
     this.writeTimeoutMs = options.writeTimeoutMs ?? 10 * 60_000
+    this.idleMs = options.idleMs ?? 50 * 60_000
+    this.idleTokens = options.idleTokens ?? 200_000
     mkdirSync(this.dir, { recursive: true })
   }
 
@@ -131,6 +144,7 @@ export class Handoff {
 
   /** The context's size in tokens and the model's context window, after a step; busy: a turn is running. */
   async onUsage(tokens: number, window: number, busy: boolean): Promise<void> {
+    this.tokens = tokens
     if (this.phase !== 'running' || window <= 0) return
     const ratio = tokens / window
     if (busy && ratio >= this.hard) {
@@ -195,7 +209,19 @@ export class Handoff {
 
   /** A turn ended. If a handoff was asked for and has been written since, restart. */
   onTurnEnd(): void {
+    this.turnEndedAt = this.now()
     if (this.phase === 'asked' && this.written()) this.finish(true)
+  }
+
+  /**
+   * Called every minute or so. Idle long enough with a long context (busy: a turn is running, so
+   * not idle): ask for the handoff while the prompt cache is still warm.
+   */
+  checkIdle(busy: boolean): void {
+    if (this.phase !== 'running' || busy || this.turnEndedAt === null) return
+    if (this.tokens < this.idleTokens || this.now() - this.turnEndedAt < this.idleMs) return
+    this.actions.log(`handoff: idle ${Math.round((this.now() - this.turnEndedAt) / 60_000)} min with ${this.tokens} tokens; asking for a handoff`)
+    this.ask('You have been idle for a while with a long conversation, and this is the cheapest moment to hand off')
   }
 
   private finish(written: boolean): void {

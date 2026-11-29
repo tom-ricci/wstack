@@ -46,6 +46,13 @@ export type Timing = {
   handoffAt: number
   /** With features.handoff: the second mark: the turn is interrupted for a handoff. */
   handoffNowAt: number
+  /**
+   * With features.handoff: an agent idle this long, with at least handoffIdleTokens of context, is
+   * asked for its handoff while the prompt cache (an hour) is still warm. Claude Code's own idle
+   * compaction, which does the same with a summary, is turned off for the session.
+   */
+  handoffIdleMs: number
+  handoffIdleTokens: number
 }
 
 /** Behaviours that can be switched, to compare with and without them. */
@@ -124,8 +131,10 @@ export const DEFAULT_TIMING: Timing = {
   quietMs: 10 * 60_000,
   burstMs: 0,
   passAfterMs: 4 * 60_000,
-  handoffAt: 0.3,
-  handoffNowAt: 0.4,
+  handoffAt: 0.8,
+  handoffNowAt: 0.9,
+  handoffIdleMs: 50 * 60_000,
+  handoffIdleTokens: 200_000,
 }
 
 export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false }

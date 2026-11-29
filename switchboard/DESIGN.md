@@ -428,10 +428,19 @@ summary, written on purpose by the agent (Amp's "handoff", Anthropic's long-runn
 Compaction stays on, so the window is never at risk. `src/handoff.ts`:
 
 - The marks are shares of the model's context window, so they follow whatever model the agent
-  runs: past `timing.handoffAt` (30%), the agent is asked at its next turn end to write a handoff
+  runs: past `timing.handoffAt` (80%), the agent is asked at its next turn end to write a handoff
   (tasks as JSON, promises, rules and decisions from the conversation, files, next steps), and the
-  host restarts into a fresh session; past `timing.handoffNowAt` (40%) mid-turn, the turn is
-  interrupted first.
+  host restarts into a fresh session; past `timing.handoffNowAt` (90%) mid-turn, the turn is
+  interrupted first. They were 30% and 40%; Thomas raised them, and on Opus 5.5 (1M window,
+  compaction at 967k) both still come before compaction.
+- Idle: Claude Code also compacts on its own a conversation of 200k tokens or more that has been
+  idle about 54 minutes, just before the hour-long prompt cache expires (`idleCompaction`,
+  default on; seen at 230k and 893k in an interactive session). With high marks that would
+  usually come first, and the handoff would be written from its summary. So the host turns it
+  off (`settings: { idleCompaction: false }`) and does the same itself: idle
+  `timing.handoffIdleMs` (50 minutes) with at least `timing.handoffIdleTokens` (200k), the agent
+  is asked for its handoff while the cache is still warm, so writing it is cheap. Any turn, a
+  message or a nudge, resets the clock, as it resets the cache.
 - After a compaction (the PostCompact hook): with no note written for the open request, it is
   asked for again, since the request may have been summarized away; with one written, the agent is
   asked to check whether anything new needs adding to it.
