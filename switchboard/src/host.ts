@@ -145,7 +145,17 @@ session = query({
     ...(fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd())) ? { continue: true } : {}),
     mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
     hooks: {
-      Stop: [{ hooks: [async input => host.stop((input as { stop_hook_active?: boolean }).stop_hook_active === true)] }],
+      Stop: [
+        {
+          hooks: [
+            async input => {
+              const i = input as { stop_hook_active?: boolean; session_crons?: unknown }
+              host.rememberCrons(i.session_crons)
+              return host.stop(i.stop_hook_active === true)
+            },
+          ],
+        },
+      ],
     },
     stderr: data => process.stderr.write(data),
   },
@@ -176,6 +186,9 @@ if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
 setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
 pollHandovers(core, config, transport, log)
 log('ready')
+// the timers the agent had before this restart, which do not survive one headless
+const crons = fresh === null ? host.cronNotice() : null
+if (crons) host.send(channelTag('local', { from: 'switchboard' }, crons), 'local switchboard')
 void remoteControl()
 
 for await (const message of session) {

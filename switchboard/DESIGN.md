@@ -325,6 +325,10 @@ to make way for. When switchboard is the host, all of this is reported instead:
   with `say.ts`, where a terminal session would have keys typed into it. `say.ts --status` shows
   what the session is doing and what became of the last messages.
 - A fresh start is the host exiting with a marker, as before; the container restarts.
+- The session's own timers (CronCreate, ScheduleWakeup) live in its process and are gone after a
+  restart, where an interactive `--continue` brought them back. The Stop hook reports them every
+  turn; the host keeps the last list and, after a restart, tells the agent what it had so it can
+  create them again.
 
 **Remote Control.** `--remote-control` is for interactive sessions only, so the host asks the CLI
 inside its session to run its own Remote Control bridge, the one `--rc` uses, through the SDK's
