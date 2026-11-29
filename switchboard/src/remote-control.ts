@@ -17,6 +17,7 @@ import type { Store } from './store.ts'
 type Enabled = { bridge_session_id?: string; session_url?: string }
 export type RemoteControllable = {
   enableRemoteControl(enabled: boolean, name?: string, options?: { reattachSessionId?: string; keepSessionOnExit?: boolean }): Promise<Enabled>
+  renameSession?(title: string): Promise<void>
 }
 
 /** Whether turning it on failed for good: a login that cannot do Remote Control (a setup token, not a claude.ai sign-in). */
@@ -38,6 +39,9 @@ export async function enableRemoteControl(session: unknown, store: Store, name: 
   try {
     const result = await s.enableRemoteControl(true, name, { keepSessionOnExit: true, ...(prior ? { reattachSessionId: prior } : {}) })
     if (result?.bridge_session_id) store.setFact('rc_session', result.bridge_session_id)
+    // the app keeps the name a session got when it was made, which for a reattached one may be a
+    // generated "<hostname>-<two words>": renaming puts the agent's name on it every start
+    await s.renameSession?.(name).catch(e => log(`remote control: could not rename the session (${e})`))
     log(`remote control: on as "${name}", ${result?.session_url ?? 'no url given'}${prior && prior === result?.bridge_session_id ? ' (reattached)' : ''}`)
     return true
   } catch (e) {
