@@ -214,8 +214,9 @@ else {
   const handed = handoff?.startNotice()
   if (handed) host.send(channelTag('local', { from: 'switchboard' }, handed), 'local handoff')
 }
-// the timers the agent had before this restart, which do not survive one headless
-const crons = fresh === null ? host.cronNotice() : null
+// the timers the agent had before this restart, which do not survive one headless. after any
+// restart, a requested fresh start too: its first Stop hook would otherwise overwrite the list
+const crons = host.cronNotice()
 if (crons) host.send(channelTag('local', { from: 'switchboard' }, crons), 'local switchboard')
 void remoteControl()
 
