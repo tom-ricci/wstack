@@ -10,7 +10,7 @@ import { Store } from './store.ts'
 import type { Notification } from './types.ts'
 
 // the tests start from every switch off and turn on what they are about (the defaults are on)
-const ALL_OFF: Features = { ...DEFAULT_FEATURES, plainHistory: false, pass: false, interrupt: false, addressedOnly: false }
+const ALL_OFF: Features = { ...DEFAULT_FEATURES, plainHistory: false, pass: false, interrupt: false, addressedOnly: false, handoff: false }
 
 const ADMIN = 'admin1'
 const MEMBER = 'member1'
@@ -1324,7 +1324,7 @@ describe('the router\'s reading', () => {
 })
 
 test('a new team gets the setup that tested best: plain history, passing and interrupts on, no burst wait', () => {
-  expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true, addressedOnly: false })
+  expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false })
   expect(DEFAULT_TIMING.burstMs).toBe(0)
 })
 

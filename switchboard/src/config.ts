@@ -42,6 +42,8 @@ export type Timing = {
    * is not working, before it is passed on as if the agent had passed it. 0 turns this off.
    */
   passAfterMs: number
+  /** With features.handoff: the context size, in tokens, at which to hand off whatever the window. 0: at 70% of the compaction threshold only. */
+  handoffAtTokens: number
 }
 
 /** Behaviours that can be switched, to compare with and without them. */
@@ -65,6 +67,11 @@ export type Features = {
    * that are not, where nobody else would take turns on those messages. Off by default.
    */
   addressedOnly: boolean
+  /**
+   * Headless only: never compact. Before the context fills, the agent writes a handoff note and
+   * the host starts a fresh session from it (handoff.ts). Off by default.
+   */
+  handoff: boolean
 }
 
 export type Reactions = {
@@ -115,9 +122,10 @@ export const DEFAULT_TIMING: Timing = {
   quietMs: 10 * 60_000,
   burstMs: 0,
   passAfterMs: 4 * 60_000,
+  handoffAtTokens: 300_000,
 }
 
-export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false }
+export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false }
 
 export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
 

@@ -42,7 +42,7 @@ type Run = { seed: number; features: Features; timing: Partial<Timing>; problems
 
 async function run(seed: number): Promise<Run> {
   const r = rng(seed)
-  const features: Features = { plainHistory: r.chance(0.5), pass: r.chance(0.6), interrupt: r.chance(0.3), addressedOnly: false }
+  const features: Features = { plainHistory: r.chance(0.5), pass: r.chance(0.6), interrupt: r.chance(0.3), addressedOnly: false, handoff: false }
   const timing: Partial<Timing> = {
     burstMs: r.pick([0, 0, 3000, 6000, 10000]),
     passAfterMs: r.pick([0, 60_000, 240_000]),
