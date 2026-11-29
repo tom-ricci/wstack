@@ -36,10 +36,10 @@ function setup(timeout = 60_000, dir = mkdtempSync(join(tmpdir(), 'handoff-'))) 
 describe('handoffs, with compaction as the safety net', () => {
   test('the marks follow the window: under them nothing; past the first at turn end it asks, and restarts once the note is written', async () => {
     const { h, events, write } = setup()
-    await h.onUsage(250_000, WINDOW, false)
-    await h.onUsage(350_000, WINDOW, true) // mid-turn, under the second mark: wait for the turn to end
+    await h.onUsage(750_000, WINDOW, false)
+    await h.onUsage(850_000, WINDOW, true) // mid-turn, under the second mark: wait for the turn to end
     expect(events).toEqual([])
-    await h.onUsage(310_000, WINDOW, false)
+    await h.onUsage(810_000, WINDOW, false)
     expect(events).toEqual(['send Your context is getting long'])
     h.onTurnEnd() // a turn that ends without the note does not restart
     expect(events).toHaveLength(1)
@@ -48,15 +48,36 @@ describe('handoffs, with compaction as the safety net', () => {
     expect(events).toEqual(['send Your context is getting long', 'restart handoff ID'])
     // a 200k window gets the same shares
     const small = setup()
-    await small.h.onUsage(65_000, 200_000, false)
+    await small.h.onUsage(165_000, 200_000, false)
     expect(small.events).toEqual(['send Your context is getting long'])
+  })
+
+  test('idle 50 minutes with a long context: it asks while the cache is warm; short, busy or small: not', async () => {
+    const { h, events, tick } = setup()
+    await h.onUsage(250_000, WINDOW, false) // under the first mark
+    h.onTurnEnd()
+    tick(49 * 60_000)
+    h.checkIdle(false)
+    expect(events).toEqual([])
+    tick(2 * 60_000)
+    h.checkIdle(true) // a turn is running: not idle
+    expect(events).toEqual([])
+    h.checkIdle(false)
+    expect(events).toEqual(['send You have been idle for a while with a long conversation, and this is the cheapest moment to hand off'])
+    // a small context is left alone, however long it sits
+    const small = setup()
+    await small.h.onUsage(150_000, WINDOW, false)
+    small.h.onTurnEnd()
+    small.tick(5 * 60 * 60_000)
+    small.h.checkIdle(false)
+    expect(small.events).toEqual([])
   })
 
   test('past the second mark mid-turn it interrupts first, once', async () => {
     const { h, events } = setup()
-    await h.onUsage(410_000, WINDOW, true)
+    await h.onUsage(910_000, WINDOW, true)
     expect(events).toEqual(['interrupt', 'send Your context is getting long, so your turn was stopped'])
-    await h.onUsage(450_000, WINDOW, true)
+    await h.onUsage(950_000, WINDOW, true)
     expect(events).toHaveLength(2)
   })
 
@@ -78,7 +99,7 @@ describe('handoffs, with compaction as the safety net', () => {
 
   test('a note that never comes: it restarts anyway when the time is up', async () => {
     const { h, events } = setup(20)
-    await h.onUsage(310_000, WINDOW, false)
+    await h.onUsage(810_000, WINDOW, false)
     await new Promise(r => setTimeout(r, 40))
     expect(events.at(-1)).toBe('restart handoff not written')
   })
@@ -116,7 +137,7 @@ describe('handoffs, with compaction as the safety net', () => {
   test('the next session reads the latest note: current after a planned handoff, stale after an unplanned restart', async () => {
     const { h, write, dir } = setup()
     expect(h.startNotice()).toBeNull() // never handed off
-    await h.onUsage(310_000, WINDOW, false)
+    await h.onUsage(810_000, WINDOW, false)
     write()
     h.onTurnEnd()
     const fresh = setup(60_000, dir).h

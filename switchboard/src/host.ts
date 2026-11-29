@@ -121,7 +121,13 @@ function hasConversation(cwd: string): boolean {
 // with handoffs, every session starts fresh from the last handoff (but see resume, below)
 const handoff = config.features.handoff
   ? new Handoff(
-      { stateDir: config.stateDir, softRatio: config.timing.handoffAt, hardRatio: config.timing.handoffNowAt },
+      {
+        stateDir: config.stateDir,
+        softRatio: config.timing.handoffAt,
+        hardRatio: config.timing.handoffNowAt,
+        idleMs: config.timing.handoffIdleMs,
+        idleTokens: config.timing.handoffIdleTokens,
+      },
       {
         send: text => void host.send(channelTag('local', { from: 'switchboard' }, text), 'local handoff'),
         interrupt: () => host.interrupt(session),
@@ -152,6 +158,9 @@ session = query({
     // CLAUDE_CODE_ARTIFACT is set, and AskUserQuestion, plan mode and SendToProject unless the host
     // takes permission prompts; so it does (canUseTool), in every mode
     env: { ...process.env, CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? '1' },
+    // with handoffs, an idle agent hands off (handoff.ts checkIdle) instead of Claude Code
+    // compacting it while idle
+    ...(handoff ? { settings: { idleCompaction: false } } : {}),
     canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal),
     // with SWITCHBOARD_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
     // Otherwise nothing asks, and only what needs a person reaches canUseTool: plan approval goes
@@ -206,6 +215,7 @@ await core.start().catch(e => {
 clearTimeout(deadline)
 if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
 setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
+if (handoff) setInterval(() => handoff.checkIdle(host.probe().status === 'busy'), 60_000)
 pollHandovers(core, config, transport, log)
 log('ready')
 // a resumed session writes its handoff first; a fresh one reads the latest
