@@ -1204,7 +1204,8 @@ export class Switchboard {
         r =>
           r.state === 'queued' ||
           (r.state === 'context' && r.shown === 0) ||
-          (turn !== null && r.deliveredAt !== null && r.deliveredAt > turn + 2000),
+          // handed over during the turn: unseen until the session says it has read it
+          (turn !== null && r.deliveredAt !== null && r.deliveredAt > turn + 2000 && !this.readIds.has(r.id)),
       )
   }
 

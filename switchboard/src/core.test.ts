@@ -697,6 +697,29 @@ describe('with a router', () => {
   })
 })
 
+describe('a message handed over during a turn', () => {
+  test('holds back a reply until the session says it has read it (found live: the reply to that very message was held)', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    const a = w.agents.agentA!
+    a.store.setFact('hook_seen', '1')
+    a.store.setFact('session', JSON.stringify({ state: 'working', at: w.clock.now(), hook: true }))
+    w.clock.advance(10_000)
+    const first = w.server.post(ADMIN, GENERAL, '<@agentA> one more thing')
+    await w.settle()
+    expect(a.got).toHaveLength(1)
+    // not read yet: held, as before
+    expect(await a.core.reply(GENERAL, 'on it')).toStartWith('NOT SENT')
+    w.clock.advance(1000)
+    const second = w.server.post(ADMIN, GENERAL, '<@agentA> and another')
+    await w.settle()
+    // the session reports it started on it (Claude Code folds it into the running turn)
+    a.core.markRead(second.id)
+    expect(await a.core.reply(GENERAL, 'both noted', second.id)).toStartWith('sent')
+    expect(first.id).not.toBe(second.id)
+  })
+})
+
 describe('the router sees what each agent is doing', () => {
   test('what an agent was lately asked travels with its question to the router', async () => {
     const config: RouterConfig = { port: 0, model: 'test', agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }] }
