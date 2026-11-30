@@ -205,8 +205,8 @@ export function remoteConvert(address: string, fetcher: typeof fetch = fetch): C
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ files }),
-      // 20 seconds a file, one after another
-      signal: AbortSignal.timeout(FILE_LIMITS.perFileMs * FILE_LIMITS.files + 5000),
+      // the converter's own deadline for a message, and a little
+      signal: AbortSignal.timeout(FILE_LIMITS.messageMs + 5000),
       ...(socket ? { unix: address } : {}),
     } as RequestInit)
     if (!response.ok) throw new Error(`the converter answered ${response.status}`)

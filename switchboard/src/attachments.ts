@@ -27,8 +27,11 @@ export const FILE_LIMITS = {
   imageBytes: 5 * 1024 * 1024,
   /** How much of a voice memo is transcribed. */
   audioSeconds: 600,
-  /** How long one file may take to convert. */
+  /** How long one file may take to convert, and a voice memo, which is transcribed in pieces. */
   perFileMs: 20_000,
+  audioMs: 45_000,
+  /** How long all of a message's files may take; what is left then gets no preview. */
+  messageMs: 90_000,
   /** The message's own text, as the model is shown it. */
   messageChars: 4000,
 }
@@ -55,6 +58,8 @@ export type Preview = {
   image?: ImageIn
   /** Why there is no preview. */
   error?: string
+  /** What the reader should know of the preview, such as a transcript cut short by the time. */
+  note?: string
 }
 
 export type FileKind = 'audio' | 'image' | 'pdf' | 'document'
@@ -169,6 +174,7 @@ export function attachmentBlock(attachments: AttachmentInfo[], previews: Preview
     chars += text.length
     if (total > text.length) text += `\n…truncated, ${total} chars total`
     lines.push(`${head}${shown ? ': ' + shown : ''}`, kind === 'audio' ? '  transcript (automatic, may contain errors):' : '  text (converted automatically):', ...quoted(text))
+    if (preview.note) lines.push(`  (${preview.note.slice(0, 200)})`)
   })
   return { text: lines.join('\n'), images }
 }

@@ -40,7 +40,8 @@ export async function askModel(model: string, systemPrompt: string, text: string
   proc.stdin.write(input)
   proc.stdin.end()
   const timer = setTimeout(() => proc.kill(), 25_000)
-  const out = await new Response(proc.stdout).text()
+  // both read at once: a full stderr pipe would stop claude
+  const [out] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()])
   clearTimeout(timer)
   for (const line of out.split('\n').reverse()) {
     let event: { type?: string; result?: unknown; is_error?: boolean }

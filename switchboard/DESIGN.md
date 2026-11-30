@@ -252,8 +252,9 @@ model login and no way out. Two services do what needs more:
 - The **converter** (`src/convert.ts`) turns a message's files into previews: text by MarkItDown
   (with its pdf, docx, pptx, xlsx and outlook readers only), a transcript of the first ten minutes
   of a voice memo by whisper.cpp with a local model, a copy of an image no larger than 1568 pixels
-  on its longest side, and the first page of a PDF as an image. It needs no network and no login,
-  and gives each file 20 seconds.
+  on its longest side, and the first page of a PDF as an image. It needs no network and no login.
+  It gives each file 20 seconds and a voice memo 45, transcribed in two-minute pieces so that one
+  that runs out of time keeps what was heard by then, and all of a message's files 90.
 
 Neither keeps anything between requests. Without `decide` and `convert` in the manager's
 configuration, the manager does both itself, the way the router used to.
