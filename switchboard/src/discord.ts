@@ -431,6 +431,10 @@ export class DiscordTransport implements Transport {
 
   // ---------------------------------------------------------------- permission prompts
 
+  /** The admin's most common answer, as one button: deny, and ask for the command in simpler parts. */
+  static readonly SPLIT_NOTE =
+    "I am not reading this command and I don't know why it failed the classifier. Please split it up into simpler sections. If any of those commands fail the classifier, I will look at them and make a judgement then."
+
   /**
    * A permission prompt as one card: what tool, why, and exactly what it would run, with the
    * buttons underneath. Once answered, the same card shows the answer and who gave it.
@@ -458,6 +462,7 @@ export class DiscordTransport implements Transport {
         new ActionRowBuilder<ButtonBuilder>().addComponents(
           new ButtonBuilder().setCustomId(`perm:allow:${request.requestId}`).setLabel('Allow').setStyle(ButtonStyle.Success),
           new ButtonBuilder().setCustomId(`perm:deny:${request.requestId}`).setLabel('Deny').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId(`perm:split:${request.requestId}`).setLabel('Deny: too complex').setStyle(ButtonStyle.Danger),
           new ButtonBuilder().setCustomId(`perm:note:${request.requestId}`).setLabel('Answer with a note…').setStyle(ButtonStyle.Secondary),
         ),
       )
@@ -480,7 +485,7 @@ export class DiscordTransport implements Transport {
 
   private async onInteraction(interaction: Interaction): Promise<void> {
     if (!interaction.isButton() && !interaction.isModalSubmit()) return
-    const match = /^perm:(allow|deny|note|noted):([a-km-z]{5})$/.exec(interaction.customId)
+    const match = /^perm:(allow|deny|split|note|noted):([a-km-z]{5})$/.exec(interaction.customId)
     if (!match) return
     if (!this.permissionUsers.has(interaction.user.id)) {
       await interaction.reply({ content: 'Not authorized.', ephemeral: true }).catch(() => {})
@@ -516,7 +521,7 @@ export class DiscordTransport implements Transport {
     }
 
     let allow = behavior === 'allow'
-    let note: string | undefined
+    let note = behavior === 'split' ? DiscordTransport.SPLIT_NOTE : undefined
     if (interaction.isModalSubmit()) {
       // only the exact value of the "Allow" choice allows; anything else, or nothing, denies
       allow = interaction.fields.getRadioGroup('decision') === 'allow'
