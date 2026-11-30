@@ -1,0 +1,9 @@
+about: A DM is always for the agent, and the answer goes back in the DM.
+agents: [Ada, Bo]
+people: { Sam: admin }
+dms: [Sam]
+steps:
+  - post: { by: Sam, in: dm Sam and Ada, text: "can you look at the logs tonight?" }
+  - wait: 2
+  - call: { agent: Ada, tool: reply, args: { chat_id: dm Sam, text: "Yes, after the deploy." } }
+  - wait: 2

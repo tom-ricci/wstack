@@ -1,0 +1,8 @@
+about: A message edited before the agent answers is handed again with its new text, marked as edited.
+agents: [Ada]
+people: { Sam: admin }
+steps:
+  - post: { by: Sam, in: general, text: "@Ada deploy to staging" }
+  - wait: 1
+  - edit: { on: m1, text: "@Ada deploy to production" }
+  - wait: 2

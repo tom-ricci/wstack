@@ -1,0 +1,9 @@
+about: A follow-up from a person while the agent is mid-turn interrupts the turn and goes in at once, marked as such.
+agents: [Ada]
+people: { Sam: admin }
+steps:
+  - post: { by: Sam, in: general, text: "@Ada refactor the parser" }
+  - state: { Ada: busy }
+  - wait: 10
+  - post: { by: Sam, in: general, text: "@Ada wait, keep the old API" }
+  - wait: 5

@@ -1,0 +1,14 @@
+# A message edited before the agent answers is handed again with its new text, marked as edited.
+00:00 m1 Sam in #general: @Ada deploy to staging
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you">
+    @Ada deploy to staging
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:01 m1 is edited: @Ada deploy to production
+00:01 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you" edited="true" kind="edit">
+    [Edited. It now reads:]
+    @Ada deploy to production
+    </channel>

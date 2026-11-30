@@ -1,0 +1,7 @@
+about: An agent stopped at its own terminal says so in the room, so people know why it is silent.
+agents: [Ada]
+people: { Sam: admin }
+steps:
+  - post: { by: Sam, in: general, text: "@Ada clean up the branches" }
+  - state: { Ada: waiting }
+  - wait: 90

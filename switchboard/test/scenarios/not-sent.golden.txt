@@ -1,0 +1,27 @@
+# A reply written while a new message came in, one the agent was not handed yet, is held back so the agent reads it first.
+00:00 m1 Sam in #general: @Ada what time is the release?
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you">
+    @Ada what time is the release?
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:01 Bo shows as online "Available"
+00:01 m2 Robin in #general: it moved to Tuesday, fyi
+00:01 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m2" sender="Robin" sender_role="member" user_id="robin" addressed="nobody" where="#general" ts="2026-01-05T09:00:01.000Z" server="Workshop">
+    [Earlier in #general]
+    09:00 Sam (admin) → Ada: @Ada what time is the release?
+    
+    [The message]
+    it moved to Tuesday, fyi
+    </channel>
+00:01 Bo reacts 👀 on m2
+00:01 Ada calls reply(chat_id: "general", text: "At 3pm.", reply_to: "m1"):
+    NOT SENT. A message has arrived in this chat since you last read it:
+    09:00 Robin (member): it moved to Tuesday, fyi  (id: m2)
+    If what you wrote still stands, call reply again with the same text and it will be sent. If these change your answer, revise it first.
+00:01 m3 Ada in #general (reply to m1): On Tuesday, then.
+00:01 Ada takes back 👀 on m1
+00:01 Ada calls reply(chat_id: "general", text: "On Tuesday, then.", reply_to: "m1"):
+    sent (id: m3)

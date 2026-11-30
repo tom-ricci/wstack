@@ -1,0 +1,13 @@
+about: A message sent in quick pieces is held until the sender stops, and the router decides on the whole of it.
+agents: [Ada, Bo]
+people: { Sam: admin }
+router: true
+timing: { burstMs: 5000 }
+steps:
+  - wake: [Ada]
+  - post: { by: Sam, in: general, text: "three things:" }
+  - wait: 2
+  - post: { by: Sam, in: general, text: "1. the logs" }
+  - wait: 2
+  - post: { by: Sam, in: general, text: "2. the backup" }
+  - wait: 10

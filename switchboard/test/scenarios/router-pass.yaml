@@ -1,0 +1,12 @@
+about: The router wakes one agent for a message that names nobody; it passes it on, and the next one gets who passed it and why.
+agents: [{ Ada: databases }, { Bo: design }, { Cy: deploys }]
+people: { Sam: admin }
+router: true
+steps:
+  - wake: [Ada]
+  - post: { by: Sam, in: general, text: "what colour should the button be?" }
+  - wait: 1
+  - call: { agent: Ada, tool: pass, args: { chat_id: general, message_id: m1, reason: "a design question", suggest: Bo } }
+  - wait: 1
+  - call: { agent: Bo, tool: reply, args: { chat_id: general, text: "Blue, to match the header." } }
+  - wait: 1

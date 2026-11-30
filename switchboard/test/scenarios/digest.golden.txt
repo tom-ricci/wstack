@@ -1,0 +1,22 @@
+# Chatter that names nobody, while the router wakes someone else, reaches an agent later as one digest.
+00:00 m1 Robin in #general: lunch at noon?
+00:00 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Robin" sender_role="member" user_id="robin" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" passable="yes">
+    lunch at noon?
+    </channel>
+00:00 Bo reacts 👀 on m1
+00:00 Bo shows as idle "1 message open"
+00:01 Ada shows as online "Available"
+00:01 Bo reacts 👍 on m1
+00:01 Bo takes back 👀 on m1
+00:01 Bo calls mark(chat_id: "general", outcome: "no_reply_needed"):
+    marked 1 message no_reply_needed
+00:20 Bo shows as online "Available"
+03:00 → Ada is handed:
+    <channel source="discord" kind="digest" messages="1" chats="1">
+    [Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.
+    Read it as you would catch up on a channel: if something concerns your work, or was meant for you and went to someone else, act on it. Otherwise do nothing.
+    
+    #general (chat_id general):
+    09:00 Robin (member): lunch at noon?  (id: m1)
+    </channel>

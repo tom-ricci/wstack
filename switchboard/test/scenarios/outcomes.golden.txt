@@ -1,0 +1,49 @@
+# What each outcome looks like to the sender - done, no reply needed, and silence that turns into a nudge.
+00:00 m1 Sam in #general: @Ada turn off the old cron
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you">
+    @Ada turn off the old cron
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:01 Ada reacts ✅ on m1
+00:01 Ada takes back 👀 on m1
+00:01 Ada calls mark(chat_id: "general", outcome: "done"):
+    marked 1 message done
+00:01 m2 Sam in #general: @Ada fyi the office is closed friday
+00:01 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m2" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:01.000Z" server="Workshop" mentions="you">
+    [Earlier in #general]
+    09:00 Sam (admin) → you: @Ada turn off the old cron
+    
+    [The message]
+    @Ada fyi the office is closed friday
+    </channel>
+00:01 Ada reacts 👀 on m2
+00:02 Ada reacts 👍 on m2
+00:02 Ada takes back 👀 on m2
+00:02 Ada calls mark(chat_id: "general", outcome: "no_reply_needed"):
+    marked 1 message no_reply_needed
+00:02 m3 Sam in #general: @Ada what's the disk usage?
+00:02 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m3" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:02.000Z" server="Workshop" mentions="you">
+    [Earlier in #general]
+    09:00 Sam (admin) → you: @Ada turn off the old cron
+    09:00 Sam (admin) → you: @Ada fyi the office is closed friday
+    
+    [The message]
+    @Ada what's the disk usage?
+    </channel>
+00:02 Ada reacts 👀 on m3
+05:02 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m3" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:02.000Z" server="Workshop" mentions="you" kind="reminder">
+    [Reminder] This message from Sam has had no outcome for 5 minutes:
+    "@Ada what's the disk usage?"
+    Reply to it, or call mark with message_id m3 (done, or no_reply_needed) so they can see it was handled.
+    </channel>
+15:02 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m3" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:02.000Z" server="Workshop" mentions="you" kind="reminder">
+    [Reminder] This message from Sam has had no outcome for 15 minutes:
+    "@Ada what's the disk usage?"
+    Reply to it, or call mark with message_id m3 (done, or no_reply_needed) so they can see it was handled.
+    </channel>

@@ -1,0 +1,30 @@
+# A message the router gave out that no one answers is passed on after a while; when every agent has had it, the sender is told.
+00:00 m1 Sam in #general: who knows the wifi password?
+00:00 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" passable="yes">
+    who knows the wifi password?
+    </channel>
+00:00 Bo reacts 👀 on m1
+00:00 Bo shows as idle "1 message open"
+00:01 Ada shows as online "Available"
+03:00 → Ada is handed:
+    <channel source="discord" kind="digest" messages="1" chats="1">
+    [Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.
+    Read it as you would catch up on a channel: if something concerns your work, or was meant for you and went to someone else, act on it. Otherwise do nothing.
+    
+    #general (chat_id general):
+    09:00 Sam (admin): who knows the wifi password?  (id: m1)
+    </channel>
+04:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" passable="yes" passed_by="Bo" pass_reason="Bo gave no answer within 4 minutes">
+    who knows the wifi password?
+    </channel>
+04:00 Ada reacts 👀 on m1
+04:00 Bo takes back 👀 on m1
+04:00 Bo shows as online "Available"
+04:00 Ada shows as idle "1 message open"
+08:00 m2 Ada in #general (reply to m1): (automatic) None of us took this on. What each agent said:
+- Bo: Bo gave no answer within 4 minutes
+- Ada: Ada gave no answer within 4 minutes
+08:00 Ada takes back 👀 on m1
+08:00 Ada shows as online "Available"
