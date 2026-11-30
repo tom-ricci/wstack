@@ -627,13 +627,17 @@ export class Switchboard {
     const loop = Array.isArray(answer) ? undefined : answer.loop
     const row = this.store.get(msg.id)
     if (!row) return
-    if (loop) this.loops.set(msg.id, loop)
+    // kept only for a message this agent is about to be handed
+    const handOver = async () => {
+      if (loop) this.loops.set(msg.id, loop)
+      this.store.setState(msg.id, 'queued', this.now())
+      await this.tick()
+    }
     // it names agents, which have it: the one it names gets it now that the router has answered
     if (holders.length > 0 && row.addressed === 'you') {
       if (row.state === 'queued') {
         if (reading) this.readings.set(msg.id, reading)
-        this.store.setState(msg.id, 'queued', this.now())
-        await this.tick()
+        await handOver()
       }
       return
     }
@@ -642,8 +646,7 @@ export class Switchboard {
       if (picked.includes(this.selfId) && row.state === 'context' && row.deliveredAt === null && !row.deleted) {
         this.picked.add(msg.id)
         if (reading) this.readings.set(msg.id, reading)
-        this.store.setState(msg.id, 'queued', this.now())
-        await this.tick()
+        await handOver()
       }
       return
     }
@@ -655,8 +658,7 @@ export class Switchboard {
       this.alsoWoken.set(msg.id, names.join(', '))
       if (reading) this.readings.set(msg.id, reading)
       if (previews) this.previews.set(msg.id, previews)
-      this.store.setState(msg.id, 'queued', this.now())
-      await this.tick()
+      await handOver()
       return
     }
     // shown in the "since" block of another delivery while the router was asked: if the router
@@ -666,15 +668,13 @@ export class Switchboard {
     const shownOnly = row.state === 'context' && row.shown === 1 && row.deliveredAt === null && ![...this.pieces.values()].some(ids => ids.includes(row.id))
     if (shownOnly && picked.includes(this.selfId) && row.addressed !== 'someone_else') {
       this.given.add(msg.id)
-      this.store.setState(msg.id, 'queued', this.now())
-      await this.tick()
+      await handOver()
       return
     }
     if (row.state !== 'queued') return
     // edited while the router was asked: what it says now decides when it names someone
     if (row.addressed === 'you') {
-      this.store.setState(msg.id, 'queued', this.now())
-      await this.tick()
+      await handOver()
       return
     }
     if (row.addressed === 'someone_else') {
@@ -688,8 +688,7 @@ export class Switchboard {
       if (previews) this.previews.set(msg.id, previews)
       if (kind !== 'agent') this.given.add(msg.id)
       else this.picked.add(msg.id)
-      this.store.setState(msg.id, 'queued', this.now())
-      await this.tick()
+      await handOver()
     } else {
       this.store.setState(msg.id, 'context')
     }
