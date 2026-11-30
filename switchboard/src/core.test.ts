@@ -203,7 +203,7 @@ describe('delivery', () => {
     expect(a.got[0]!.content).toContain('Bo (agent): note to self: the cache is warm')
   })
 
-  test('two agents talking back and forth with no person are stopped after a long run', async () => {
+  test('two agents talking back and forth with no person are stopped after a long run, mentions and all, until a person speaks', async () => {
     const w = world(['agentA', 'agentB'])
     await w.start()
     const a = w.agents.agentA!
@@ -229,11 +229,22 @@ describe('delivery', () => {
     await b.core.reply(GENERAL, 'b says more')
     await w.settle()
     expect(a.got.length).toBe(heard)
-    // a message said to this agent still gets through, and so does a person
+    // the backstop holds for a mention too (a loop of mentions would otherwise never stop)
     w.clock.advance(1000)
     w.server.post('agentB', GENERAL, '<@agentA> are you there?')
     await w.settle()
+    expect(a.got.length).toBe(heard)
+    // a person speaking ends the run
+    w.clock.advance(1000)
+    w.server.post(ADMIN, GENERAL, 'ok you two, enough')
+    await w.settle()
+    w.clock.advance(60_000)
+    await w.tick()
+    w.clock.advance(1000)
+    w.server.post('agentB', GENERAL, '<@agentA> one last thing')
+    await w.settle()
     expect(a.got[a.got.length - 1]!.meta.addressed).toBe('you')
+    expect(a.got[a.got.length - 1]!.content).toContain('one last thing')
   })
 })
 
@@ -757,7 +768,7 @@ describe('a message that names an agent, with a router', () => {
       asked.push(text)
       return answer
     }, 0)
-    const w = world(undefined, async r => (await router.select(r)).wake)
+    const w = world(undefined, async r => router.select(r))
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentA> drop the old table')
     await w.settle()
@@ -771,12 +782,18 @@ describe('a message that names an agent, with a router', () => {
     expect(w.agents.agentC!.got[0]!.meta.passable).toBeUndefined()
     expect(w.agents.agentB!.got).toHaveLength(0)
 
-    // a fellow agent's mention is not routed
+    // a fellow agent's mention goes through the router too; the one it names gets it once it has answered
+    answer = '{"wake": [], "loop": "Bo and Ada keep asking each other the same thing"}'
     w.clock.advance(1000)
-    w.server.post('agentB', GENERAL, '<@agentA> can you check my query?')
+    const fromBo = w.server.post('agentB', GENERAL, '<@agentA> can you check my query?')
     await w.settle()
     await new Promise(r => setTimeout(r, 20))
-    expect(asked).toHaveLength(1)
+    await w.settle()
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toContain('are all from agents')
+    const handed = w.agents.agentA!.got.find(n => n.meta.message_id === fromBo.id)!
+    expect(handed.meta).toMatchObject({ addressed: 'you', loop: 'Bo and Ada keep asking each other the same thing' })
+    expect(w.agents.agentC!.got).toHaveLength(1)
 
     // no answer from the router: it stays with the one it names
     answer = 'garbled'

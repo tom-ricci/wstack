@@ -47,7 +47,7 @@ export type Scenario = {
  *   react:  { by, on, emoji }
  *   edit:   { on, text }
  *   delete: { on }
- *   wake:   [names]                              the router's next answer wakes these agents
+ *   wake:   [names] or { agents, loop }          the router's next answer: whom it wakes, and what it says of a loop
  *   state:  { Agent: busy | idle | waiting }     what Claude Code says the session is doing
  *   restart: Agent                               the harness stops and starts again, keeping its store
  *   stop: Agent / start: Agent                   the harness is down for a while (to miss messages)
@@ -138,7 +138,9 @@ export async function run(scenario: Scenario): Promise<string> {
       .replace(/<@(\w+)>/g, (all, id) => (names.has(id) ? `@${names.get(id)}` : all))
 
   // the router, with scripted answers
-  const answers: string[][] = []
+  const answers: { wake: string[]; loop?: string }[] = []
+  /** What went wrong in the scenario itself, reported when it ends. */
+  const problems: string[] = []
   const routerConfig: RouterConfig = {
     port: 0,
     model: 'scenario',
@@ -149,8 +151,11 @@ export async function run(scenario: Scenario): Promise<string> {
         routerConfig,
         async () => {
           const next = answers.shift()
-          if (!next) throw new Error('the router was asked, and the scenario has no answer left (add a `wake:` step)')
-          return JSON.stringify({ wake: next.map(idOf), reason: 'scripted' })
+          if (!next) {
+            problems.push(`at ${stamp()} the router was asked, and the scenario had no answer left (add a \`wake:\` step)`)
+            throw new Error('no scripted answer')
+          }
+          return JSON.stringify({ wake: next.wake.map(idOf), reason: 'scripted', ...(next.loop ? { loop: next.loop } : {}) })
         },
         0,
       )
@@ -165,7 +170,14 @@ export async function run(scenario: Scenario): Promise<string> {
       inFlight--
     }
   }
-  const selector: Selector | undefined = router ? request => tracked(async () => (await router.select(request)).wake) : undefined
+  // what the harness gets back, as makeSelector (agent.ts) hands it over
+  const selector: Selector | undefined = router
+    ? request =>
+        tracked(async () => {
+          const d = await router.select(request)
+          return { wake: d.wake, reading: d.reading, ...(d.loop ? { loop: d.loop } : {}), ...(d.attachments ? { attachments: d.attachments } : {}) }
+        })
+    : undefined
 
   const agents: Agent[] = []
   const byName = (name: string): Agent => {
@@ -336,7 +348,9 @@ export async function run(scenario: Scenario): Promise<string> {
         out.push(`${stamp()} ${label(messageId(value.on))} is deleted`)
         break
       case 'wake':
-        answers.push((value as string[]).map(String))
+        // [names], or { agents: [names], loop: "what the router tells them" }
+        if (Array.isArray(value)) answers.push({ wake: value.map(String) })
+        else answers.push({ wake: (value.agents as string[]).map(String), loop: value.loop })
         break
       case 'state':
         for (const [name, status] of Object.entries(value as Record<string, Probe['status']>)) byName(name).probe = { status }
@@ -374,6 +388,8 @@ export async function run(scenario: Scenario): Promise<string> {
     flush()
   }
   for (const a of agents) if (a.up) await a.core.stop()
+  if (answers.length > 0) problems.push(`${answers.length} scripted router answer(s) were never asked for`)
+  if (problems.length > 0) throw new Error(problems.join('\n'))
   return out.join('\n') + '\n'
 }
 

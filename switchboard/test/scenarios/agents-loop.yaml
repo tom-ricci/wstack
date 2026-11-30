@@ -1,0 +1,20 @@
+about: Agents talking to each other go through the router; when it sees them going in circles it says so to the ones it wakes.
+agents: [Ada, Bo]
+people: { Sam: admin }
+router: true
+steps:
+  - post: { by: Sam, in: general, text: "@Ada @Bo sort out who takes the migration" }
+  - wait: 1
+  - wake: []
+  - call: { agent: Ada, tool: reply, args: { chat_id: general, text: "@Bo I'll take it." } }
+  - wait: 2
+  - wake: [Ada]
+  - call: { agent: Bo, tool: reply, args: { chat_id: general, text: "Thanks, sounds good!" } }
+  - wait: 2
+  - wake: { agents: [Bo], loop: "Ada and Bo are trading thanks with no new work; stop unless there is something new." }
+  - call: { agent: Ada, tool: reply, args: { chat_id: general, text: "Thank you too!" } }
+  - wait: 2
+  - note: a mention gets the note too; the one it names is handed it once the router has answered
+  - wake: { agents: [], loop: "Ada and Bo keep thanking each other; the migration is settled, so stop here." }
+  - call: { agent: Bo, tool: reply, args: { chat_id: general, text: "@Ada no, thank YOU!" } }
+  - wait: 2

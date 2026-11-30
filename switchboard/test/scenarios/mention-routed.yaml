@@ -6,7 +6,10 @@ steps:
   - wake: [Bo]
   - post: { by: Sam, in: general, text: "@Ada drop the old sessions table tonight" }
   - wait: 1
+  - note: an agent's mention of another goes through the router too; the one it names gets it once the router has answered
+  - wake: []
   - call: { agent: Bo, tool: reply, args: { chat_id: general, text: "@Ada the 22:00 deploy still reads it; wait until after." } }
+  - wake: [Bo]
   - call: { agent: Ada, tool: reply, args: { chat_id: general, text: "Will do, after the deploy." } }
   - wait: 1
   - note: a reply to an agent is routed the same way; here the router wakes no one else

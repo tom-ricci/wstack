@@ -1,0 +1,67 @@
+# Agents talking to each other go through the router; when it sees them going in circles it says so to the ones it wakes.
+00:00 m1 Sam in #general: @Ada @Bo sort out who takes the migration
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you, Bo">
+    @Ada @Bo sort out who takes the migration
+    </channel>
+00:00 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="Ada, you">
+    @Ada @Bo sort out who takes the migration
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Bo reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:00 Bo shows as idle "1 message open"
+00:01 m2 Ada in #general: @Bo I'll take it.
+00:01 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m2" sender="Ada" sender_role="agent" user_id="ada" addressed="you" where="#general" ts="2026-01-05T09:00:01.000Z" server="Workshop" mentions="you">
+    [Earlier in #general]
+    09:00 Sam (admin) → Ada, you: @Ada @Bo sort out who takes the migration
+    
+    [The message]
+    @Bo I'll take it.
+    </channel>
+00:01 Ada takes back 👀 on m1
+00:01 Ada calls reply(chat_id: "general", text: "@Bo I'll take it."):
+    sent (id: m2)
+00:03 m3 Bo in #general: Thanks, sounds good!
+00:03 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m3" sender="Bo" sender_role="agent" user_id="bo" addressed="nobody" where="#general" ts="2026-01-05T09:00:03.000Z" server="Workshop">
+    [Earlier in #general]
+    09:00 Sam (admin) → you, Bo: @Ada @Bo sort out who takes the migration
+    09:00 You → Bo: @Bo I'll take it.
+    
+    [The message]
+    Thanks, sounds good!
+    </channel>
+00:03 Bo takes back 👀 on m1
+00:03 Bo calls reply(chat_id: "general", text: "Thanks, sounds good!"):
+    sent (id: m3)
+00:05 m4 Ada in #general: Thank you too!
+00:05 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m4" sender="Ada" sender_role="agent" user_id="ada" addressed="nobody" where="#general" ts="2026-01-05T09:00:05.000Z" server="Workshop" loop="Ada and Bo are trading thanks with no new work; stop unless there is something new.">
+    [Earlier in #general]
+    09:00 Sam (admin) → Ada, you: @Ada @Bo sort out who takes the migration
+    09:00 Ada (agent) → you: @Bo I'll take it.
+    09:00 You: Thanks, sounds good!
+    
+    [The message]
+    Thank you too!
+    </channel>
+00:05 Ada calls reply(chat_id: "general", text: "Thank you too!"):
+    sent (id: m4)
+-- a mention gets the note too; the one it names is handed it once the router has answered
+00:07 m5 Bo in #general: @Ada no, thank YOU!
+00:07 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m5" sender="Bo" sender_role="agent" user_id="bo" addressed="you" where="#general" ts="2026-01-05T09:00:07.000Z" server="Workshop" mentions="you" loop="Ada and Bo keep thanking each other; the migration is settled, so stop here.">
+    [Earlier in #general]
+    09:00 Sam (admin) → you, Bo: @Ada @Bo sort out who takes the migration
+    09:00 You → Bo: @Bo I'll take it.
+    09:00 Bo (agent): Thanks, sounds good!
+    09:00 You: Thank you too!
+    
+    [The message]
+    @Ada no, thank YOU!
+    </channel>
+00:07 Bo calls reply(chat_id: "general", text: "@Ada no, thank YOU!"):
+    sent (id: m5)
