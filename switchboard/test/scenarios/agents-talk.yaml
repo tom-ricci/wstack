@@ -1,0 +1,8 @@
+about: A fellow agent's message that names the agent arrives as a peer's request; one that names nobody does not.
+agents: [Ada, Bo]
+people: { Sam: admin }
+steps:
+  - post: { by: Bo, in: general, text: "@Ada can you review my PR?" }
+  - wait: 1
+  - post: { by: Bo, in: general, text: "the CI is slow today" }
+  - wait: 60

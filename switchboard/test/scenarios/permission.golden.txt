@@ -1,0 +1,21 @@
+# A permission prompt goes to the admins; only an admin's answer to a prompt that is waiting counts.
+00:00 permission prompt (abcde) to Sam: Bash: Run: rm -rf build [rm -rf build]
+00:00 m1 Robin in dm Robin↔Ada: yes abcde
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="dm:Robin↔Ada" message_id="m1" sender="Robin" sender_role="member" user_id="robin" addressed="you" where="a DM" ts="2026-01-05T09:00:00.000Z">
+    yes abcde
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:01 m2 Sam in dm Sam↔Ada: no abcde
+00:01 → Ada's permission abcde: denied
+00:02 m3 Sam in dm Sam↔Ada: yes abcde
+00:02 → Ada is handed:
+    <channel source="discord" chat_id="dm:Sam↔Ada" message_id="m3" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="a DM" ts="2026-01-05T09:00:02.000Z">
+    [Earlier in a DM]
+    09:00 Sam (admin): no abcde
+    
+    [The message]
+    yes abcde
+    </channel>
+00:02 Ada reacts 👀 on m3

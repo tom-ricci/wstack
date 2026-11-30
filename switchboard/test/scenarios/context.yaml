@@ -1,0 +1,12 @@
+about: A message for another agent is not delivered, but comes along as context with the next one, once.
+agents: [Ada, Bo]
+people: { Sam: admin }
+steps:
+  - post: { by: Sam, in: general, text: "@Bo deploy the fix" }
+  - wait: 1
+  - call: { agent: Bo, tool: mark, args: { chat_id: general, outcome: done } }
+  - post: { by: Sam, in: general, text: "@Ada and you watch the logs" }
+  - wait: 1
+  - call: { agent: Ada, tool: mark, args: { chat_id: general, outcome: done } }
+  - post: { by: Sam, in: general, text: "@Ada anything yet?" }
+  - wait: 1

@@ -1,0 +1,8 @@
+about: A message that names an agent reaches it at once; it answers, and the message settles.
+agents: [Ada, Bo]
+people: { Sam: admin }
+steps:
+  - post: { by: Sam, in: general, text: "@Ada please check the build" }
+  - wait: 2
+  - call: { agent: Ada, tool: reply, args: { chat_id: general, text: "It's green.", reply_to: m1 } }
+  - wait: 2

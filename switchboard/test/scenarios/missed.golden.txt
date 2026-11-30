@@ -1,0 +1,23 @@
+# Messages sent while an agent's harness was down arrive when it comes back, marked as missed.
+00:01 Ada shows as online "Available"
+00:01 Bo shows as online "Available"
+00:10 Ada's harness stops
+00:10 m1 Sam in #general: the plan changed
+00:10 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:10.000Z" server="Workshop">
+    the plan changed
+    </channel>
+00:10 Bo reacts 👀 on m1
+00:10 m2 Sam in #general: @Ada the backup failed
+00:21 Bo shows as idle "1 message open"
+00:40 Ada's harness starts again
+00:40 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m2" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:10.000Z" server="Workshop" mentions="you" missed="true">
+    [Earlier in #general]
+    09:00 Sam (admin): the plan changed
+    
+    [The message]
+    @Ada the backup failed
+    </channel>
+00:40 Ada reacts 👀 on m2
+00:40 Ada shows as idle "1 message open"

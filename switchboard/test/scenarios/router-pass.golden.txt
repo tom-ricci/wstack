@@ -1,0 +1,22 @@
+# The router wakes one agent for a message that names nobody; it passes it on, and the next one gets who passed it and why.
+00:00 m1 Sam in #general: what colour should the button be?
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" passable="yes">
+    what colour should the button be?
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:01 Bo shows as online "Available"
+00:01 Cy shows as online "Available"
+00:01 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" passable="yes" passed_by="Ada" pass_reason="a design question">
+    what colour should the button be?
+    </channel>
+00:01 Bo reacts 👀 on m1
+00:01 Ada takes back 👀 on m1
+00:01 Ada calls pass(chat_id: "general", message_id: "m1", reason: "a design question", suggest: "Bo"):
+    passed to Bo
+00:02 m2 Bo in #general: Blue, to match the header.
+00:02 Bo takes back 👀 on m1
+00:02 Bo calls reply(chat_id: "general", text: "Blue, to match the header."):
+    sent (id: m2)

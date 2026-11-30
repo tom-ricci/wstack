@@ -1,0 +1,11 @@
+about: Messages sent while an agent's harness was down arrive when it comes back, marked as missed.
+agents: [Ada, Bo]
+people: { Sam: admin }
+steps:
+  - wait: 10
+  - stop: Ada
+  - post: { by: Sam, in: general, text: "the plan changed" }
+  - post: { by: Sam, in: general, text: "@Ada the backup failed" }
+  - wait: 30
+  - start: Ada
+  - wait: 2

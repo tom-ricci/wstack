@@ -1,0 +1,13 @@
+# A DM is always for the agent, and the answer goes back in the DM.
+00:00 m1 Sam in dm Sam↔Ada: can you look at the logs tonight?
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="dm:Sam↔Ada" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="a DM" ts="2026-01-05T09:00:00.000Z">
+    can you look at the logs tonight?
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:01 Bo shows as online "Available"
+00:02 m2 Ada in dm Sam↔Ada: Yes, after the deploy.
+00:02 Ada takes back 👀 on m1
+00:02 Ada calls reply(chat_id: "dm Sam", text: "Yes, after the deploy."):
+    sent (id: m2)

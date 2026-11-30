@@ -1,0 +1,10 @@
+about: Chatter that names nobody, while the router wakes someone else, reaches an agent later as one digest.
+agents: [Ada, Bo]
+people: { Sam: admin, Robin: member }
+router: true
+steps:
+  - wake: [Bo]
+  - post: { by: Robin, in: general, text: "lunch at noon?" }
+  - wait: 1
+  - call: { agent: Bo, tool: mark, args: { chat_id: general, outcome: no_reply_needed } }
+  - wait: 600

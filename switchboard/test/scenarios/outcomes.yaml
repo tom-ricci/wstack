@@ -1,0 +1,12 @@
+about: What each outcome looks like to the sender - done, no reply needed, and silence that turns into a nudge.
+agents: [Ada]
+people: { Sam: admin }
+steps:
+  - post: { by: Sam, in: general, text: "@Ada turn off the old cron" }
+  - wait: 1
+  - call: { agent: Ada, tool: mark, args: { chat_id: general, outcome: done } }
+  - post: { by: Sam, in: general, text: "@Ada fyi the office is closed friday" }
+  - wait: 1
+  - call: { agent: Ada, tool: mark, args: { chat_id: general, outcome: no_reply_needed } }
+  - post: { by: Sam, in: general, text: "@Ada what's the disk usage?" }
+  - wait: 900

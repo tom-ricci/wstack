@@ -1,0 +1,12 @@
+about: A permission prompt goes to the admins; only an admin's answer to a prompt that is waiting counts.
+agents: [Ada]
+people: { Sam: admin, Robin: member }
+dms: [Sam, Robin]
+steps:
+  - ask: { agent: Ada, id: abcde, tool: Bash, description: "Run: rm -rf build", input: "rm -rf build" }
+  - post: { by: Robin, in: dm Robin and Ada, text: "yes abcde" }
+  - wait: 1
+  - post: { by: Sam, in: dm Sam and Ada, text: "no abcde" }
+  - wait: 1
+  - post: { by: Sam, in: dm Sam and Ada, text: "yes abcde" }
+  - wait: 1

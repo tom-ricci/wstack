@@ -1,0 +1,8 @@
+about: A message the router gave out that no one answers is passed on after a while; when every agent has had it, the sender is told.
+agents: [Ada, Bo]
+people: { Sam: admin }
+router: true
+steps:
+  - wake: [Bo]
+  - post: { by: Sam, in: general, text: "who knows the wifi password?" }
+  - wait: 600
