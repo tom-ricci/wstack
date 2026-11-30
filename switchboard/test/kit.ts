@@ -264,7 +264,8 @@ export async function run(scenario: Scenario): Promise<string> {
       for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r))
     }
     await turns()
-    for (let waited = 0; inFlight > 0 && waited < 10_000; waited += 2) {
+    for (let waited = 0; inFlight > 0; waited += 2) {
+      if (waited >= 10_000) throw new Error(`a call out of the harness (the router, or an interrupt) still has not finished after 10 s, at ${stamp()}`)
       await new Promise(r => setTimeout(r, 2))
       await turns()
     }

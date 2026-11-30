@@ -19,7 +19,7 @@ bun test test/scenarios.test.ts                    # check
 UPDATE_GOLDEN=1 bun test test/scenarios.test.ts    # rewrite the golden files, then read the diff
 ```
 
-A new scenario with no golden file yet writes one on its first run. Read it before you commit it.
+A new scenario with no golden file yet writes one on its first run and fails, so a golden file that was never added can't pass unnoticed. Read it, `git add` it, and run again.
 
 ## Writing one
 

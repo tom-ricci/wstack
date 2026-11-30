@@ -18,7 +18,12 @@ for (const file of readdirSync(dir).filter(f => f.endsWith('.yaml')).sort()) {
     const scenario = Bun.YAML.parse(readFileSync(join(dir, file), 'utf8')) as Scenario
     const transcript = await run(scenario)
     const golden = join(dir, file.replace(/\.yaml$/, '.golden.txt'))
-    if (update || !existsSync(golden)) writeFileSync(golden, transcript)
-    else expect(transcript).toBe(readFileSync(golden, 'utf8'))
+    if (update) return writeFileSync(golden, transcript)
+    if (!existsSync(golden)) {
+      // written so it can be read, but a scenario with nothing to check against does not pass
+      writeFileSync(golden, transcript)
+      throw new Error(`${file} had no golden file; one was written. Read it, git add it, and run again`)
+    }
+    expect(transcript).toBe(readFileSync(golden, 'utf8'))
   }, 60_000)
 }
