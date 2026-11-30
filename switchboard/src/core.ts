@@ -15,7 +15,7 @@ import { homedir } from 'os'
 import { join, sep } from 'path'
 import type { Config } from './config.ts'
 import type { Probe } from './probe.ts'
-import type { SelectRequest, Transcript } from './router.ts'
+import type { SelectRequest } from './router.ts'
 import { attr, bodyText, chunk, clock, contextLine, deliveryText, excerpt, neutral, place, roleWord } from './format.ts'
 import { idAfter, textOf, type Row, type Store } from './store.ts'
 import type {
@@ -53,7 +53,7 @@ const ASSUMED_WORK_MS = 90_000
 export type Session = { state: 'working' | 'idle' | 'failed' | 'waiting'; at: number; hook: boolean; error?: string; waitingFor?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
-export type Selector = (request: SelectRequest) => Promise<string[] | { wake: string[]; reading?: string; transcripts?: Transcript[] } | null>
+export type Selector = (request: SelectRequest) => Promise<string[] | { wake: string[]; reading?: string; attachments?: string } | null>
 
 /**
  * Tells the router this agent passed a message, and returns who it went to next: an agent's
@@ -121,8 +121,8 @@ export class Switchboard {
   private given = new Set<string>()
   /** How the router read a message that leans on what came before it, for the agents it woke. */
   private readings = new Map<string, string>()
-  /** What the router's speech-to-text made of the voice memos on messages it gave this agent. */
-  private transcripts = new Map<string, Transcript[]>()
+  /** The files on messages the router gave this agent, as the router was shown them. */
+  private previews = new Map<string, string>()
   /** Who passed a message to this agent, and why. */
   private handedOver = new Map<string, { from: string; reason: string }>()
   private probe: (() => Promise<Probe | null>) | null
@@ -579,7 +579,7 @@ export class Switchboard {
         sender: msg.authorName,
         senderRole: roleWord(kind),
         addressed,
-        text: excerpt(textOf(msg), 1500),
+        text: excerpt(textOf(msg), 4000),
         ...(msg.attachments.length > 0 ? { attachments: msg.attachments.map(a => ({ name: a.name, type: a.type, size: a.size, url: a.url })) } : {}),
       },
       recent,
@@ -588,7 +588,7 @@ export class Switchboard {
     if (!answer) return
     const picked = Array.isArray(answer) ? answer : answer.wake
     const reading = Array.isArray(answer) ? undefined : answer.reading
-    const transcripts = Array.isArray(answer) ? undefined : answer.transcripts
+    const previews = Array.isArray(answer) ? undefined : answer.attachments
     const row = this.store.get(msg.id)
     if (!row) return
     // shown in the "since" block of another delivery while the router was asked: if the router
@@ -617,7 +617,7 @@ export class Switchboard {
     }
     if (picked.includes(this.selfId)) {
       if (reading) this.readings.set(msg.id, reading)
-      if (transcripts?.length) this.transcripts.set(msg.id, transcripts)
+      if (previews) this.previews.set(msg.id, previews)
       this.given.add(msg.id)
       this.store.setState(msg.id, 'queued', this.now())
       await this.tick()
@@ -857,11 +857,11 @@ export class Switchboard {
     // Claude Code marks the stopped turn "[Request interrupted by user]": say who it was, or an agent
     // can take it for a person telling it to stop and hold everything after (seen with Haiku)
     if (followUp && (await this.interruptTurn(row))) meta.interrupted = 'by switchboard, to hand you this follow-up'
-    // the voice memos, as the router heard them: what the sender said, read as the rest of what they write
-    const heard = this.transcripts.get(row.id)
-    this.transcripts.delete(row.id)
-    const transcribed = (heard ?? []).map(t => `\n\n[Transcript of a voice memo from ${row.authorName} (${t.name}), by speech-to-text, so a word may be off]\n${t.text}`).join('')
-    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory) + transcribed, meta })
+    // the files, as the router was shown them; download_attachment has the files themselves
+    const previews = this.previews.get(row.id)
+    this.previews.delete(row.id)
+    const files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''
+    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory) + files, meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
     // the earlier pieces of it are handed over with it, and settled with it

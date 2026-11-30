@@ -5,7 +5,8 @@
  * containers; for now it does two things.
  *
  * - Routing: deciding which agents are woken for a message that names nobody (router.ts). Given
- *   `decide`, the model is asked by the router service (decide.ts), and the manager needs no login.
+ *   `decide` and `convert`, the model is asked by the router service (decide.ts) and files are
+ *   turned into previews by the converter (convert.ts), so the manager needs no login and no way out.
  * - Supervising: starting each agent's session, answering the confirmation Claude Code asks for
  *   at start, and starting an agent afresh when its harness reports that a turn was refused.
  *   A refused message stays in a session's history and every later turn is refused with it, so
@@ -175,7 +176,7 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
   }
 
   return {
-    select: (request: SelectRequest) => router.select(request),
+    select: (request: SelectRequest) => router.ask(request),
     pass: (request: PassRequest) => router.pass(request),
     handovers: (agent: string) => router.handovers(agent),
 

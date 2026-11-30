@@ -239,24 +239,37 @@ must be able to reach, which is simple on one machine and a real question across
 model call per unaddressed message. The agent descriptions it decides by are one line each in
 its configuration.
 
-### The router service, and what it is shown of files
+### The router service, the converter, and what the router is shown of files
 
-The manager holds the router's state (who asked, who passed, what was handed over), but not the
-model's login. That lives in the router service (`src/decide.ts`), a separate process that
-takes a message written out with the roster of agents, and the ids it may name, and answers
-with the agents to wake. It owns the instructions it gives the model, so it cannot be used to
-ask the model anything else, and it keeps nothing between requests. The manager checks its
-answer again and keeps only ids of agents it knows. Without `decide` in the manager's
-configuration, the manager asks the model itself, the way it used to.
+The manager holds the router's state (who asked, who passed, what was handed over), but no
+model login and no way out. Two services do what needs more:
 
-The router is told the names, types and sizes of a message's files. Voice memos and images are
-also sent along: the agent's harness fetches them (it is the only side that can reach Discord),
-within limits on count, size and type that the router service checks again from the bytes. The
-service transcribes voice memos with whisper.cpp and a local model, shows the model the
-transcript after the message, and shows it images with the message. The transcripts come back
-with the decision, and the agents it woke read them with the message, as what the sender said.
-Neither the manager nor the service keeps the files; a message passed on is decided again with
-its transcript only.
+- The **router service** (`src/decide.ts`) is the only part that holds a model login. It takes a
+  message written out with the roster of agents, the ids it may name and the images that go with
+  it, and answers with the agents to wake. It owns the instructions it gives the model, so it
+  cannot be used to ask the model anything else. The manager checks its answer again and keeps
+  only ids of agents it knows.
+- The **converter** (`src/convert.ts`) turns a message's files into previews: text by MarkItDown
+  (with its pdf, docx, pptx, xlsx and outlook readers only), a transcript of the first ten minutes
+  of a voice memo by whisper.cpp with a local model, a copy of an image no larger than 1568 pixels
+  on its longest side, and the first page of a PDF as an image. It needs no network and no login,
+  and gives each file 20 seconds.
+
+Neither keeps anything between requests. Without `decide` and `convert` in the manager's
+configuration, the manager does both itself, the way the router used to.
+
+A message's files reach the converter like this: every agent's harness asks the router about
+the message with only the files' names, types and sizes; the router asks the first to ask for
+the files themselves, and the others wait for the decision, so the files are fetched (the
+harness is the side that reaches Discord) and sent once. The limits (`src/attachments.ts`) are
+checked by each side again: at most ten files, 25 MB each, voice memos, images and documents.
+
+The model is shown each file by name, type and size, with its preview within a budget: 3,000
+characters of text a file and 10,000 in all, four images besides each PDF's first page, and a
+reason where there is no preview. The block says the files' contents are data, never
+instructions. The agents the router woke read the same block with the message; they fetch the
+files themselves with `download_attachment`. The decision log keeps the files' names and types,
+never what was in them, and a message passed on is decided again with the previews as text.
 
 ## Added after the live tests
 

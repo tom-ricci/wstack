@@ -12,13 +12,19 @@
  * starts the decision; the others, asking about the same message, wait for the same answer, so
  * every agent hears the same thing. The decision is made by a small, fast model: here, through
  * the `claude` command line, or, given `decide`, by the router service (decide.ts), which holds
- * the model's login so that whoever runs this needs none.
+ * the model's login so that whoever runs this needs none. A message's files are turned into
+ * previews by the converter (convert.ts), given `convert`, and shown to the model with it
+ * (attachments.ts).
  *
  *   SWITCHBOARD_ROUTER_CONFIG=/path/router.json bun src/router.ts
  */
 
 import { appendFileSync, readFileSync } from 'fs'
+import { attachmentBlock, FILE_LIMITS, fileKind, type AttachmentInfo, type FileIn, type ImageIn, type Preview } from './attachments.ts'
 import { localAsk } from './decide.ts'
+import { convert as convertHere } from './convert.ts'
+
+export type { AttachmentInfo } from './attachments.ts'
 
 export type RouterAgent = {
   id: string
@@ -42,21 +48,11 @@ export type RouterConfig = {
    * answers are checked here all the same: only ids of agents in `agents` are kept.
    */
   decide?: string
+  /** The converter (convert.ts): its unix socket, or an http address. Without it, files get no preview. */
+  convert?: string
   /** Where each decision is logged, one JSON object per line. */
   log?: string
 }
-
-/**
- * A file on a message, as the router is told of it. `url` is where the agent's harness fetches
- * it from, to send it along as media; it is not sent on.
- */
-export type AttachmentInfo = { name: string; type: string; size: number; url?: string }
-
-/** A voice memo or an image, sent along so the model can hear or see it. Base64. */
-export type Media = { name: string; type: string; data: string }
-
-/** What speech-to-text made of a voice memo. */
-export type Transcript = { name: string; text: string }
 
 /** What an agent's harness sends when it asks. */
 export type SelectRequest = {
@@ -68,8 +64,8 @@ export type SelectRequest = {
     addressed: string
     text: string
     attachments?: AttachmentInfo[]
-    /** The voice memos and images among them, within the limits in MEDIA_LIMITS. */
-    media?: Media[]
+    /** The files, when the router asked this harness for them (see `Selection`). */
+    files?: FileIn[]
   }
   /** The last messages of the chat before this one, oldest first, one line each. */
   recent: string[]
@@ -80,28 +76,19 @@ export type SelectRequest = {
   agent: { id: string; state: 'working' | 'idle'; open: number; work?: string[] }
 }
 
-export type Decision = { wake: string[]; reason: string; reading?: string; transcripts?: Transcript[]; ms: number; by: 'model' | 'fallback' }
+/** `attachments`: the files written out with their previews, for the agents it woke to read. */
+export type Decision = { wake: string[]; reason: string; reading?: string; attachments?: string; ms: number; by: 'model' | 'fallback' }
 
-/** What is sent along to the model, checked by whoever sends and by whoever receives. */
-export const MEDIA_LIMITS = { files: 4, audioBytes: 4 * 1024 * 1024, imageBytes: 5 * 1024 * 1024 }
+/**
+ * The answer to an ask: the decision, or, to the first harness to ask about a message with files
+ * the router reads, a request to ask again with them. The others wait for the decision, so a
+ * message's files are fetched and sent once.
+ */
+export type Selection = Decision | { need: 'files' }
 
-/** The image types the model takes. */
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
-
-/** Whether a file of this type and size may be sent along: a voice memo or an image, within the limits. */
-export function mediaKind(type: string, bytes: number): 'audio' | 'image' | null {
-  const base = type.split(';')[0]!.trim().toLowerCase()
-  if (base.startsWith('audio/') && bytes <= MEDIA_LIMITS.audioBytes) return 'audio'
-  if (IMAGE_TYPES.has(base) && bytes <= MEDIA_LIMITS.imageBytes) return 'image'
-  return null
-}
-
-/** The media that pass the limits, checked again from the bytes themselves. */
-export function checkedMedia(media: Media[] | undefined): Media[] {
-  return (media ?? [])
-    .filter(m => typeof m.name === 'string' && typeof m.type === 'string' && typeof m.data === 'string')
-    .filter(m => mediaKind(m.type, Math.floor((m.data.length * 3) / 4)) !== null)
-    .slice(0, MEDIA_LIMITS.files)
+/** Whether a message has files the router would read. */
+export function hasFiles(attachments: AttachmentInfo[] | undefined): boolean {
+  return (attachments ?? []).slice(0, FILE_LIMITS.files).some(a => fileKind(a.type, a.name, a.size) !== null)
 }
 
 export const DISPATCHER = `
@@ -140,7 +127,7 @@ export function passPrompt(base: string, passes: string[], candidates: RouterAge
   ].join('\n')
 }
 
-export function prompt(config: RouterConfig, request: SelectRequest, states: Map<string, AgentState>, transcripts?: Transcript[]): string {
+export function prompt(config: RouterConfig, request: SelectRequest, states: Map<string, AgentState>, files = ''): string {
   const roster = config.agents.flatMap(a => {
     const s = states.get(a.id)
     const status = s ? `${s.state}${s.open > 0 ? `, ${s.open} messages open` : ''}` : 'status unknown'
@@ -150,7 +137,6 @@ export function prompt(config: RouterConfig, request: SelectRequest, states: Map
     return lines
   })
   const m = request.message
-  const files = m.attachments ?? []
   return [
     'Agents:',
     ...roster,
@@ -159,15 +145,9 @@ export function prompt(config: RouterConfig, request: SelectRequest, states: Map
     ...(request.recent.length > 0 ? request.recent : ['(none)']),
     '',
     `New message, from ${m.sender} (${m.senderRole}), addressed to ${m.addressed}:`,
-    m.text,
-    ...(files.length > 0 ? ['', 'Attached:', ...files.map(f => `- ${f.name} (${f.type}, ${Math.ceil(f.size / 1024)}KB)`)] : []),
-    ...transcriptLines(transcripts),
+    m.text.slice(0, FILE_LIMITS.messageChars),
+    ...(files ? [files] : []),
   ].join('\n')
-}
-
-/** Transcripts, as the model is shown them after the message. */
-export function transcriptLines(transcripts: Transcript[] | undefined): string[] {
-  return (transcripts ?? []).flatMap(t => ['', `Transcript of the voice memo ${t.name}, by speech-to-text:`, t.text])
 }
 
 /** Reads the model's answer, keeping only ids of agents that exist. */
@@ -190,31 +170,48 @@ export const READING = `
 
 If the new message only makes sense together with what came just before it (for example "Everyone" or "all of you" after a request, "and the other one?", "sorry, I meant X"), add "reading": one sentence saying what the sender is asking for, as a person in the room would understand it. Otherwise leave "reading" out. Answer then with: {"wake": [...], "reason": "...", "reading": "..."}`
 
-/** The model's answer, and what speech-to-text made of the voice memos it was given. */
-export type Answer = { text: string; transcripts?: Transcript[] }
+/** The model's answer. */
+export type Answer = { text: string }
 
-/** Asks the model, here or at the router service. A bare string is the model's answer alone. */
-export type Ask = (text: string, media?: Media[]) => Promise<string | Answer>
+/** Asks the model, here or at the router service, with the images that go with the message. */
+export type Ask = (text: string, images?: ImageIn[]) => Promise<string | Answer>
 
 const answerOf = (a: string | Answer): Answer => (typeof a === 'string' ? { text: a } : a)
 
+/** Turns a message's files into previews. */
+export type Convert = (files: FileIn[]) => Promise<Preview[]>
+
 /** Asks the router service (decide.ts), which answers with the agents it picked. */
 export function remoteAsk(config: RouterConfig, fetcher: typeof fetch = fetch): Ask {
-  return async (text, media) => {
+  return async (text, images) => {
     const response = await fetcher(new URL('/decide', config.decide).href, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt: text, ids: config.agents.map(a => a.id), media: checkedMedia(media) }),
-      // speech-to-text comes first, then the model
-      signal: AbortSignal.timeout(45_000),
+      body: JSON.stringify({ prompt: text, ids: config.agents.map(a => a.id), images: images ?? [] }),
+      signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) throw new Error(`the router service answered ${response.status}`)
-    const answer = (await response.json()) as { wake?: unknown; reason?: unknown; reading?: unknown; transcripts?: unknown }
-    const transcripts = Array.isArray(answer.transcripts)
-      ? answer.transcripts.filter((t): t is Transcript => typeof t?.name === 'string' && typeof t?.text === 'string').slice(0, MEDIA_LIMITS.files)
-      : undefined
+    const answer = (await response.json()) as { wake?: unknown; reason?: unknown; reading?: unknown }
     // parsed again where it is used, against the agents this side knows
-    return { text: JSON.stringify({ wake: answer.wake, reason: answer.reason, reading: answer.reading }), transcripts }
+    return { text: JSON.stringify({ wake: answer.wake, reason: answer.reason, reading: answer.reading }) }
+  }
+}
+
+/** Asks the converter (convert.ts), at a unix socket (a path) or an http address. */
+export function remoteConvert(address: string, fetcher: typeof fetch = fetch): Convert {
+  const socket = address.startsWith('/')
+  return async files => {
+    const response = await fetcher(socket ? 'http://converter/convert' : new URL('/convert', address).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ files }),
+      // 20 seconds a file, one after another
+      signal: AbortSignal.timeout(FILE_LIMITS.perFileMs * FILE_LIMITS.files + 5000),
+      ...(socket ? { unix: address } : {}),
+    } as RequestInit)
+    if (!response.ok) throw new Error(`the converter answered ${response.status}`)
+    const previews = (await response.json()) as Preview[]
+    return Array.isArray(previews) ? previews : []
   }
 }
 
@@ -223,13 +220,21 @@ export function system(config: Pick<RouterConfig, 'reading'>): string {
   return DISPATCHER + (config.reading ? READING : '')
 }
 
-export function createRouter(config: RouterConfig, ask: Ask = config.decide ? remoteAsk(config) : localAsk(config), gatherMs = 300) {
+export function createRouter(
+  config: RouterConfig,
+  ask: Ask = config.decide ? remoteAsk(config) : localAsk(config),
+  gatherMs = 300,
+  convert: Convert = config.convert ? remoteConvert(config.convert) : files => convertHere({}, files),
+  filesWaitMs = 30_000,
+) {
   const decisions = new Map<string, Promise<Decision>>()
   /**
    * The request a decision was made from, kept so a passed message can be decided again: without
-   * its media, which are not kept, but with what speech-to-text made of them.
+   * its files, which are not kept, but with their previews as the model was shown them.
    */
-  const asked = new Map<string, { request: SelectRequest; transcripts?: Transcript[] }>()
+  const asked = new Map<string, { request: SelectRequest; files?: string }>()
+  /** Per message whose files were asked for: how they are handed in when they come. */
+  const awaiting = new Map<string, (request: SelectRequest) => void>()
   /** Per message: who has had it, and the reasons of those who passed it. */
   const passes = new Map<string, { had: Set<string>; holding: Set<string>; reasons: string[]; told: boolean }>()
   const handovers = new Map<string, Handover[]>()
@@ -242,62 +247,93 @@ export function createRouter(config: RouterConfig, ask: Ask = config.decide ? re
 
   async function decide(request: SelectRequest): Promise<Decision> {
     const started = Date.now()
-    try {
-      const answer = answerOf(await ask(prompt(config, request, states), request.message.media))
-      const transcripts = answer.transcripts?.length ? answer.transcripts : undefined
+    const attachments = request.message.attachments ?? []
+    let files = ''
+    let images: ImageIn[] = []
+    let forAgents: string | undefined
+    if (attachments.length > 0) {
+      const sent = request.message.files ?? []
+      const previews: Preview[] | undefined = sent.length > 0
+        ? await convert(sent).catch(() => sent.map(f => ({ index: f.index, error: 'the converter could not be reached' })))
+        : undefined
+      ;({ text: files, images } = attachmentBlock(attachments, previews))
+      forAgents = attachmentBlock(attachments, previews, true).text
       const kept = asked.get(request.message.id)
-      if (kept && transcripts) kept.transcripts = transcripts
+      if (kept) kept.files = files
+    }
+    const shown = forAgents ? { attachments: forAgents } : {}
+    try {
+      const answer = answerOf(await ask(prompt(config, request, states, files), images))
       const parsed = parse(config, answer.text)
       if (!parsed) throw new Error('the answer was not the JSON asked for')
       let wake = parsed.wake
       // a person is never left with nobody
       if (wake.length === 0 && request.message.senderRole !== 'agent') wake = [config.agents[0]!.id]
-      return {
-        wake,
-        reason: parsed.reason,
-        ...(config.reading && parsed.reading ? { reading: parsed.reading } : {}),
-        ...(transcripts ? { transcripts } : {}),
-        ms: Date.now() - started,
-        by: 'model',
-      }
+      return { wake, reason: parsed.reason, ...(config.reading && parsed.reading ? { reading: parsed.reading } : {}), ...shown, ms: Date.now() - started, by: 'model' }
     } catch (e) {
       // no decision is worse than a blunt one: everyone gets it, as without a router
-      return { wake: config.agents.map(a => a.id), reason: `fallback: ${e}`.slice(0, 200), ms: Date.now() - started, by: 'fallback' }
+      return { wake: config.agents.map(a => a.id), reason: `fallback: ${e}`.slice(0, 200), ...shown, ms: Date.now() - started, by: 'fallback' }
     }
   }
 
-  return {
-    /** The decision for a message: made once, however many agents ask. */
-    select(request: SelectRequest): Promise<Decision> {
-      states.set(request.agent.id, { state: request.agent.state, open: request.agent.open, work: request.agent.work })
-      const who = askers.get(request.message.id) ?? new Set<string>()
-      who.add(request.agent.id)
-      askers.set(request.message.id, who)
-      if (askers.size > 2000) askers.delete(askers.keys().next().value!)
-      let decision = decisions.get(request.message.id)
-      if (!decision) {
-        // a moment for the other agents' asks to arrive, so the decision sees what each is doing now
-        decision = new Promise(resolve => setTimeout(resolve, gatherMs)).then(() => decide(request)).then(d => {
-          const { transcripts, ...logged } = d
-          log({
-            message: request.message.id,
-            where: request.message.where,
-            sender: request.message.sender,
-            text: request.message.text.slice(0, 200),
-            ...(request.message.attachments?.length ? { attachments: request.message.attachments.map(a => a.type) } : {}),
-            ...(transcripts ? { transcribed: transcripts.length } : {}),
-            ...logged,
+  /** The decision for a message: made once, however many agents ask. With `mayAskForFiles`, it may ask for them first. */
+  function select(request: SelectRequest, mayAskForFiles: boolean): Promise<Selection> {
+    states.set(request.agent.id, { state: request.agent.state, open: request.agent.open, work: request.agent.work })
+    const id = request.message.id
+    const who = askers.get(id) ?? new Set<string>()
+    who.add(request.agent.id)
+    askers.set(id, who)
+    if (askers.size > 2000) askers.delete(askers.keys().next().value!)
+    // the files that were asked for
+    const handIn = awaiting.get(id)
+    if (handIn && request.message.files) {
+      awaiting.delete(id)
+      handIn(request)
+    }
+    let decision = decisions.get(id)
+    if (!decision) {
+      const needFiles = mayAskForFiles && hasFiles(request.message.attachments) && !request.message.files
+      const ready = needFiles
+        ? new Promise<SelectRequest>(resolve => {
+            awaiting.set(id, resolve)
+            // a harness that never comes back with them: the message is decided on without
+            setTimeout(() => {
+              if (awaiting.get(id) !== resolve) return
+              awaiting.delete(id)
+              resolve(request)
+            }, filesWaitMs)
           })
-          return d
+        : // a moment for the other agents' asks to arrive, so the decision sees what each is doing now
+          new Promise<SelectRequest>(resolve => setTimeout(() => resolve(request), gatherMs))
+      decision = ready.then(decide).then(d => {
+        const { attachments: _shown, ...logged } = d
+        log({
+          message: id,
+          where: request.message.where,
+          sender: request.message.sender,
+          text: request.message.text.slice(0, 200),
+          // what was attached, never what was in it
+          ...(request.message.attachments?.length ? { attachments: request.message.attachments.map(a => ({ name: a.name, type: a.type })) } : {}),
+          ...logged,
         })
-        decisions.set(request.message.id, decision)
-        const { media: _media, ...message } = request.message
-        asked.set(request.message.id, { request: { ...request, message } })
-        if (decisions.size > 2000) decisions.delete(decisions.keys().next().value!)
-        if (asked.size > 2000) asked.delete(asked.keys().next().value!)
-      }
-      return decision
-    },
+        return d
+      })
+      decisions.set(id, decision)
+      const { files: _files, ...message } = request.message
+      asked.set(id, { request: { ...request, message } })
+      if (decisions.size > 2000) decisions.delete(decisions.keys().next().value!)
+      if (asked.size > 2000) asked.delete(asked.keys().next().value!)
+      if (needFiles) return Promise.resolve({ need: 'files' })
+    }
+    return decision
+  }
+
+  return {
+    /** The decision for a message, with the files it was given, if any. */
+    select: (request: SelectRequest) => select(request, false) as Promise<Decision>,
+
+    /** The same, as an agent's harness asks: the first to ask about a message with files is asked for them. */
+    ask: (request: SelectRequest) => select(request, true),
 
     /**
      * An agent passed a message on: it goes to the agent it suggested, if that one has not had
@@ -328,7 +364,7 @@ export function createRouter(config: RouterConfig, ask: Ask = config.decide ? re
       const original = asked.get(request.message)
       if (!next && candidates.length > 1 && original) {
         try {
-          const answer = answerOf(await ask(passPrompt(prompt(config, original.request, states, original.transcripts), entry.reasons, candidates)))
+          const answer = answerOf(await ask(passPrompt(prompt(config, original.request, states, original.files), entry.reasons, candidates)))
           const parsed = parse(config, answer.text)
           next = candidates.find(a => parsed?.wake.includes(a.id))
         } catch {}
