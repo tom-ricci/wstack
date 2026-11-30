@@ -720,6 +720,77 @@ describe('a message handed over during a turn', () => {
   })
 })
 
+describe('a message that names an agent, with a router', () => {
+  const config: RouterConfig = {
+    port: 0, model: 'test',
+    agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }],
+  }
+  const held = {
+    message: { id: 'm1', where: '#general', sender: 'Sam', senderRole: 'admin', addressed: 'someone_else', holders: ['agentA'], text: '@Ada hi' },
+    recent: [], agent: { id: 'agentB', state: 'idle' as const, open: 0 },
+  }
+
+  test('the router is told who has it, never wakes that one again, and may wake no one, even for a person', async () => {
+    const prompts: string[] = []
+    const router = createRouter(config, async text => {
+      prompts.push(text)
+      return '{"wake": ["agentA", "agentC"], "reason": "Cy owns the schema"}'
+    }, 0)
+    expect((await router.select(held)).wake).toEqual(['agentC'])
+    expect(prompts[0]).toContain('addressed to Ada:')
+    expect(prompts[0]).toContain('names Ada, and that agent has it already')
+    const none = createRouter(config, async () => '{"wake": []}', 0)
+    expect((await none.select(held)).wake).toEqual([])
+  })
+
+  test('when the router fails, no one else gets it, as without a router', async () => {
+    const broken = createRouter(config, async () => 'not json', 0)
+    const decision = await broken.select(held)
+    expect(decision.wake).toEqual([])
+    expect(decision.by).toBe('fallback')
+  })
+
+  test('the one it names gets it at once; another gets it only if the router says so', async () => {
+    let answer = '{"wake": ["agentC"]}'
+    const asked: string[] = []
+    const router = createRouter(config, async text => {
+      asked.push(text)
+      return answer
+    }, 0)
+    const w = world(undefined, async r => (await router.select(r)).wake)
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '<@agentA> drop the old table')
+    await w.settle()
+    expect(w.agents.agentA!.got).toHaveLength(1)
+    expect(w.agents.agentA!.got[0]!.meta.also_for_you).toBeUndefined()
+    await new Promise(r => setTimeout(r, 20))
+    await w.settle()
+    expect(asked).toHaveLength(1)
+    expect(w.agents.agentC!.got).toHaveLength(1)
+    expect(w.agents.agentC!.got[0]!.meta).toMatchObject({ addressed: 'someone_else', also_for_you: 'the router woke you too; it is for Ada, who has it' })
+    expect(w.agents.agentC!.got[0]!.meta.passable).toBeUndefined()
+    expect(w.agents.agentB!.got).toHaveLength(0)
+
+    // a fellow agent's mention is not routed
+    w.clock.advance(1000)
+    w.server.post('agentB', GENERAL, '<@agentA> can you check my query?')
+    await w.settle()
+    await new Promise(r => setTimeout(r, 20))
+    expect(asked).toHaveLength(1)
+
+    // no answer from the router: it stays with the one it names
+    answer = 'garbled'
+    w.clock.advance(1000)
+    w.server.post(ADMIN, GENERAL, '<@agentA> and the index too')
+    await w.settle()
+    await new Promise(r => setTimeout(r, 20))
+    w.clock.advance(120_000)
+    await w.tick()
+    expect(w.agents.agentB!.got).toHaveLength(0)
+    expect(w.agents.agentC!.got).toHaveLength(1)
+  })
+})
+
 describe('the router sees what each agent is doing', () => {
   test('what an agent was lately asked travels with its question to the router', async () => {
     const config: RouterConfig = { port: 0, model: 'test', agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }] }

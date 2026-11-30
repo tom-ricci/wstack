@@ -287,7 +287,6 @@ export async function run(scenario: Scenario): Promise<string> {
       if (key === 'chat_id') resolved[key] = channelId(String(value), agent.name)
       else if (key === 'message_id' || key === 'reply_to') resolved[key] = messageId(value)
       else if (key === 'user_id') resolved[key] = userId(String(value))
-      else if (key === 'text' && typeof value === 'string') resolved[key] = mentions(value)
       else resolved[key] = value
     }
     return resolved

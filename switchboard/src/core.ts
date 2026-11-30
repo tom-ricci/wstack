@@ -119,6 +119,8 @@ export class Switchboard {
   private toMe = new Set<string>()
   /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
   private given = new Set<string>()
+  /** Messages that name another agent, which the router woke this agent for as well: whom they name. */
+  private alsoWoken = new Map<string, string>()
   /** How the router read a message that leans on what came before it, for the agents it woke. */
   private readings = new Map<string, string>()
   /** The files on messages the router gave this agent, as the router was shown them. */
@@ -362,6 +364,15 @@ export class Switchboard {
     return 'nobody'
   }
 
+  /** The fellow agents a message names or replies to: they have it already. */
+  holdersOf(msg: Msg): string[] {
+    const agents = new Set(this.config.agents)
+    const ids = msg.mentions.filter(m => agents.has(m.id) && m.id !== msg.authorId).map(m => m.id)
+    const repliedTo = msg.replyToAuthorId ?? (msg.replyToId ? this.store.get(msg.replyToId)?.authorId : undefined)
+    if (repliedTo && agents.has(repliedTo) && repliedTo !== msg.authorId) ids.push(repliedTo)
+    return [...new Set(ids)]
+  }
+
   /**
    * When a message names nobody, who it most likely continues talking to: the agents the same
    * person addressed just before, or the agent that spoke last. Empty when there is no telling.
@@ -486,6 +497,9 @@ export class Switchboard {
     } else if (addressed === 'someone_else' || options.contextOnly) {
       state = addressed === 'you' ? 'queued' : 'context'
       if (state === 'queued') dueAt = now
+      // a person's message for another agent reaches that agent at once; the router is asked
+      // whether anyone else needs it as well. it stays context here unless the router says so
+      if (addressed === 'someone_else' && !options.contextOnly && this.selector && kind !== 'agent' && this.holdersOf(msg).length > 0) routed = true
     } else if (addressed === 'you') {
       state = 'queued'
       dueAt = now
@@ -572,6 +586,7 @@ export class Switchboard {
       const what = r.kind === 'self' ? 'said' : `was asked by ${r.authorName}`
       return `${clock(r.createdAt)} ${what} in ${place(this.store.channel(r.channelId))}: ${excerpt(bodyText(r, name), 160)}`
     })
+    const holders = addressed === 'someone_else' ? this.holdersOf(msg) : []
     const answer = await this.selector!({
       message: {
         id: msg.id,
@@ -579,6 +594,7 @@ export class Switchboard {
         sender: msg.authorName,
         senderRole: roleWord(kind),
         addressed,
+        ...(holders.length > 0 ? { holders } : {}),
         text: excerpt(textOf(msg), 4000),
         ...(msg.attachments.length > 0 ? { attachments: msg.attachments.map(a => ({ name: a.name, type: a.type, size: a.size, url: a.url })) } : {}),
       },
@@ -591,6 +607,18 @@ export class Switchboard {
     const previews = Array.isArray(answer) ? undefined : answer.attachments
     const row = this.store.get(msg.id)
     if (!row) return
+    // it names another agent, which has it: this one reads it too only if the router says so,
+    // and as a message of its own even if it was shown meanwhile as context
+    if (holders.length > 0) {
+      if (!picked.includes(this.selfId) || row.addressed !== 'someone_else' || row.deliveredAt !== null || row.deleted) return
+      const names = holders.map(id => msg.mentions.find(m => m.id === id)?.name ?? (msg.replyToAuthorId === id ? msg.replyToAuthorName : undefined) ?? this.roster.get(id) ?? id)
+      this.alsoWoken.set(msg.id, names.join(', '))
+      if (reading) this.readings.set(msg.id, reading)
+      if (previews) this.previews.set(msg.id, previews)
+      this.store.setState(msg.id, 'queued', this.now())
+      await this.tick()
+      return
+    }
     // shown in the "since" block of another delivery while the router was asked: if the router
     // picked this agent, it is still this agent's to answer, so it goes out as a message of its own
     // (found by the fuzzer: the pick was dropped, the router counted the agent as holding it, and
@@ -839,6 +867,11 @@ export class Switchboard {
     if (reading) {
       meta.router_reading = attr(reading, 300)
       this.readings.delete(row.id)
+    }
+    const also = this.alsoWoken.get(row.id)
+    if (also) {
+      meta.also_for_you = attr(`the router woke you too; it is for ${also}, who has it`, 200)
+      this.alsoWoken.delete(row.id)
     }
     // a message the router gave this agent may be passed on: say so, since the tool for it is easy to miss
     if (this.config.features.pass && this.passer && this.given.has(row.id)) meta.passable = 'yes'

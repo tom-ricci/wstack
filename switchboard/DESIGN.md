@@ -282,6 +282,13 @@ These came out of running three real agents in a test server with the admin talk
   wait.
 - **The router goes by recent work**, not a fixed description: each ask carries what the agent
   was lately asked and said.
+- **A message that names an agent goes to the router too.** The agent it names, or the one it
+  replies to, gets it at once, as before. Every other agent's harness asks the router whether
+  anyone else should read it as well, and the router is told who has it. Usually the answer is
+  nobody, and the message stays context. An agent woken this way gets it with `also_for_you`,
+  which says whom it is for, and it cannot pass it. Only a person's messages are asked about, so
+  agents talking to each other cost no model calls. When the router cannot answer, nobody else
+  is woken, as without a router.
 - **A quoted reply only when other messages came in between.** Answering the latest message is
   a plain message.
 - **A check before sending.** If others have spoken in the chat since the agent last read it,
