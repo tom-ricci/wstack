@@ -10,12 +10,15 @@
  *
  * Each agent's harness asks it over HTTP (POST /select). The first to ask about a message
  * starts the decision; the others, asking about the same message, wait for the same answer, so
- * every agent hears the same thing. The decision is made by a small, fast model.
+ * every agent hears the same thing. The decision is made by a small, fast model: here, through
+ * the `claude` command line, or, given `decide`, by the router service (decide.ts), which holds
+ * the model's login so that whoever runs this needs none.
  *
  *   SWITCHBOARD_ROUTER_CONFIG=/path/router.json bun src/router.ts
  */
 
 import { appendFileSync, readFileSync } from 'fs'
+import { localAsk } from './decide.ts'
 
 export type RouterAgent = {
   id: string
@@ -34,13 +37,40 @@ export type RouterConfig = {
   agents: RouterAgent[]
   /** The model that decides, as the `claude` command line knows it. */
   model: string
+  /**
+   * The router service (decide.ts) that asks the model, when it is not asked from here. Its
+   * answers are checked here all the same: only ids of agents in `agents` are kept.
+   */
+  decide?: string
   /** Where each decision is logged, one JSON object per line. */
   log?: string
 }
 
+/**
+ * A file on a message, as the router is told of it. `url` is where the agent's harness fetches
+ * it from, to send it along as media; it is not sent on.
+ */
+export type AttachmentInfo = { name: string; type: string; size: number; url?: string }
+
+/** A voice memo or an image, sent along so the model can hear or see it. Base64. */
+export type Media = { name: string; type: string; data: string }
+
+/** What speech-to-text made of a voice memo. */
+export type Transcript = { name: string; text: string }
+
 /** What an agent's harness sends when it asks. */
 export type SelectRequest = {
-  message: { id: string; where: string; sender: string; senderRole: string; addressed: string; text: string }
+  message: {
+    id: string
+    where: string
+    sender: string
+    senderRole: string
+    addressed: string
+    text: string
+    attachments?: AttachmentInfo[]
+    /** The voice memos and images among them, within the limits in MEDIA_LIMITS. */
+    media?: Media[]
+  }
   /** The last messages of the chat before this one, oldest first, one line each. */
   recent: string[]
   /**
@@ -50,7 +80,29 @@ export type SelectRequest = {
   agent: { id: string; state: 'working' | 'idle'; open: number; work?: string[] }
 }
 
-export type Decision = { wake: string[]; reason: string; reading?: string; ms: number; by: 'model' | 'fallback' }
+export type Decision = { wake: string[]; reason: string; reading?: string; transcripts?: Transcript[]; ms: number; by: 'model' | 'fallback' }
+
+/** What is sent along to the model, checked by whoever sends and by whoever receives. */
+export const MEDIA_LIMITS = { files: 4, audioBytes: 4 * 1024 * 1024, imageBytes: 5 * 1024 * 1024 }
+
+/** The image types the model takes. */
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/** Whether a file of this type and size may be sent along: a voice memo or an image, within the limits. */
+export function mediaKind(type: string, bytes: number): 'audio' | 'image' | null {
+  const base = type.split(';')[0]!.trim().toLowerCase()
+  if (base.startsWith('audio/') && bytes <= MEDIA_LIMITS.audioBytes) return 'audio'
+  if (IMAGE_TYPES.has(base) && bytes <= MEDIA_LIMITS.imageBytes) return 'image'
+  return null
+}
+
+/** The media that pass the limits, checked again from the bytes themselves. */
+export function checkedMedia(media: Media[] | undefined): Media[] {
+  return (media ?? [])
+    .filter(m => typeof m.name === 'string' && typeof m.type === 'string' && typeof m.data === 'string')
+    .filter(m => mediaKind(m.type, Math.floor((m.data.length * 3) / 4)) !== null)
+    .slice(0, MEDIA_LIMITS.files)
+}
 
 export const DISPATCHER = `
 You are the dispatcher for a chat room shared by people and several AI agents. A new message has arrived that does not name any agent. Decide which agents should be woken to deal with it. You do not answer the message yourself.
@@ -88,7 +140,7 @@ export function passPrompt(base: string, passes: string[], candidates: RouterAge
   ].join('\n')
 }
 
-export function prompt(config: RouterConfig, request: SelectRequest, states: Map<string, AgentState>): string {
+export function prompt(config: RouterConfig, request: SelectRequest, states: Map<string, AgentState>, transcripts?: Transcript[]): string {
   const roster = config.agents.flatMap(a => {
     const s = states.get(a.id)
     const status = s ? `${s.state}${s.open > 0 ? `, ${s.open} messages open` : ''}` : 'status unknown'
@@ -98,6 +150,7 @@ export function prompt(config: RouterConfig, request: SelectRequest, states: Map
     return lines
   })
   const m = request.message
+  const files = m.attachments ?? []
   return [
     'Agents:',
     ...roster,
@@ -107,7 +160,14 @@ export function prompt(config: RouterConfig, request: SelectRequest, states: Map
     '',
     `New message, from ${m.sender} (${m.senderRole}), addressed to ${m.addressed}:`,
     m.text,
+    ...(files.length > 0 ? ['', 'Attached:', ...files.map(f => `- ${f.name} (${f.type}, ${Math.ceil(f.size / 1024)}KB)`)] : []),
+    ...transcriptLines(transcripts),
   ].join('\n')
+}
+
+/** Transcripts, as the model is shown them after the message. */
+export function transcriptLines(transcripts: Transcript[] | undefined): string[] {
+  return (transcripts ?? []).flatMap(t => ['', `Transcript of the voice memo ${t.name}, by speech-to-text:`, t.text])
 }
 
 /** Reads the model's answer, keeping only ids of agents that exist. */
@@ -126,30 +186,50 @@ export function parse(config: RouterConfig, text: string): { wake: string[]; rea
   }
 }
 
-/** Asks the model through the `claude` command line, with no tools and nothing from this machine's settings. */
 export const READING = `
 
 If the new message only makes sense together with what came just before it (for example "Everyone" or "all of you" after a request, "and the other one?", "sorry, I meant X"), add "reading": one sentence saying what the sender is asking for, as a person in the room would understand it. Otherwise leave "reading" out. Answer then with: {"wake": [...], "reason": "...", "reading": "..."}`
 
-async function askModel(config: RouterConfig, text: string): Promise<string> {
-  const proc = Bun.spawn(
-    ['claude', '-p', '--model', config.model, '--system-prompt', DISPATCHER + (config.reading ? READING : ''), '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--output-format', 'json'],
-    { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe', cwd: '/tmp' },
-  )
-  proc.stdin.write(text)
-  proc.stdin.end()
-  const timer = setTimeout(() => proc.kill(), 20_000)
-  const out = await new Response(proc.stdout).text()
-  clearTimeout(timer)
-  const result = (JSON.parse(out) as { result?: string }).result
-  if (typeof result !== 'string') throw new Error('the model gave no result')
-  return result
+/** The model's answer, and what speech-to-text made of the voice memos it was given. */
+export type Answer = { text: string; transcripts?: Transcript[] }
+
+/** Asks the model, here or at the router service. A bare string is the model's answer alone. */
+export type Ask = (text: string, media?: Media[]) => Promise<string | Answer>
+
+const answerOf = (a: string | Answer): Answer => (typeof a === 'string' ? { text: a } : a)
+
+/** Asks the router service (decide.ts), which answers with the agents it picked. */
+export function remoteAsk(config: RouterConfig, fetcher: typeof fetch = fetch): Ask {
+  return async (text, media) => {
+    const response = await fetcher(new URL('/decide', config.decide).href, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt: text, ids: config.agents.map(a => a.id), media: checkedMedia(media) }),
+      // speech-to-text comes first, then the model
+      signal: AbortSignal.timeout(45_000),
+    })
+    if (!response.ok) throw new Error(`the router service answered ${response.status}`)
+    const answer = (await response.json()) as { wake?: unknown; reason?: unknown; reading?: unknown; transcripts?: unknown }
+    const transcripts = Array.isArray(answer.transcripts)
+      ? answer.transcripts.filter((t): t is Transcript => typeof t?.name === 'string' && typeof t?.text === 'string').slice(0, MEDIA_LIMITS.files)
+      : undefined
+    // parsed again where it is used, against the agents this side knows
+    return { text: JSON.stringify({ wake: answer.wake, reason: answer.reason, reading: answer.reading }), transcripts }
+  }
 }
 
-export function createRouter(config: RouterConfig, ask: (text: string) => Promise<string> = text => askModel(config, text), gatherMs = 300) {
+/** What the model is told it is for. */
+export function system(config: Pick<RouterConfig, 'reading'>): string {
+  return DISPATCHER + (config.reading ? READING : '')
+}
+
+export function createRouter(config: RouterConfig, ask: Ask = config.decide ? remoteAsk(config) : localAsk(config), gatherMs = 300) {
   const decisions = new Map<string, Promise<Decision>>()
-  /** The request a decision was made from, kept so a passed message can be decided again. */
-  const asked = new Map<string, SelectRequest>()
+  /**
+   * The request a decision was made from, kept so a passed message can be decided again: without
+   * its media, which are not kept, but with what speech-to-text made of them.
+   */
+  const asked = new Map<string, { request: SelectRequest; transcripts?: Transcript[] }>()
   /** Per message: who has had it, and the reasons of those who passed it. */
   const passes = new Map<string, { had: Set<string>; holding: Set<string>; reasons: string[]; told: boolean }>()
   const handovers = new Map<string, Handover[]>()
@@ -163,12 +243,23 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
   async function decide(request: SelectRequest): Promise<Decision> {
     const started = Date.now()
     try {
-      const parsed = parse(config, await ask(prompt(config, request, states)))
+      const answer = answerOf(await ask(prompt(config, request, states), request.message.media))
+      const transcripts = answer.transcripts?.length ? answer.transcripts : undefined
+      const kept = asked.get(request.message.id)
+      if (kept && transcripts) kept.transcripts = transcripts
+      const parsed = parse(config, answer.text)
       if (!parsed) throw new Error('the answer was not the JSON asked for')
       let wake = parsed.wake
       // a person is never left with nobody
       if (wake.length === 0 && request.message.senderRole !== 'agent') wake = [config.agents[0]!.id]
-      return { wake, reason: parsed.reason, ...(config.reading && parsed.reading ? { reading: parsed.reading } : {}), ms: Date.now() - started, by: 'model' }
+      return {
+        wake,
+        reason: parsed.reason,
+        ...(config.reading && parsed.reading ? { reading: parsed.reading } : {}),
+        ...(transcripts ? { transcripts } : {}),
+        ms: Date.now() - started,
+        by: 'model',
+      }
     } catch (e) {
       // no decision is worse than a blunt one: everyone gets it, as without a router
       return { wake: config.agents.map(a => a.id), reason: `fallback: ${e}`.slice(0, 200), ms: Date.now() - started, by: 'fallback' }
@@ -187,11 +278,21 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
       if (!decision) {
         // a moment for the other agents' asks to arrive, so the decision sees what each is doing now
         decision = new Promise(resolve => setTimeout(resolve, gatherMs)).then(() => decide(request)).then(d => {
-          log({ message: request.message.id, where: request.message.where, sender: request.message.sender, text: request.message.text.slice(0, 200), ...d })
+          const { transcripts, ...logged } = d
+          log({
+            message: request.message.id,
+            where: request.message.where,
+            sender: request.message.sender,
+            text: request.message.text.slice(0, 200),
+            ...(request.message.attachments?.length ? { attachments: request.message.attachments.map(a => a.type) } : {}),
+            ...(transcripts ? { transcribed: transcripts.length } : {}),
+            ...logged,
+          })
           return d
         })
         decisions.set(request.message.id, decision)
-        asked.set(request.message.id, request)
+        const { media: _media, ...message } = request.message
+        asked.set(request.message.id, { request: { ...request, message } })
         if (decisions.size > 2000) decisions.delete(decisions.keys().next().value!)
         if (asked.size > 2000) asked.delete(asked.keys().next().value!)
       }
@@ -227,7 +328,8 @@ export function createRouter(config: RouterConfig, ask: (text: string) => Promis
       const original = asked.get(request.message)
       if (!next && candidates.length > 1 && original) {
         try {
-          const parsed = parse(config, await ask(passPrompt(prompt(config, original, states), entry.reasons, candidates)))
+          const answer = answerOf(await ask(passPrompt(prompt(config, original.request, states, original.transcripts), entry.reasons, candidates)))
+          const parsed = parse(config, answer.text)
           next = candidates.find(a => parsed?.wake.includes(a.id))
         } catch {}
       }

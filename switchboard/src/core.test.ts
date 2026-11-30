@@ -1323,6 +1323,50 @@ describe('the router\'s reading', () => {
   })
 })
 
+describe('voice memos and images', () => {
+  const config: RouterConfig = { port: 0, model: 'test', agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }] }
+  const memo = { id: 'f1', name: 'voice-message.ogg', type: 'audio/ogg', size: 30_000, url: 'https://cdn.example/f1' }
+
+  test('the router is told what is attached; the agents it woke read the transcript with the message, the others never see it', async () => {
+    let seen = ''
+    const router = createRouter(config, async text => {
+      seen = text
+      return { text: '{"wake": ["agentB"], "reason": "deploys"}', transcripts: [{ name: 'voice-message.ogg', text: 'can someone look at the failed deploy' }] }
+    }, 0)
+    const w = world(undefined, async r => router.select(r))
+    await w.start()
+    w.server.post(ADMIN, GENERAL, '', { attachments: [memo] })
+    await w.settle()
+    expect(seen).toContain('Attached:\n- voice-message.ogg (audio/ogg, 30KB)')
+    const got = w.agents.agentB!.got[0]!
+    expect(got.content).toContain('[Transcript of a voice memo from Sam (voice-message.ogg), by speech-to-text, so a word may be off]\ncan someone look at the failed deploy')
+    expect(got.meta.attachments).toBe('voice-message.ogg (audio/ogg, 30KB)')
+    w.server.post(ADMIN, GENERAL, '<@agentA> hi')
+    await w.settle()
+    expect(w.agents.agentA!.got[0]!.content).not.toContain('can someone look')
+  })
+
+  test('a message passed on is decided again with its transcript, though its media are not kept', async () => {
+    const asks: { text: string; media?: number }[] = []
+    const router = createRouter(config, async (text, media) => {
+      asks.push({ text, media: media?.length })
+      return asks.length === 1
+        ? { text: '{"wake": ["agentA"]}', transcripts: [{ name: 'memo.ogg', text: 'the build is red again' }] }
+        : '{"wake": ["agentC"]}'
+    }, 0)
+    const request = {
+      message: { id: 'm1', where: '#general', sender: 'Sam', senderRole: 'admin', addressed: 'nobody', text: '', media: [{ name: 'memo.ogg', type: 'audio/ogg', data: 'AAAA' }] },
+      recent: [], agent: { id: 'agentA', state: 'idle' as const, open: 0 },
+    }
+    const decision = await router.select(request)
+    expect(decision.transcripts).toEqual([{ name: 'memo.ogg', text: 'the build is red again' }])
+    expect(asks[0]!.media).toBe(1)
+    await router.pass({ message: 'm1', agent: 'agentA', reason: 'not mine' })
+    expect(asks[1]!.media).toBeUndefined()
+    expect(asks[1]!.text).toContain('Transcript of the voice memo memo.ogg, by speech-to-text:\nthe build is red again')
+  })
+})
+
 test('a new team gets the setup that tested best: plain history, passing and interrupts on, no burst wait', () => {
   expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false })
   expect(DEFAULT_TIMING.burstMs).toBe(0)

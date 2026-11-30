@@ -6,6 +6,7 @@
 import type { Config } from './config.ts'
 import type { Passer, Selector, Switchboard } from './core.ts'
 import type { Transport } from './types.ts'
+import { MEDIA_LIMITS, mediaKind, type Media, type SelectRequest } from './router.ts'
 
 export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
@@ -192,19 +193,48 @@ export async function callTool(core: Switchboard, name: string, args: Record<str
   }
 }
 
+/**
+ * The voice memos and images on a message, fetched to be sent along to the router, within its
+ * limits. Anything else, or anything that cannot be fetched, is left out.
+ */
+export async function fetchMedia(attachments: NonNullable<SelectRequest['message']['attachments']>, fetcher: typeof fetch = fetch): Promise<Media[]> {
+  const media: Media[] = []
+  for (const a of attachments) {
+    if (media.length >= MEDIA_LIMITS.files) break
+    if (!a.url || !mediaKind(a.type, a.size)) continue
+    try {
+      const response = await fetcher(a.url, { signal: AbortSignal.timeout(10_000) })
+      if (!response.ok) continue
+      const bytes = Buffer.from(await response.arrayBuffer())
+      if (!mediaKind(a.type, bytes.length)) continue
+      media.push({ name: a.name, type: a.type, data: bytes.toString('base64') })
+    } catch {}
+  }
+  return media
+}
+
 /** Asks the shared router, if one is configured. No answer in time means no decision. */
-export function makeSelector(config: Config, log: (line: string) => void): Selector | undefined {
+export function makeSelector(config: Config, log: (line: string) => void, fetcher: typeof fetch = fetch): Selector | undefined {
   return config.router
     ? async request => {
         try {
-          const response = await fetch(new URL('/select', config.router).href, {
+          const attachments = request.message.attachments ?? []
+          const media = await fetchMedia(attachments, fetcher)
+          // where the files are is for fetching them here, not for the router
+          const message = {
+            ...request.message,
+            ...(attachments.length > 0 ? { attachments: attachments.map(({ url: _url, ...a }) => a) } : {}),
+            ...(media.length > 0 ? { media } : {}),
+          }
+          const response = await fetcher(new URL('/select', config.router).href, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-            signal: AbortSignal.timeout(14_000),
+            body: JSON.stringify({ ...request, message }),
+            // a voice memo is transcribed before the model is asked
+            signal: AbortSignal.timeout(media.length > 0 ? 50_000 : 14_000),
           })
-          const decision = (await response.json()) as { wake?: string[]; reading?: string }
-          return Array.isArray(decision.wake) ? { wake: decision.wake, reading: decision.reading } : null
+          const decision = (await response.json()) as { wake?: string[]; reading?: string; transcripts?: { name: string; text: string }[] }
+          return Array.isArray(decision.wake) ? { wake: decision.wake, reading: decision.reading, transcripts: decision.transcripts } : null
         } catch (e) {
           log(`router unreachable: ${e}`)
           return null

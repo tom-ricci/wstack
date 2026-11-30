@@ -239,6 +239,25 @@ must be able to reach, which is simple on one machine and a real question across
 model call per unaddressed message. The agent descriptions it decides by are one line each in
 its configuration.
 
+### The router service, and what it is shown of files
+
+The manager holds the router's state (who asked, who passed, what was handed over), but not the
+model's login. That lives in the router service (`src/decide.ts`), a separate process that
+takes a message written out with the roster of agents, and the ids it may name, and answers
+with the agents to wake. It owns the instructions it gives the model, so it cannot be used to
+ask the model anything else, and it keeps nothing between requests. The manager checks its
+answer again and keeps only ids of agents it knows. Without `decide` in the manager's
+configuration, the manager asks the model itself, the way it used to.
+
+The router is told the names, types and sizes of a message's files. Voice memos and images are
+also sent along: the agent's harness fetches them (it is the only side that can reach Discord),
+within limits on count, size and type that the router service checks again from the bytes. The
+service transcribes voice memos with whisper.cpp and a local model, shows the model the
+transcript after the message, and shows it images with the message. The transcripts come back
+with the decision, and the agents it woke read them with the message, as what the sender said.
+Neither the manager nor the service keeps the files; a message passed on is decided again with
+its transcript only.
+
 ## Added after the live tests
 
 These came out of running three real agents in a test server with the admin talking to them.
