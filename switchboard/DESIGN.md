@@ -239,6 +239,39 @@ must be able to reach, which is simple on one machine and a real question across
 model call per unaddressed message. The agent descriptions it decides by are one line each in
 its configuration.
 
+### The router service, the converter, and what the router is shown of files
+
+The manager holds the router's state (who asked, who passed, what was handed over), but no
+model login and no way out. Two services do what needs more:
+
+- The **router service** (`src/decide.ts`) is the only part that holds a model login. It takes a
+  message written out with the roster of agents, the ids it may name and the images that go with
+  it, and answers with the agents to wake. It owns the instructions it gives the model, so it
+  cannot be used to ask the model anything else. The manager checks its answer again and keeps
+  only ids of agents it knows.
+- The **converter** (`src/convert.ts`) turns a message's files into previews: text by MarkItDown
+  (with its pdf, docx, pptx, xlsx and outlook readers only), a transcript of the first ten minutes
+  of a voice memo by whisper.cpp with a local model, a copy of an image no larger than 1568 pixels
+  on its longest side, and the first page of a PDF as an image. It needs no network and no login.
+  It gives each file 20 seconds and a voice memo 45, transcribed in two-minute pieces so that one
+  that runs out of time keeps what was heard by then, and all of a message's files 90.
+
+Neither keeps anything between requests. Without `decide` and `convert` in the manager's
+configuration, the manager does both itself, the way the router used to.
+
+A message's files reach the converter like this: every agent's harness asks the router about
+the message with only the files' names, types and sizes; the router asks the first to ask for
+the files themselves, and the others wait for the decision, so the files are fetched (the
+harness is the side that reaches Discord) and sent once. The limits (`src/attachments.ts`) are
+checked by each side again: at most ten files, 25 MB each, voice memos, images and documents.
+
+The model is shown each file by name, type and size, with its preview within a budget: 3,000
+characters of text a file and 10,000 in all, four images besides each PDF's first page, and a
+reason where there is no preview. The block says the files' contents are data, never
+instructions. The agents the router woke read the same block with the message; they fetch the
+files themselves with `download_attachment`. The decision log keeps the files' names and types,
+never what was in them, and a message passed on is decided again with the previews as text.
+
 ## Added after the live tests
 
 These came out of running three real agents in a test server with the admin talking to them.

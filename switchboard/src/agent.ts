@@ -6,6 +6,7 @@
 import type { Config } from './config.ts'
 import type { Passer, Selector, Switchboard } from './core.ts'
 import type { Transport } from './types.ts'
+import { FILE_LIMITS, fileKind, unread, type AttachmentInfo, type FileIn } from './attachments.ts'
 
 export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
@@ -192,19 +193,53 @@ export async function callTool(core: Switchboard, name: string, args: Record<str
   }
 }
 
-/** Asks the shared router, if one is configured. No answer in time means no decision. */
-export function makeSelector(config: Config, log: (line: string) => void): Selector | undefined {
+/**
+ * A message's files that the router reads, fetched to be sent to it, within its limits. Anything
+ * else, or anything that cannot be fetched, is left out (the router says so).
+ */
+export async function fetchFiles(attachments: AttachmentInfo[], fetcher: typeof fetch = fetch): Promise<FileIn[]> {
+  const files: FileIn[] = []
+  const skipped = unread(attachments)
+  for (const [index, a] of attachments.slice(0, FILE_LIMITS.files).entries()) {
+    if (!a.url || skipped[index]) continue
+    try {
+      const response = await fetcher(a.url, { signal: AbortSignal.timeout(20_000) })
+      if (!response.ok) continue
+      const bytes = Buffer.from(await response.arrayBuffer())
+      if (!fileKind(a.type, a.name, bytes.length)) continue
+      files.push({ index, name: a.name, type: a.type, data: bytes.toString('base64') })
+    } catch {}
+  }
+  return files
+}
+
+/**
+ * Asks the shared router, if one is configured. No answer in time means no decision. A message
+ * with files is asked about without them; the router asks the first harness to ask for them.
+ */
+export function makeSelector(config: Config, log: (line: string) => void, fetcher: typeof fetch = fetch): Selector | undefined {
   return config.router
     ? async request => {
-        try {
-          const response = await fetch(new URL('/select', config.router).href, {
+        const attachments = request.message.attachments ?? []
+        // where the files are is for fetching them here, not for the router
+        const listed = attachments.length > 0 ? { attachments: attachments.map(({ url: _url, ...a }) => a) } : {}
+        const ask = async (files?: FileIn[]) => {
+          const response = await fetcher(new URL('/select', config.router).href, {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-            signal: AbortSignal.timeout(14_000),
+            body: JSON.stringify({ ...request, message: { ...request.message, ...listed, ...(files ? { files } : {}) } }),
+            // files are converted before the model is asked, or another harness is sending them
+            signal: AbortSignal.timeout(attachments.length > 0 ? 120_000 : 14_000),
           })
-          const decision = (await response.json()) as { wake?: string[]; reading?: string }
-          return Array.isArray(decision.wake) ? { wake: decision.wake, reading: decision.reading } : null
+          if (!response.ok) throw new Error(`the router answered ${response.status}`)
+          return (await response.json()) as { wake?: string[]; reading?: string; attachments?: string; need?: string }
+        }
+        try {
+          let decision = await ask()
+          if (decision.need === 'files') decision = await ask(await fetchFiles(attachments, fetcher))
+          return Array.isArray(decision.wake)
+            ? { wake: decision.wake, reading: decision.reading, ...(typeof decision.attachments === 'string' ? { attachments: decision.attachments } : {}) }
+            : null
         } catch (e) {
           log(`router unreachable: ${e}`)
           return null
