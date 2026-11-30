@@ -258,6 +258,8 @@ if (import.meta.main) {
   Bun.serve({
     port: config.port,
     hostname: config.host ?? '127.0.0.1',
+    // a message's files, when a harness is asked for them: ten of 25 MB, base64
+    maxRequestBodySize: 400 * 1024 * 1024,
     async fetch(request) {
       const url = new URL(request.url)
       try {

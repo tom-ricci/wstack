@@ -20,7 +20,7 @@
  */
 
 import { appendFileSync, readFileSync } from 'fs'
-import { attachmentBlock, FILE_LIMITS, fileKind, type AttachmentInfo, type FileIn, type ImageIn, type Preview } from './attachments.ts'
+import { attachmentBlock, FILE_LIMITS, unread, type AttachmentInfo, type FileIn, type ImageIn, type Preview } from './attachments.ts'
 import { localAsk } from './decide.ts'
 import { convert as convertHere } from './convert.ts'
 
@@ -88,7 +88,7 @@ export type Selection = Decision | { need: 'files' }
 
 /** Whether a message has files the router would read. */
 export function hasFiles(attachments: AttachmentInfo[] | undefined): boolean {
-  return (attachments ?? []).slice(0, FILE_LIMITS.files).some(a => fileKind(a.type, a.name, a.size) !== null)
+  return unread(attachments ?? []).some(reason => reason === null)
 }
 
 export const DISPATCHER = `

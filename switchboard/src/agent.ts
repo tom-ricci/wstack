@@ -6,7 +6,7 @@
 import type { Config } from './config.ts'
 import type { Passer, Selector, Switchboard } from './core.ts'
 import type { Transport } from './types.ts'
-import { FILE_LIMITS, fileKind, type AttachmentInfo, type FileIn } from './attachments.ts'
+import { FILE_LIMITS, fileKind, unread, type AttachmentInfo, type FileIn } from './attachments.ts'
 
 export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
@@ -199,8 +199,9 @@ export async function callTool(core: Switchboard, name: string, args: Record<str
  */
 export async function fetchFiles(attachments: AttachmentInfo[], fetcher: typeof fetch = fetch): Promise<FileIn[]> {
   const files: FileIn[] = []
+  const skipped = unread(attachments)
   for (const [index, a] of attachments.slice(0, FILE_LIMITS.files).entries()) {
-    if (!a.url || !fileKind(a.type, a.name, a.size)) continue
+    if (!a.url || skipped[index]) continue
     try {
       const response = await fetcher(a.url, { signal: AbortSignal.timeout(20_000) })
       if (!response.ok) continue
@@ -230,6 +231,7 @@ export function makeSelector(config: Config, log: (line: string) => void, fetche
             // files are converted before the model is asked, or another harness is sending them
             signal: AbortSignal.timeout(attachments.length > 0 ? 120_000 : 14_000),
           })
+          if (!response.ok) throw new Error(`the router answered ${response.status}`)
           return (await response.json()) as { wake?: string[]; reading?: string; attachments?: string; need?: string }
         }
         try {

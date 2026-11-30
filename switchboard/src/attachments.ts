@@ -14,8 +14,9 @@
 export const FILE_LIMITS = {
   /** Files per message that are looked at; the rest are only listed. */
   files: 10,
-  /** Largest file fetched and converted. */
+  /** Largest file fetched and converted, and the most of a message's files together. */
   bytes: 25 * 1024 * 1024,
+  messageBytes: 50 * 1024 * 1024,
   /** Text shown of one file, and of all of a message's files together. */
   previewChars: 3000,
   totalChars: 10_000,
@@ -116,12 +117,30 @@ export function extensionOf(type: string, name: string): string {
   return DOCUMENTS[t] ?? name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 8) ?? 'bin'
 }
 
+/**
+ * Why each of a message's files is not read, or null for the ones that are: of a kind that is
+ * read, among the first ten, and within the size of a file and of the message's files together.
+ */
+export function unread(attachments: AttachmentInfo[]): (string | null)[] {
+  let total = 0
+  return attachments.map((a, i) => {
+    if (a.size > FILE_LIMITS.bytes) return 'too large'
+    if (!fileKind(a.type, a.name, a.size)) return 'not a kind that is read'
+    if (i >= FILE_LIMITS.files) return `only the first ${FILE_LIMITS.files} files are read`
+    if (total + a.size > FILE_LIMITS.messageBytes) return `the message's files are over ${FILE_LIMITS.messageBytes / 1024 / 1024} MB together`
+    total += a.size
+    return null
+  })
+}
+
 /** The files the converter takes: of a kind it reads, within the limits, checked from the bytes. */
 export function checkedFiles(files: FileIn[] | undefined): FileIn[] {
+  let total = 0
   return (files ?? [])
     .filter(f => Number.isInteger(f?.index) && typeof f?.name === 'string' && typeof f?.type === 'string' && typeof f?.data === 'string')
     .filter(f => fileKind(f.type, f.name, Math.floor((f.data.length * 3) / 4)) !== null)
     .slice(0, FILE_LIMITS.files)
+    .filter(f => (total += Math.floor((f.data.length * 3) / 4)) <= FILE_LIMITS.messageBytes)
 }
 
 /** The images the model takes, checked from the bytes. */
@@ -148,13 +167,13 @@ export function attachmentBlock(attachments: AttachmentInfo[], previews: Preview
   const images: ImageIn[] = []
   let chars = 0
   let pictures = 0
+  const skipped = unread(attachments)
   attachments.forEach((a, i) => {
     const kind = fileKind(a.type, a.name, a.size)
-    const preview = i < FILE_LIMITS.files ? previews?.find(p => p.index === i) : undefined
+    const preview = skipped[i] ? undefined : previews?.find(p => p.index === i)
     const facts = [typeOf(a.type, a.name) || 'unknown type', kb(a.size), ...(preview?.seconds ? [clock(preview.seconds)] : [])]
     const head = `[${i + 1}] ${a.name} (${facts.join(', ')})`
-    if (!kind) return lines.push(`${head}: no preview: ${a.size > FILE_LIMITS.bytes ? 'too large' : 'not a kind that is read'}`)
-    if (i >= FILE_LIMITS.files) return lines.push(`${head}: no preview: only the first ${FILE_LIMITS.files} files are read`)
+    if (!kind || skipped[i]) return lines.push(`${head}: no preview: ${skipped[i]}`)
     if (!preview) return lines.push(`${head}: preview unavailable: the file could not be fetched`)
     if (preview.error) return lines.push(`${head}: preview unavailable: ${preview.error}`)
     // an image shown to the model, by its place among the images

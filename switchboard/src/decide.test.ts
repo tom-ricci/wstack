@@ -3,7 +3,7 @@ import { rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { fetchFiles, makeSelector } from './agent.ts'
-import { attachmentBlock, checkedFiles, checkedImages, FILE_LIMITS, fileKind } from './attachments.ts'
+import { attachmentBlock, checkedFiles, checkedImages, FILE_LIMITS, fileKind, unread } from './attachments.ts'
 import type { Config } from './config.ts'
 import { convert, convertFile } from './convert.ts'
 import { decide } from './decide.ts'
@@ -22,6 +22,13 @@ describe('which files are read', () => {
     expect(fileKind('application/octet-stream', 'mail.msg', 1000)).toBe('document')
     expect(fileKind('application/x-msdownload', 'setup.exe', 1000)).toBeNull()
     expect(fileKind('application/pdf', 'a.pdf', FILE_LIMITS.bytes + 1)).toBeNull()
+  })
+
+  test('50 MB of a message\'s files together, and the rest are listed with the reason', () => {
+    const attachments = Array.from({ length: 3 }, (_, i) => ({ name: `scan${i}.pdf`, type: 'application/pdf', size: 20 * MB }))
+    expect(unread(attachments)).toEqual([null, null, "the message's files are over 50 MB together"])
+    expect(attachmentBlock(attachments, []).text).toContain("[3] scan2.pdf (application/pdf, 20480 KB): no preview: the message's files are over 50 MB together")
+    expect(checkedFiles(attachments.map((a, index) => ({ index, name: a.name, type: a.type, data: b64(20 * MB) }))).map(f => f.index)).toEqual([0, 1])
   })
 
   test('checked again from the bytes, whatever the sender said of them', () => {
