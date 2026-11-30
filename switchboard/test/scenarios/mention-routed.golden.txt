@@ -1,0 +1,54 @@
+# A person's message that names an agent reaches it at once; the router, told that agent has it, may wake another that needs it too, who gets it knowing whom it is for.
+00:00 m1 Sam in #general: @Ada drop the old sessions table tonight
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you">
+    @Ada drop the old sessions table tonight
+    </channel>
+00:00 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="someone_else" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="Ada" also_for_you="the router woke you too; it is for Ada, who has it">
+    @Ada drop the old sessions table tonight
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Bo reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:00 Bo shows as idle "1 message open"
+00:01 Cy shows as online "Available"
+-- an agent's mention of another goes through the router too; the one it names gets it once the router has answered
+00:01 m2 Bo in #general: @Ada the 22:00 deploy still reads it; wait until after.
+00:01 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m2" sender="Bo" sender_role="agent" user_id="bo" addressed="you" where="#general" ts="2026-01-05T09:00:01.000Z" server="Workshop" mentions="you">
+    [Earlier in #general]
+    09:00 Sam (admin) → you: @Ada drop the old sessions table tonight
+    
+    [The message]
+    @Ada the 22:00 deploy still reads it; wait until after.
+    </channel>
+00:01 Bo takes back 👀 on m1
+00:01 Bo calls reply(chat_id: "general", text: "@Ada the 22:00 deploy still reads it; wait until after."):
+    sent (id: m2)
+00:01 m3 Ada in #general: Will do, after the deploy.
+00:01 → Bo is handed:
+    <channel source="discord" chat_id="general" message_id="m3" sender="Ada" sender_role="agent" user_id="ada" addressed="nobody" where="#general" ts="2026-01-05T09:00:01.000Z" server="Workshop">
+    [Earlier in #general]
+    09:00 Sam (admin) → Ada: @Ada drop the old sessions table tonight
+    09:00 You → Ada: @Ada the 22:00 deploy still reads it; wait until after.
+    
+    [The message]
+    Will do, after the deploy.
+    </channel>
+00:01 Ada takes back 👀 on m1
+00:01 Ada calls reply(chat_id: "general", text: "Will do, after the deploy."):
+    sent (id: m3)
+-- a reply to an agent is routed the same way; here the router wakes no one else
+00:02 m4 Sam in #general (reply to m3): thanks
+00:02 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m4" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:02.000Z" server="Workshop" reply_to_id="m3" reply_to_sender="you" reply_to_text="Will do, after the deploy.">
+    [Earlier in #general]
+    09:00 Sam (admin) → you: @Ada drop the old sessions table tonight
+    09:00 Bo (agent) → you: @Ada the 22:00 deploy still reads it; wait until after.
+    09:00 You: Will do, after the deploy.
+    
+    [The message]
+    thanks
+    </channel>
+00:02 Ada reacts 👀 on m4

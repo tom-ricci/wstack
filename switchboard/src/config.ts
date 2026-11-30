@@ -16,7 +16,11 @@ export type Timing = {
   staggerMs: number
   /** How long a message from a person may sit without an outcome before the agent is reminded. */
   nudgeAfterMs: number
-  /** After this many agent messages in a row with no person speaking, unaddressed agent messages become context only. */
+  /**
+   * The backstop for agents talking in circles (the router is the first line: it tells them when it
+   * sees a loop). After this many agent messages in a row in a chat with no person speaking, nothing
+   * more from agents wakes anyone there, mentions included, until a person speaks.
+   */
   maxAgentRun: number
   /** Most messages fetched per channel when catching up after downtime. */
   catchUpLimit: number
@@ -124,7 +128,7 @@ export type Config = {
 export const DEFAULT_TIMING: Timing = {
   staggerMs: 8_000,
   nudgeAfterMs: 5 * 60_000,
-  maxAgentRun: 40,
+  maxAgentRun: 100,
   catchUpLimit: 300,
   contextLimit: 15,
   digestMs: 3 * 60_000,

@@ -8,5 +8,6 @@ steps:
   - wait: 1
   - call: { agent: Ada, tool: pass, args: { chat_id: general, message_id: m1, reason: "a design question", suggest: Bo } }
   - wait: 1
+  - wake: []   # for Bo's answer: an agent's message goes through the router too
   - call: { agent: Bo, tool: reply, args: { chat_id: general, text: "Blue, to match the header." } }
   - wait: 1

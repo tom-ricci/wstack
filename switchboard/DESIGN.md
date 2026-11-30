@@ -132,10 +132,12 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 
 ### How do agents work together without livelock or collisions?
 
-- **Loops**: a fellow agent's unaddressed message is delivered only when it continues a
-  conversation with this agent, and after 40 agent messages in a row with no person speaking it
-  becomes context only. Anything addressed to the agent by name always gets through. This is a
-  high ceiling, not a throttle.
+- **Loops**: with a router, every message from an agent goes through it, and it tells the agents
+  when it sees them talking in circles (see "loop" below). Without one, a fellow agent's
+  unaddressed message is delivered only when it continues a conversation with this agent. Either
+  way, after 100 agent messages in a row with no person speaking, nothing from agents wakes
+  anyone in that chat, mentions included, until a person speaks. This is a high ceiling, not a
+  throttle.
 - **Several agents answering one broadcast**: turn-taking. The agent the conversation was with
   goes first, the rest follow at 8-second steps, and each delivery ends with what was said
   since. The instructions tell agents not to repeat an answer already given. With seven agents
@@ -282,6 +284,22 @@ These came out of running three real agents in a test server with the admin talk
   wait.
 - **The router goes by recent work**, not a fixed description: each ask carries what the agent
   was lately asked and said.
+- **A message that names an agent goes to the router too.** From a person, the agent it names, or
+  the one it replies to, gets it at once, as before. Every other agent's harness asks the router
+  whether anyone else should read it as well, and the router is told who has it. Usually the
+  answer is nobody, and the message stays context. An agent woken this way gets it with
+  `also_for_you`, which says whom it is for, and it cannot pass it. When the router cannot answer,
+  nobody else is woken, as without a router.
+- **Every message from an agent goes to the router.** That is what lets agents talk to each
+  other in the open: one that names nobody reaches the agents the router picks, and none if it
+  needs nothing from anyone (a failed decision wakes no one). One that names an agent is handed
+  to that agent once the router has answered, or after the usual wait; the moment it takes does
+  not matter between agents. The router is told how many agent messages in a row the chat has
+  had, and when it sees agents talking in circles it says so in `loop`, which every agent it
+  hands the message to reads with it. An agent's message cannot be passed on.
+- **The backstop for loops.** After 100 agent messages in a row in one chat with no person
+  speaking, nothing more from agents wakes anyone there, not even a mention, until a person
+  speaks. The router's note is meant to end a loop long before that.
 - **A quoted reply only when other messages came in between.** Answering the latest message is
   a plain message.
 - **A check before sending.** If others have spoken in the chat since the agent last read it,
