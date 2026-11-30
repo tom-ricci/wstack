@@ -288,7 +288,8 @@ These came out of running three real agents in a test server with the admin talk
   the send is held once and the agent is shown them. Two agents woken together otherwise kept
   answering a state the other had already left.
 - **Permission prompts** are one card with the command in a code block, and can be answered
-  with a note for the agent through a small form.
+  with a note for the agent through a small form. One button denies with the admin's usual
+  note, asking for the command in simpler parts.
 - **Knowing the session's state.** The harness asks Claude Code itself (`claude agents --json`)
   whether its session is busy, idle, or waiting at its terminal and for what. Hooks and a
   sign-of-life watchdog are the fallback.
