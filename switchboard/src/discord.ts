@@ -462,7 +462,7 @@ export class DiscordTransport implements Transport {
         new ActionRowBuilder<ButtonBuilder>().addComponents(
           new ButtonBuilder().setCustomId(`perm:allow:${request.requestId}`).setLabel('Allow').setStyle(ButtonStyle.Success),
           new ButtonBuilder().setCustomId(`perm:deny:${request.requestId}`).setLabel('Deny').setStyle(ButtonStyle.Danger),
-          new ButtonBuilder().setCustomId(`perm:split:${request.requestId}`).setLabel('Deny: split it up').setStyle(ButtonStyle.Danger),
+          new ButtonBuilder().setCustomId(`perm:split:${request.requestId}`).setLabel('Deny: too complex').setStyle(ButtonStyle.Danger),
           new ButtonBuilder().setCustomId(`perm:note:${request.requestId}`).setLabel('Answer with a note…').setStyle(ButtonStyle.Secondary),
         ),
       )
