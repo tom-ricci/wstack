@@ -113,6 +113,8 @@ export class Switchboard {
   private goneEarly = new Set<string>()
   /** When start() began. */
   private startedAt = 0
+  /** Since when the agent is parked for a deploy: its session has ended, and messages wait. */
+  private parkedAt: number | null = null
   /** Messages being recorded right now. */
   private inFlight = new Map<string, Promise<void>>()
   /** Last pieces that stand for a piece said to this agent. */
@@ -861,6 +863,8 @@ export class Switchboard {
       const msg = { id: row.id, channelId: row.channelId, authorId: row.authorId, authorName: row.authorName, content: row.content, createdAt: row.createdAt, mentions: [], attachments: JSON.parse(row.attachments) } as unknown as Msg
       void this.route(msg, channel, row.kind, row.addressed).catch(e => this.log(`router: ${e}`))
     }
+    // parked: the router still says whom a message is for, but nothing is handed over
+    if (this.parkedAt !== null) return this.parkedTick(now)
     await this.passSilent(now)
     for (const row of this.store.due(now)) {
       // shown meanwhile as context of another delivery
@@ -957,6 +961,7 @@ export class Switchboard {
     const needsOutcome = row.kind === 'admin' || row.kind === 'member' || row.addressed === 'you'
     if (!needsOutcome) this.store.resolve(row.id, 'no_reply_needed', now)
     else if (row.kind !== 'agent') {
+      if (this.parkedIds().includes(row.id)) await this.signal(row, this.config.reactions.parked, false)
       await this.signal(row, this.config.reactions.seen, true)
       void this.transport.typing(row.channelId).catch(() => {})
     }
@@ -1218,6 +1223,48 @@ export class Switchboard {
     }
     const at = Math.max(known?.at ?? 0, this.lastActivity)
     return { state: now - at < ASSUMED_WORK_MS ? 'working' : 'idle', at, hook: false } as Session
+  }
+
+  /**
+   * Parks the agent for a deploy: its session has ended after writing its handoff. Nothing is
+   * handed over any more. Messages for it wait in the record, marked 💤 so their senders know, and
+   * the session that starts after the restart gets them.
+   */
+  async park(): Promise<void> {
+    if (this.parkedAt !== null) return
+    this.parkedAt = this.now()
+    this.log('parked for a deploy')
+    await this.parkedTick(this.parkedAt)
+  }
+
+  isParked(): boolean {
+    return this.parkedAt !== null
+  }
+
+  private parkedIds(): string[] {
+    try {
+      return JSON.parse(this.store.getFact('parked_ids') ?? '[]') as string[]
+    } catch {
+      return []
+    }
+  }
+
+  private async parkedTick(now: number): Promise<void> {
+    const marked = new Set(this.parkedIds())
+    const waiting = this.store.due(now).filter(r => !marked.has(r.id) && r.kind !== 'agent' && r.kind !== 'self')
+    for (const row of waiting) {
+      marked.add(row.id)
+      await this.signal(row, this.config.reactions.parked, true)
+    }
+    if (waiting.length > 0) this.store.setFact('parked_ids', JSON.stringify([...marked].slice(-500)))
+    const value = 'idle|Parked for a deploy: back soon'
+    if (value === this.presence.value) return
+    this.presence = { value, at: now }
+    try {
+      await this.transport.setPresence({ status: 'idle', text: 'Parked for a deploy: back soon' })
+    } catch (e) {
+      this.log(`presence failed: ${e}`)
+    }
   }
 
   private async showPresence(now: number): Promise<void> {

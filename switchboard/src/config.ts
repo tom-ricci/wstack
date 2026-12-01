@@ -94,6 +94,8 @@ export type Reactions = {
   done: string
   /** The agent read it and has nothing to add. */
   noted: string
+  /** Waiting for the agent to come back from a deploy: it is parked, and gets it after. */
+  parked: string
 }
 
 export type Config = {
@@ -143,7 +145,7 @@ export const DEFAULT_TIMING: Timing = {
 
 export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false }
 
-export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍' }
+export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍', parked: '💤' }
 
 function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, 'utf8'))

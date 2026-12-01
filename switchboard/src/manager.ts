@@ -18,7 +18,7 @@
  *   SWITCHBOARD_MANAGER_CONFIG=/path/manager.json bun src/manager.ts [--start-all]
  */
 
-import { appendFileSync, readFileSync } from 'fs'
+import { appendFileSync, chmodSync, readFileSync, rmSync } from 'fs'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from './router.ts'
 
 export type ManagedAgent = RouterAgent & {
@@ -43,9 +43,27 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
   agents: ManagedAgent[]
   /** Most fresh starts of one agent per hour, so one bad message cannot restart it forever. */
   maxFreshStartsPerHour?: number
+  /** A unix socket for admin orders without the secret: on a host, only root opens it. */
+  adminSocket?: string
 }
 
 export type Report = { agent: string; event: 'failed' | 'waiting' | 'started'; error?: string }
+
+/** Agents to get ready for a deploy: ids or names, or all of them. */
+export type PrepareRequest = { agents: string[] | 'all'; reason?: string; notes?: string }
+
+type Prepare = {
+  id: string
+  agents: ManagedAgent[]
+  reason?: string
+  notes?: string
+  at: number
+  /** Agents whose harness says they are parked, and whether their handoff was written. */
+  ready: Map<string, { written: boolean; at: number }>
+}
+
+/** An order a prepare older than this is dropped: a deploy that never released is long over. */
+const PREPARE_TTL_MS = 2 * 60 * 60_000
 
 /** Starts and stops agent sessions. Today in tmux; a container runtime would be another of these. */
 export interface Runner {
@@ -154,6 +172,30 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
   const freshStarts = new Map<string, number[]>()
   const last = new Map<string, Report & { at: number }>()
   const restarting = new Set<string>()
+  const prepares = new Map<string, Prepare>()
+  let releasedAt = 0
+  let lastPrepareId = ''
+
+  function find(name: string): ManagedAgent | undefined {
+    const n = name.trim().toLowerCase()
+    return config.agents.find(a => a.id === name || a.name.toLowerCase() === n)
+  }
+
+  function prepareStatus(p: Prepare) {
+    const names = (list: ManagedAgent[]) => list.map(a => a.name)
+    return {
+      id: p.id,
+      reason: p.reason,
+      ready: names(p.agents.filter(a => p.ready.has(a.id))),
+      waiting: names(p.agents.filter(a => !p.ready.has(a.id))),
+      // ready, but its handoff was not written in time: its next session is told it may be stale
+      unwritten: names(p.agents.filter(a => p.ready.get(a.id)?.written === false)),
+    }
+  }
+
+  function expire(now: number): void {
+    for (const [id, p] of prepares) if (now - p.at > PREPARE_TTL_MS) prepares.delete(id)
+  }
 
   async function freshStart(agent: ManagedAgent, reason: string): Promise<void> {
     if (restarting.has(agent.id)) return
@@ -190,6 +232,67 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
         void freshStart(agent, 'a message was refused by the model').catch(e => log({ agent: agent.name, error: String(e) }))
         return { action: 'fresh start' }
       }
+      return { action: 'noted' }
+    },
+
+    /**
+     * A deploy is coming for these agents: each one's harness picks the order up on its next
+     * poll, has the agent write a handoff, parks it, and says it is ready.
+     */
+    prepare(request: PrepareRequest): ReturnType<typeof prepareStatus> & { agents: string[]; unknown: string[] } {
+      const now = Date.now()
+      expire(now)
+      const asked = request.agents === 'all' ? config.agents.map(a => a.id) : request.agents
+      const agents: ManagedAgent[] = []
+      const unknown: string[] = []
+      for (const name of asked) {
+        const agent = find(name)
+        if (!agent) unknown.push(name)
+        else if (!agents.includes(agent)) agents.push(agent)
+      }
+      let id = `p-${new Date(now).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}`
+      if (id <= lastPrepareId) id = `${lastPrepareId.split('.')[0]}.${Number(lastPrepareId.split('.')[1] ?? 1) + 1}`
+      lastPrepareId = id
+      const p: Prepare = { id, agents, reason: request.reason, notes: request.notes, at: now, ready: new Map() }
+      if (agents.length > 0) prepares.set(id, p)
+      log({ action: 'prepare', id, agents: agents.map(a => a.name), unknown, reason: request.reason })
+      return { ...prepareStatus(p), agents: agents.map(a => a.name), unknown }
+    },
+
+    prepareStatus(id: string): ReturnType<typeof prepareStatus> | null {
+      const p = prepares.get(id)
+      return p ? prepareStatus(p) : null
+    },
+
+    /**
+     * The deploy is over (done, failed, or it left these agents alone after all): every parked
+     * agent starts again from its handoff, and no prepare is handed out any more.
+     */
+    release(): { action: string; released: string[] } {
+      releasedAt = Date.now()
+      const released = [...new Set([...prepares.values()].flatMap(p => p.agents.filter(a => p.ready.has(a.id)).map(a => a.name)))]
+      prepares.clear()
+      log({ action: 'release', released })
+      return { action: 'released', released }
+    },
+
+    /** What an agent's harness polls for: a deploy to get ready for, and when parked agents were last released. */
+    orders(agentId: string): { prepare: { id: string; reason?: string; notes?: string; others: string[] } | null; releasedAt: number } {
+      expire(Date.now())
+      const open = [...prepares.values()].filter(p => p.agents.some(a => a.id === agentId) && !p.ready.has(agentId)).at(-1)
+      return {
+        prepare: open ? { id: open.id, reason: open.reason, notes: open.notes, others: open.agents.filter(a => a.id !== agentId).map(a => a.name) } : null,
+        releasedAt,
+      }
+    },
+
+    /** An agent's harness says it has handed off and parked. */
+    ready(report: { agent: string; id: string; written: boolean }): { action: string } {
+      const p = prepares.get(report.id)
+      const agent = config.agents.find(a => a.id === report.agent)
+      if (!p || !agent || !p.agents.includes(agent)) return { action: 'unknown prepare' }
+      p.ready.set(agent.id, { written: report.written, at: Date.now() })
+      log({ agent: agent.name, action: 'ready', id: p.id, written: report.written })
       return { action: 'noted' }
     },
 
@@ -255,6 +358,24 @@ if (import.meta.main) {
     console.error(`switchboard manager: ${line}`)
     if (logFile) appendFileSync(logFile, line + '\n')
   })
+  /** The orders only an admin gives: stopping and starting agents, and deploys. */
+  async function admin(request: Request, url: URL): Promise<Response | null> {
+    if (request.method === 'POST' && url.pathname === '/restart') return Response.json(await manager.restart(((await request.json()) as { agent: string }).agent))
+    if (request.method === 'POST' && url.pathname === '/stop-all') return Response.json(await manager.stopAll())
+    if (request.method === 'POST' && url.pathname === '/start-all') {
+      await manager.startAllAgain()
+      return Response.json({ action: 'started' })
+    }
+    if (request.method === 'POST' && url.pathname === '/prepare') return Response.json(manager.prepare((await request.json()) as PrepareRequest))
+    const status = /^\/prepare\/([\w.-]+)$/.exec(url.pathname)
+    if (request.method === 'GET' && status) {
+      const found = manager.prepareStatus(status[1]!)
+      return found ? Response.json(found) : Response.json({ error: 'no such prepare (released, or never made)' }, { status: 404 })
+    }
+    if (request.method === 'POST' && url.pathname === '/release') return Response.json(manager.release())
+    return null
+  }
+  const ADMIN_PATHS = /^\/(restart|stop-all|start-all|prepare|release)(\/|$)/
   Bun.serve({
     port: config.port,
     hostname: config.host ?? '127.0.0.1',
@@ -266,14 +387,14 @@ if (import.meta.main) {
         if (request.method === 'POST' && url.pathname === '/select') return Response.json(await manager.select((await request.json()) as SelectRequest))
         if (request.method === 'POST' && url.pathname === '/pass') return Response.json(await manager.pass((await request.json()) as PassRequest))
         if (url.pathname === '/handovers') return Response.json(manager.handovers(url.searchParams.get('agent') ?? ''))
+        if (url.pathname === '/orders') return Response.json(manager.orders(url.searchParams.get('agent') ?? ''))
+        if (request.method === 'POST' && url.pathname === '/ready') return Response.json(manager.ready((await request.json()) as { agent: string; id: string; written: boolean }))
         if (request.method === 'POST' && url.pathname === '/report') return Response.json(await manager.report((await request.json()) as Report))
         if (url.pathname === '/status') return Response.json(await manager.status())
-        if (request.method === 'POST' && (url.pathname === '/restart' || url.pathname === '/stop-all' || url.pathname === '/start-all')) {
+        if (ADMIN_PATHS.test(url.pathname)) {
           if (!adminSecret || request.headers.get('x-switchboard-admin') !== adminSecret) return new Response('forbidden', { status: 403 })
-          if (url.pathname === '/restart') return Response.json(await manager.restart(((await request.json()) as { agent: string }).agent))
-          if (url.pathname === '/stop-all') return Response.json(await manager.stopAll())
-          await manager.startAllAgain()
-          return Response.json({ action: 'started' })
+          const answer = await admin(request, url)
+          if (answer) return answer
         }
       } catch (e) {
         return Response.json({ error: String(e) }, { status: 400 })
@@ -281,6 +402,24 @@ if (import.meta.main) {
       return new Response('switchboard manager', { status: url.pathname === '/' ? 200 : 404 })
     },
   })
+  // the admin socket: whoever can open it is an admin (on a host, root), so it needs no secret.
+  // agents never see it
+  if (config.adminSocket) {
+    rmSync(config.adminSocket, { force: true })
+    Bun.serve({
+      unix: config.adminSocket,
+      async fetch(request) {
+        const url = new URL(request.url)
+        try {
+          if (url.pathname === '/status') return Response.json(await manager.status())
+          return (await admin(request, url)) ?? new Response('not found', { status: 404 })
+        } catch (e) {
+          return Response.json({ error: String(e) }, { status: 400 })
+        }
+      },
+    })
+    chmodSync(config.adminSocket, 0o600)
+  }
   console.error(`switchboard manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
   if (process.argv.includes('--start-all')) await manager.startAll()
 }

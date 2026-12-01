@@ -53,6 +53,10 @@ Tools: `reply`, `mark`, `status`, `fetch_messages` (paged), `search_messages` (o
 record), `react`, `edit_message`, `download_attachment`, `create_thread`, `create_forum_post`,
 `open_dm`.
 
+Deploys can wait for the agents: `bun src/prepare.ts --socket <admin socket> prepare (--all |
+AGENT...) --reason … --notes-file …` has each agent write a handoff and park, and returns once all
+are ready; `… release` lets parked agents go on. See DESIGN.md, "Deploys that wait for the agents".
+
 ## Setting it up
 
 Requirements: [Bun](https://bun.sh), Claude Code with channels, and a Discord bot per agent with
