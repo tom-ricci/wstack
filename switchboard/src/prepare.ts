@@ -6,14 +6,18 @@
  *   bun src/prepare.ts --socket /run/switchboard-admin/admin.sock prepare (--all | AGENT...)
  *       [--reason TEXT] [--notes-file FILE] [--timeout SECONDS]
  *   bun src/prepare.ts --socket ... release
+ *   bun src/prepare.ts announce --notes-file FILE [--reason TEXT] [--webhook-file FILE]
  *
  * AGENT is an agent's bot id or name. prepare exits 0 once every agent is ready, and 3 when the
  * timeout (1260 s: an agent gets ten minutes, then its turn is stopped and it gets ten more)
  * passed first: the deploy decides what to do then. release lets parked agents go
  * on (each starts again from its handoff); run it after the deploy, whatever happened.
+ * announce posts a deploy's patch notes for people, to the Discord webhook whose URL is in the
+ * webhook file (announce.ts). Without one it does nothing; it never fails a deploy.
  */
 
-import { readFileSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
+import { announce } from './announce.ts'
 
 type Status = { id: string; ready: string[]; waiting: string[]; unwritten: string[]; unknown?: string[]; agents?: string[] }
 
@@ -27,6 +31,7 @@ function take(flag: string): string | undefined {
 const socket = take('--socket') ?? '/run/switchboard-admin/admin.sock'
 const reason = take('--reason')
 const notesFile = take('--notes-file')
+const webhookFile = take('--webhook-file')
 const timeout = Number(take('--timeout') ?? 1260)
 const all = args.includes('--all')
 const [command, ...agents] = args.filter(a => a !== '--all')
@@ -48,8 +53,22 @@ if (command === 'release') {
   process.exit(0)
 }
 
+if (command === 'announce') {
+  const notes = notesFile ? readFileSync(notesFile, 'utf8') : ''
+  const webhook = webhookFile && existsSync(webhookFile) ? readFileSync(webhookFile, 'utf8').trim() : ''
+  if (!notes.trim()) say('no patch notes to post')
+  else if (!webhook) say('no webhook for patch notes is set up; not posted')
+  else {
+    const result = await announce(notes, { webhook, reason })
+    const messages = (n: number) => `${n} message${n === 1 ? '' : 's'}`
+    if (!result.error) say(`patch notes posted (${messages(result.posted)})`)
+    else say(`${result.posted ? `patch notes cut short after ${messages(result.posted)}` : 'patch notes not posted'}: ${result.error}`)
+  }
+  process.exit(0)
+}
+
 if (command !== 'prepare' || (!all && agents.length === 0)) {
-  console.error('usage: prepare.ts [--socket PATH] prepare (--all | AGENT...) [--reason TEXT] [--notes-file FILE] [--timeout SECONDS] | release')
+  console.error('usage: prepare.ts [--socket PATH] prepare (--all | AGENT...) [--reason TEXT] [--notes-file FILE] [--timeout SECONDS] | release | announce --notes-file FILE [--reason TEXT] [--webhook-file FILE]')
   process.exit(2)
 }
 
