@@ -536,6 +536,11 @@ handoff above as the only repair. Now the deploy asks first (Thomas, 2026-12-01)
   current, with the deploy's patch notes (`notes`) once. A parked agent whose container did not
   restart (the deploy failed, or left it alone) starts again the same way at `/release`, or on its
   own after two hours parked.
+- The same patch notes go to people once per deploy: `prepare.ts announce` posts them through a
+  Discord webhook (announce.ts), split under 2000 characters, with mentions and link previews off.
+  It runs on the host, as the deploy does, because the manager has no way out to the internet; the
+  webhook's URL is a file only root reads there. With no webhook it posts nothing, and it never
+  fails a deploy.
 - Thomas chose parking over running on after the handoff: nothing done after the note is lost,
   nothing starts that a restart cuts in half, and there is no second handoff to reconcile. The cost
   is that an agent waits a few minutes for a parked one.

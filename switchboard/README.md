@@ -55,7 +55,9 @@ record), `react`, `edit_message`, `download_attachment`, `create_thread`, `creat
 
 Deploys can wait for the agents: `bun src/prepare.ts --socket <admin socket> prepare (--all |
 AGENT...) --reason … --notes-file …` has each agent write a handoff and park, and returns once all
-are ready; `… release` lets parked agents go on. See DESIGN.md, "Deploys that wait for the agents".
+are ready; `… release` lets parked agents go on. `… announce --notes-file … --webhook-file …` posts
+the deploy's patch notes for people through a Discord webhook. See DESIGN.md, "Deploys that wait
+for the agents".
 
 ## Setting it up
 
