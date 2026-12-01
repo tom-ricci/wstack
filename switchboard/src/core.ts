@@ -267,7 +267,7 @@ export class Switchboard {
   /** Whether a missed message would be handed to the session on its own, not just kept as context. */
   private wouldDeliver(msg: Msg, channel: ChannelInfo | null): boolean {
     if (msg.system) return false
-    const kind = this.kindOf(msg.authorId, msg.authorIsBot)
+    const kind = this.kindOf(msg.authorId, msg.authorIsBot, msg.webhook)
     const addressed = this.addressedOf(msg, channel)
     if (kind === 'admin' || kind === 'member') return addressed !== 'someone_else'
     return kind === 'agent' && addressed === 'you' && channel?.kind !== 'dm'
@@ -342,13 +342,16 @@ export class Switchboard {
 
   // ---------------------------------------------------------------- classifying
 
-  kindOf(authorId: string, isBot: boolean): SenderKind {
+  kindOf(authorId: string, isBot: boolean, webhook = false): SenderKind {
     if (authorId === this.selfId) return 'self'
     if (this.config.agents.includes(authorId)) return 'agent'
     // someone named in the configuration is who the configuration says, bot or not: a bridge
     // or a test driver can be a member. any other bot is a stranger
     if (this.config.admins.includes(authorId)) return 'admin'
     if (this.config.members.includes(authorId)) return 'member'
+    // a webhook in a channel listened in was made there by someone who runs the server: what it
+    // posts counts as a member's message (Thomas: "a message is a message"), and can wake an agent
+    if (webhook) return 'member'
     void isBot
     return 'stranger'
   }
@@ -427,7 +430,7 @@ export class Switchboard {
   private record(msg: Msg, state: MessageState, dueAt: number | null, missed: boolean, channel?: ChannelInfo | null): Row | null {
     if (this.store.has(msg.id)) return null
     const info = channel === undefined ? this.store.channel(msg.channelId) : channel
-    const kind = this.kindOf(msg.authorId, msg.authorIsBot)
+    const kind = this.kindOf(msg.authorId, msg.authorIsBot, msg.webhook)
     this.store.insert(msg, kind, this.addressedOf(msg, info), state, dueAt, missed)
     this.store.sawMessage(msg.channelId, msg.id)
     return this.store.get(msg.id)
@@ -467,8 +470,9 @@ export class Switchboard {
   private async handleMessage(msg: Msg, options: { missed?: boolean; contextOnly?: boolean }): Promise<void> {
     if (this.store.has(msg.id)) return
     const channel = await this.channelOf(msg.channelId)
-    const kind = this.kindOf(msg.authorId, msg.authorIsBot)
-    if (kind !== 'stranger' && kind !== 'self') this.roster.set(msg.authorId, msg.authorName)
+    const kind = this.kindOf(msg.authorId, msg.authorIsBot, msg.webhook)
+    // a webhook is no one to name or count on the team: its id is not a user's
+    if (kind !== 'stranger' && kind !== 'self' && !msg.webhook) this.roster.set(msg.authorId, msg.authorName)
     const addressed = this.addressedOf(msg, channel)
     const now = this.now()
     const missed = options.missed ?? false
@@ -1590,13 +1594,13 @@ export class Switchboard {
     if (messages.length === 0) return '(no messages)'
     const byId = new Map(messages.map(m => [m.id, m]))
     const lines = messages.map(m => {
-      const kind = this.kindOf(m.authorId, m.authorIsBot)
+      const kind = this.kindOf(m.authorId, m.authorIsBot, m.webhook)
       const who = kind === 'self' ? 'you' : `${m.authorName} (${roleWord(kind)})`
       if (kind === 'stranger') {
         return `[${new Date(m.createdAt).toISOString()}] (someone outside the team; text withheld)  (id: ${m.id})`
       }
       let reply = ''
-      const targetIsStranger = m.replyToAuthorId ? this.kindOf(m.replyToAuthorId, false) === 'stranger' : false
+      const targetIsStranger = m.replyToAuthorId ? this.kindOf(m.replyToAuthorId, false, byId.get(m.replyToId ?? '')?.webhook) === 'stranger' : false
       if (m.replyToId && targetIsStranger) reply = ' ↩ someone outside the team'
       else if (m.replyToId) {
         const target = byId.get(m.replyToId)

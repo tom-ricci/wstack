@@ -62,7 +62,7 @@ export class FakeServer {
   }
 
   /** Posts a message as a user. Mentions are found in the text as <@id>, as on Discord. */
-  post(authorId: string, channelId: string, text: string, options: { replyTo?: string; everyone?: boolean; roles?: string[]; attachments?: Msg['attachments'] } = {}): Msg {
+  post(authorId: string, channelId: string, text: string, options: { replyTo?: string; everyone?: boolean; roles?: string[]; attachments?: Msg['attachments']; webhook?: boolean } = {}): Msg {
     const author = this.users.get(authorId)
     if (!author) throw new Error(`no user ${authorId}`)
     const mentions = this.mentionsIn(text)
@@ -83,6 +83,7 @@ export class FakeServer {
       mentionRoleIds: options.roles ?? [],
       mentionEveryone: options.everyone ?? /@everyone|@here/.test(text),
       attachments: options.attachments ?? [],
+      ...(options.webhook ? { webhook: true } : {}),
     }
     this.messages.push(msg)
     const channel = this.channels.get(channelId)
