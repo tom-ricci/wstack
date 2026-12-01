@@ -8,7 +8,8 @@
  *   bun src/prepare.ts --socket ... release
  *
  * AGENT is an agent's bot id or name. prepare exits 0 once every agent is ready, and 3 when the
- * timeout (900 s) passed first: the deploy decides what to do then. release lets parked agents go
+ * timeout (1260 s: an agent gets ten minutes, then its turn is stopped and it gets ten more)
+ * passed first: the deploy decides what to do then. release lets parked agents go
  * on (each starts again from its handoff); run it after the deploy, whatever happened.
  */
 
@@ -26,7 +27,7 @@ function take(flag: string): string | undefined {
 const socket = take('--socket') ?? '/run/switchboard-admin/admin.sock'
 const reason = take('--reason')
 const notesFile = take('--notes-file')
-const timeout = Number(take('--timeout') ?? 900)
+const timeout = Number(take('--timeout') ?? 1260)
 const all = args.includes('--all')
 const [command, ...agents] = args.filter(a => a !== '--all')
 

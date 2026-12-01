@@ -184,16 +184,30 @@ describe('handoffs for a deploy', () => {
     expect(setup(60_000, first.dir).h.startNotice()).not.toContain('What changed')
   })
 
-  test('a handoff already asked for is asked again with the deploy\'s words; out of time, it parks anyway', () => {
+  test('a handoff already asked for is asked again with the deploy\'s words; no note by the first deadline: the turn is stopped and it is asked again; by the second, it parks anyway', () => {
     const { h, events } = setup(50)
     h.onCompacted() // asks for an ordinary handoff
     h.prepare({ id: 'p-2', others: [] })
     expect(events.map(e => e.split(' (')[0])).toEqual(['send Your conversation was just compacted', 'send A deploy is coming'])
     return new Promise<void>(resolve =>
       setTimeout(() => {
-        expect(events.at(-1)).toBe('park p-2 unwritten')
+        expect(events.slice(2)).toEqual(['interrupt', 'send Your turn was stopped: a deploy is waiting for your handoff, and you have not written it yet', 'park p-2 unwritten'])
         resolve()
-      }, 150),
+      }, 200),
+    )
+  })
+
+  test('written after the turn was stopped: it parks with the note at the turn end', () => {
+    const { h, events, write } = setup(50)
+    h.prepare({ id: 'p-3', others: [] })
+    return new Promise<void>(resolve =>
+      setTimeout(() => {
+        expect(events.at(-1)).toBe('send Your turn was stopped: a deploy is waiting for your handoff, and you have not written it yet')
+        write()
+        h.onTurnEnd()
+        expect(events.at(-1)).toBe('park p-3 written')
+        resolve()
+      }, 75),
     )
   })
 })

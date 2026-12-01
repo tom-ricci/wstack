@@ -201,6 +201,22 @@ export class Handoff {
         .filter(Boolean)
         .join('\n'),
     )
+    // the deploy waits: no note by the first deadline, the turn is stopped and the agent is asked
+    // again; by the second, it parks anyway
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => void this.pressDeploy(), this.writeTimeoutMs)
+  }
+
+  /** The first deadline for a deploy's handoff passed without a note: stop the turn and ask again. */
+  private async pressDeploy(): Promise<void> {
+    if (this.phase !== 'asked' || !this.order) return
+    if (this.written()) return this.finish(true)
+    this.actions.log(`handoff: no note for deploy ${this.order.id} yet; interrupting and asking again`)
+    await this.actions.interrupt()
+    this.actions.send(
+      `Your turn was stopped: a deploy is waiting for your handoff, and you have not written it yet. Write it now to ${this.file(this.id!)}, as asked above, then end your turn. In ${Math.round(this.writeTimeoutMs / 60_000)} minutes your session ends whether it is written or not.`,
+    )
+    this.timer = setTimeout(() => this.finish(this.written()), this.writeTimeoutMs)
   }
 
   /** The context's size in tokens and the model's context window, after a step; busy: a turn is running. */

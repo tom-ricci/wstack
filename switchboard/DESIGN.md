@@ -526,7 +526,9 @@ handoff above as the only repair. Now the deploy asks first (Thomas, 2026-12-01)
   the handoff is written its session ends, and anything after may be lost; which other agents are
   parking too, and not to try them, since they cannot answer. A handoff already asked for is asked
   again with these words.
-- Once the note is written (or after ten minutes without one), the agent **parks**: the session
+- No note after ten minutes: the turn is interrupted and the agent is asked again (Thomas: wait
+  10 minutes, force the message in, wait 10 more). Once the note is written, or ten minutes after
+  that without one, the agent **parks**: the session
   is closed, the harness stays connected, messages wait in the record marked 💤, and the router
   still says whom they are for. The harness reports `/ready`, and the order is not handed out
   again, so a restarted agent does not hand off twice.
