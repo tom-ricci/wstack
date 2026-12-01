@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
+import { instructions, toolList } from './agent.ts'
 import { Switchboard, type Passer, type Selector } from './core.ts'
 import { createManager, curedByFreshStart, mayRestart, type ManagedAgent, type Runner } from './manager.ts'
 import { pick, type Probe } from './probe.ts'
@@ -19,7 +20,7 @@ const GENERAL = 'general'
 type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
-type Extra = { features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
+type Extra = { config?: Partial<Config>; features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
 
 function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, probe?: () => Promise<Probe | null>, extra: Extra = {}) {
   let time = 1_700_000_000_000
@@ -37,6 +38,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
       token: 'x', stateDir: '/tmp/switchboard-test', admins: [ADMIN], members: [MEMBER],
       agents: agentIds.filter(a => a !== id), servers: [], channels: [GENERAL],
       timing: { ...DEFAULT_TIMING, ...extra.timing }, features: { ...ALL_OFF, ...extra.features }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
+      ...extra.config,
     }
     const transport = new FakeTransport(server, server.users.get(id)!)
     const got: Notification[] = []
@@ -1585,4 +1587,73 @@ test('addressedOnly: in a team of plugin agents, a message that names nobody sta
   w.clock.advance(60_000)
   await w.settle()
   expect(w.agents.agentA!.got).toHaveLength(2)
+})
+
+describe('paper cuts', () => {
+  const CUTS = 'cuts'
+  const cut = { title: 'gh cannot push to forks', what: 'git push to my fork is refused', howOften: 'every PR', cost: 'ten minutes and a workaround' }
+  function setup() {
+    const w = world(['agentA', 'agentB'], undefined, undefined, { config: { paperCuts: CUTS } })
+    w.server.addChannel({ id: CUTS, kind: 'forum', name: 'paper-cuts', serverId: 's1', serverName: 'Workshop', tags: ['tools', 'fix', "won't fix"] })
+    const posts = () => [...w.server.channels.values()].filter(c => c.kind === 'forum_post' && c.parentId === CUTS)
+    const said = (chat: string) => w.server.messages.filter(m => m.channelId === chat).map(m => m.content)
+    return { w, posts, said }
+  }
+
+  test('with no open cuts, the first one is posted right away, with what it cost and who logged it', async () => {
+    const { w, posts, said } = setup()
+    await w.start()
+    const answer = await w.agents.agentA!.core.paperCut({ ...cut, fix: 'a token that may push', tags: ['tools'] })
+    expect(answer).toStartWith('paper cut logged')
+    expect(posts()).toHaveLength(1)
+    expect(posts()[0]).toMatchObject({ name: cut.title, tags: ['tools'] })
+    const text = said(posts()[0]!.id)[0]!
+    for (const part of [cut.what, cut.howOften, cut.cost, 'a token that may push', 'Logged by Ada']) expect(text).toContain(part)
+  })
+
+  test('the open cuts are shown first; the same one gets a +1 instead of a second post', async () => {
+    const { w, posts, said } = setup()
+    await w.start()
+    await w.agents.agentA!.core.paperCut(cut)
+    const first = posts()[0]!.id
+    const shown = await w.agents.agentB!.core.paperCut({ ...cut, title: 'pushing fails', cost: 'a retry' })
+    expect(shown).toContain('Nothing is posted yet')
+    expect(shown).toContain(`same_as: ${first}`)
+    expect(posts()).toHaveLength(1)
+    const plusOne = await w.agents.agentB!.core.paperCut({ ...cut, title: 'pushing fails', cost: 'a retry', sameAs: first })
+    expect(plusOne).toContain('+1 added')
+    expect(posts()).toHaveLength(1)
+    expect(said(first)).toHaveLength(2)
+    expect(said(first)[1]).toContain('+1 from Bo')
+    expect(said(first)[1]).toContain('a retry')
+  })
+
+  test('a new one after seeing the list is posted', async () => {
+    const { w, posts } = setup()
+    await w.start()
+    await w.agents.agentA!.core.paperCut(cut)
+    await w.agents.agentB!.core.paperCut({ ...cut, title: 'the router woke me for nothing', isNew: true })
+    expect(posts().map(p => p.name)).toEqual([cut.title, 'the router woke me for nothing'])
+  })
+
+  test("a cut tagged won't fix is no longer open", async () => {
+    const { w, posts } = setup()
+    await w.start()
+    await w.agents.agentA!.core.paperCut(cut)
+    const closed = posts()[0]!
+    w.server.channels.set(closed.id, { ...closed, tags: ["won't fix"] })
+    const answer = await w.agents.agentB!.core.paperCut({ ...cut, title: 'another' })
+    expect(answer).toStartWith('paper cut logged')
+    await expect(w.agents.agentB!.core.paperCut({ ...cut, sameAs: closed.id })).rejects.toThrow('not an open paper cut')
+  })
+
+  test('without a paper-cuts forum there is no tool and no line about it', async () => {
+    await expect(world(['agentA']).agents.agentA!.core.paperCut(cut)).rejects.toThrow('no paper-cuts forum')
+    const config = { ...({} as Config), features: ALL_OFF, paperCuts: undefined } as Config
+    expect(toolList(config).map(t => t.name)).not.toContain('paper_cut')
+    expect(instructions(config)).not.toContain('paper_cut')
+    const withCuts = { ...config, paperCuts: CUTS }
+    expect(toolList(withCuts).map(t => t.name)).toContain('paper_cut')
+    expect(instructions(withCuts)).toContain('log it with paper_cut')
+  })
 })

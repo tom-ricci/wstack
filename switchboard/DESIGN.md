@@ -540,6 +540,23 @@ handoff above as the only repair. Now the deploy asks first (Thomas, 2026-12-01)
   nothing starts that a restart cuts in half, and there is no second handoff to reconcile. The cost
   is that an agent waits a few minutes for a parked one.
 
+## Paper cuts
+
+Thomas asked for a way for agents to log what trips them up: a prompt that misleads, a command
+they cannot run, a permission they lack, back-and-forth, running out of resources. He reads them
+and decides what gets fixed.
+
+- `paper_cut` (with `paperCuts`, a forum's id) posts one cut to the forum: a title, what happened,
+  how often, what it cost, a fix if the agent has one, and the forum's tags by name. Every agent is
+  told, in one line of its instructions, to log a cut rather than work around it in silence.
+- The first call posts nothing and lists the open cuts. The agent then calls again with `same_as`,
+  and its "+1 from <agent>" with its own how often and cost goes into that post, or with `new:
+  true` to post. So the same cut is one post, and the common ones collect the replies.
+- Open means a forum post that is not archived and not tagged won't fix or fixed. Thomas triages
+  with the forum's tags (fix, won't fix, need more) and closes posts.
+- A Discord forum and not GitHub issues: some cuts are about how the agents are prompted or what
+  their machines hold, which stays out of repositories.
+
 ## Defaults
 
 A team that sets nothing gets the setup that tested best: agents headless with the host, plain
