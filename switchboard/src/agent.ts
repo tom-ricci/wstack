@@ -305,3 +305,52 @@ export function pollHandovers(core: Switchboard, config: Config, transport: Tran
       .catch(e => log(`handovers: ${e}`))
   }, 2000)
 }
+
+export type Orders = { prepare: { id: string; reason?: string; notes?: string; others: string[] } | null; releasedAt: number }
+
+/**
+ * Deploys: the manager says when a deploy is coming for this agent, and when parked agents may go
+ * on. onOrders gets each answer; ready tells the manager this agent has handed off and parked.
+ */
+export function pollOrders(
+  config: Config,
+  transport: Transport,
+  onOrders: (orders: Orders) => void,
+  log: (line: string) => void,
+): { ready: (id: string, written: boolean) => Promise<void> } | null {
+  if (!config.router) return null
+  const me = transport.me().id
+  let failing = false
+  setInterval(() => {
+    void fetch(new URL(`/orders?agent=${encodeURIComponent(me)}`, config.router).href, { signal: AbortSignal.timeout(5000) })
+      .then(r => (r.ok ? (r.json() as Promise<Orders>) : null))
+      .then(orders => {
+        failing = false
+        // an older manager has no orders: nothing to do
+        if (orders && typeof orders.releasedAt === 'number') onOrders(orders)
+      })
+      .catch(e => {
+        if (!failing) log(`orders: ${e}`)
+        failing = true
+      })
+  }, 2000)
+  return {
+    async ready(id, written) {
+      // the deploy waits for this, so keep trying for a while
+      for (let i = 0; i < 30; i++) {
+        try {
+          const r = await fetch(new URL('/ready', config.router).href, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ agent: me, id, written }),
+            signal: AbortSignal.timeout(5000),
+          })
+          if (r.ok) return
+        } catch (e) {
+          log(`ready: ${e}`)
+        }
+        await new Promise(r => setTimeout(r, 2000))
+      }
+    },
+  }
+}

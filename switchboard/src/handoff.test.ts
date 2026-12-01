@@ -8,18 +8,21 @@ const WINDOW = 1_000_000
 
 function setup(timeout = 60_000, dir = mkdtempSync(join(tmpdir(), 'handoff-'))) {
   const events: string[] = []
+  const sent: string[] = []
   let now = 1_800_000_000_000
   let lastAsked = ''
   const h = new Handoff(
     { stateDir: dir, writeTimeoutMs: timeout },
     {
       send: text => {
+        sent.push(text)
         events.push(`send ${text.split('.')[0]}`)
         const m = text.match(/handoff (h-[\d-]+) to/)
         if (m) lastAsked = m[1]!
       },
       interrupt: async () => void events.push('interrupt'),
       restart: reason => void events.push(`restart ${reason.replace(/h-[\d-]+/, 'ID')}`),
+      park: (order, written) => void events.push(`park ${order.id} ${written ? 'written' : 'unwritten'}`),
       log: () => {},
       now: () => now,
     },
@@ -30,7 +33,7 @@ function setup(timeout = 60_000, dir = mkdtempSync(join(tmpdir(), 'handoff-'))) 
     writeFileSync(f, '# handoff')
     utimesSync(f, new Date(now + 1000), new Date(now + 1000))
   }
-  return { h, events, write, dir, tick: (ms: number) => (now += ms), asked: () => lastAsked }
+  return { h, events, sent, write, dir, tick: (ms: number) => (now += ms), asked: () => lastAsked }
 }
 
 describe('handoffs, with compaction as the safety net', () => {
@@ -145,5 +148,52 @@ describe('handoffs, with compaction as the safety net', () => {
     // the session after that one crashed without writing a new one
     const after = setup(60_000, dir).h
     expect(after.startNotice()).toContain('stale')
+  })
+})
+
+describe('handoffs for a deploy', () => {
+  const order = { id: 'p-1', reason: 'deploy 4d1a2b0', notes: '- tables go out as images', others: ['Agent C', 'Agent D'] }
+
+  test('the agent is told what is coming and who else is parking; once the note is written it parks, and does not restart', () => {
+    const { h, events, sent, write } = setup()
+    h.prepare(order)
+    expect(events).toEqual(['send A deploy is coming (deploy 4d1a2b0)'])
+    expect(sent[0]).toContain('Your container, or even the whole machine it runs on, may be restarted')
+    expect(sent[0]).toContain('Once you write your handoff, your session will end.')
+    expect(sent[0]).toContain('Agent C and Agent D are being redeployed as well, and are going through the same process as you. Do not try to communicate with them')
+    h.prepare(order) // the same order again, from the next poll: nothing new
+    expect(events).toHaveLength(1)
+    write()
+    h.onTurnEnd()
+    expect(events).toEqual(['send A deploy is coming (deploy 4d1a2b0)', 'park p-1 written'])
+    h.onCompacted()
+    h.checkIdle(false)
+    expect(events).toHaveLength(2)
+  })
+
+  test('the session after the deploy starts from the note as a current one, with the patch notes, once', () => {
+    const first = setup()
+    first.h.prepare(order)
+    first.write()
+    first.h.onTurnEnd()
+    const next = setup(60_000, first.dir)
+    expect(next.h.shouldResume(true, false)).toBe(false)
+    const notice = next.h.startNotice()!
+    expect(notice).toContain('Your previous one ended by writing a handoff for you')
+    expect(notice).toContain('What changed in the deploy you were restarted for:\n- tables go out as images')
+    expect(setup(60_000, first.dir).h.startNotice()).not.toContain('What changed')
+  })
+
+  test('a handoff already asked for is asked again with the deploy\'s words; out of time, it parks anyway', () => {
+    const { h, events } = setup(50)
+    h.onCompacted() // asks for an ordinary handoff
+    h.prepare({ id: 'p-2', others: [] })
+    expect(events.map(e => e.split(' (')[0])).toEqual(['send Your conversation was just compacted', 'send A deploy is coming'])
+    return new Promise<void>(resolve =>
+      setTimeout(() => {
+        expect(events.at(-1)).toBe('park p-2 unwritten')
+        resolve()
+      }, 150),
+    )
   })
 })

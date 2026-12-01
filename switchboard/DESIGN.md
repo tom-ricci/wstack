@@ -512,6 +512,32 @@ Compaction stays on, so the window is never at risk. `src/handoff.ts`:
 - Remote Control gets a new session with every process, named when it is made, and the old one
   ends with it.
 
+### Deploys that wait for the agents
+
+A deploy that restarts an agent's container used to cut it off mid-thought, with the resumed
+handoff above as the only repair. Now the deploy asks first (Thomas, 2026-12-01):
+
+- `POST /prepare {agents: [ids or names] | "all", reason, notes}` on the manager's admin socket
+  (`adminSocket`; whoever can open it is an admin, on a host only root) or its port with the admin
+  secret. `GET /prepare/<id>` says who is ready, `POST /release` ends it. `src/prepare.ts` is the
+  command a deploy runs: it waits until every agent is ready (exit 0) or the timeout passes (exit 3).
+- Each harness polls `/orders` with its handovers. On an order, the agent is asked for its handoff
+  with the deploy's words: its container, or the whole machine, may restart; pause and save; once
+  the handoff is written its session ends, and anything after may be lost; which other agents are
+  parking too, and not to try them, since they cannot answer. A handoff already asked for is asked
+  again with these words.
+- Once the note is written (or after ten minutes without one), the agent **parks**: the session
+  is closed, the harness stays connected, messages wait in the record marked 💤, and the router
+  still says whom they are for. The harness reports `/ready`, and the order is not handed out
+  again, so a restarted agent does not hand off twice.
+- The deploy restarts the container, and the session starts fresh from the note, told it is
+  current, with the deploy's patch notes (`notes`) once. A parked agent whose container did not
+  restart (the deploy failed, or left it alone) starts again the same way at `/release`, or on its
+  own after two hours parked.
+- Thomas chose parking over running on after the handoff: nothing done after the note is lost,
+  nothing starts that a restart cuts in half, and there is no second handoff to reconcile. The cost
+  is that an agent waits a few minutes for a parked one.
+
 ## Defaults
 
 A team that sets nothing gets the setup that tested best: agents headless with the host, plain

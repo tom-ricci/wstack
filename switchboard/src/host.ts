@@ -19,11 +19,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
+import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, pollOrders, toolList, type Orders } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
-import { Handoff } from './handoff.ts'
+import { Handoff, type PrepareOrder } from './handoff.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { Store } from './store.ts'
@@ -44,6 +44,11 @@ const store = new Store(join(config.stateDir, 'record.sqlite'))
 const transport = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
 const host = new SessionHost(store, log)
 let session: Query | null = null
+/** Since when this agent is parked for a deploy: its session has ended, and this process waits. */
+let parkedAt: number | null = null
+let ready: ((id: string, written: boolean) => Promise<void>) | null = null
+/** Parked this long with no release (the deploy runner died, say): start again anyway. */
+const PARK_LIMIT_MS = 2 * 60 * 60_000
 
 function startAfresh(reason: string): void {
   log(`starting afresh: ${reason}`)
@@ -65,6 +70,7 @@ const core = new Switchboard({
   permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
   log,
   emit: notification => {
+    if (parkedAt !== null) return log(`parked: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
     const uuid = host.deliver(notification)
     log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as ${uuid}`)
   },
@@ -98,6 +104,7 @@ Bun.serve({
   async fetch(request) {
     const url = new URL(request.url)
     if (request.method === 'POST' && url.pathname === '/say') {
+      if (parkedAt !== null) return Response.json({ error: 'parked for a deploy: the session has ended, and starts again after the restart' }, { status: 409 })
       const body = (await request.json().catch(() => ({}))) as { text?: string; from?: string }
       if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
       const uuid = host.send(channelTag('local', { from: body.from ?? 'local' }, body.text), `local ${body.from ?? ''}`.trim())
@@ -135,10 +142,43 @@ const handoff = config.features.handoff
           log(`restarting: ${reason}`)
           setTimeout(() => process.exit(0), 2000)
         },
+        park: (order, written) => void park(order, written),
         log,
       },
     )
   : null
+
+/**
+ * The handoff for a deploy is written (or its time ran out): end the session, keep holding Discord
+ * so messages wait in the record, and tell the manager this agent is ready. The deploy restarts the
+ * container; if it does not (it failed, or left this agent alone), the manager's release does.
+ */
+async function park(order: PrepareOrder, written: boolean): Promise<void> {
+  parkedAt = Date.now()
+  await core.park()
+  await host.interrupt(session).catch(e => log(`park: interrupt failed: ${e}`))
+  session?.close()
+  log(`parked for deploy ${order.id}`)
+  await ready?.(order.id, written)
+  setTimeout(() => {
+    log('parked for two hours with no release; starting again')
+    process.exit(0)
+  }, PARK_LIMIT_MS)
+}
+
+function onOrders(orders: Orders): void {
+  if (parkedAt !== null) {
+    if (orders.releasedAt > parkedAt) {
+      log('released after the deploy; starting again from the handoff')
+      process.exit(0)
+    }
+    return
+  }
+  if (!orders.prepare) return
+  if (handoff) handoff.prepare(orders.prepare)
+  // without handoffs there is nothing to write: ready at once, and the restart is a resume
+  else void ready?.(orders.prepare.id, false)
+}
 
 const freshMarker = join(config.stateDir, 'fresh-start')
 const fresh = existsSync(freshMarker) ? readFileSync(freshMarker, 'utf8') : null
@@ -217,6 +257,7 @@ if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
 setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
 if (handoff) setInterval(() => handoff.checkIdle(host.probe().status === 'busy'), 60_000)
 pollHandovers(core, config, transport, log)
+ready = pollOrders(config, transport, onOrders, log)?.ready ?? null
 log('ready')
 // a resumed session writes its handoff first; a fresh one reads the latest
 if (resume) handoff!.askAfterResume()
@@ -231,31 +272,41 @@ if (crons) host.send(channelTag('local', { from: 'switchboard' }, crons), 'local
 void remoteControl()
 
 let checkingUsage = false
-for await (const message of session) {
-  host.observe(message)
-  if (handoff) {
-    const t = (message as { type?: string }).type
-    if (t === 'result') handoff.onTurnEnd()
-    // after each step, how full the context is against the compaction threshold (from the last
-    // response's usage and local estimates: no extra model calls)
-    if ((t === 'assistant' || t === 'result') && !checkingUsage) {
-      checkingUsage = true
-      void session
-        .getContextUsage({ detail: 'summary' })
-        .then(u => {
-          // the model's own window, so the marks follow whatever model the agent runs
-          return handoff.onUsage(u.totalTokens, u.maxTokens, host.probe().status === 'busy')
-        })
-        .catch(e => log(`handoff: could not read the context usage (${e})`))
-        .finally(() => (checkingUsage = false))
+try {
+  for await (const message of session) {
+    host.observe(message)
+    if (handoff) {
+      const t = (message as { type?: string }).type
+      if (t === 'result') handoff.onTurnEnd()
+      // after each step, how full the context is against the compaction threshold (from the last
+      // response's usage and local estimates: no extra model calls)
+      if ((t === 'assistant' || t === 'result') && !checkingUsage) {
+        checkingUsage = true
+        void session
+          .getContextUsage({ detail: 'summary' })
+          .then(u => {
+            // the model's own window, so the marks follow whatever model the agent runs
+            return handoff.onUsage(u.totalTokens, u.maxTokens, host.probe().status === 'busy')
+          })
+          .catch(e => log(`handoff: could not read the context usage (${e})`))
+          .finally(() => (checkingUsage = false))
+      }
     }
+    const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
+    if (m.type === 'command_lifecycle') log(`${m.command_uuid} ${m.state}`)
+    else if (m.type === 'result') log(`turn ended: ${m.subtype}`)
+    else if (m.type === 'system' && m.subtype === 'bridge_state') log(`remote control: ${(message as { state?: string }).state}`)
   }
-  const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
-  if (m.type === 'command_lifecycle') log(`${m.command_uuid} ${m.state}`)
-  else if (m.type === 'result') log(`turn ended: ${m.subtype}`)
-  else if (m.type === 'system' && m.subtype === 'bridge_state') log(`remote control: ${(message as { state?: string }).state}`)
+} catch (e) {
+  // closing the session to park ends it this way too
+  if (parkedAt === null) throw e
 }
 
-log('the session ended')
-await core.stop()
-process.exit(0)
+// parked: the session was ended on purpose, and this process waits for the restart or a release
+if (parkedAt !== null) {
+  log('the session ended; parked until the deploy restarts this container')
+} else {
+  log('the session ended')
+  await core.stop()
+  process.exit(0)
+}

@@ -25,6 +25,10 @@
  * at once, and the fresh session after it starts from a current note. Only once: if the resumed
  * session stops again before writing one (it may be what crashes), the next start is fresh, told
  * the latest note may be stale. A fresh start the manager asked for is never resumed.
+ *
+ * A deploy coming (prepare): the same request, with the deploy's words, and once the note is
+ * written the agent parks instead of restarting, until the deploy restarts its container (or the
+ * manager releases it). See DESIGN.md, "Deploys that wait for the agents".
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
@@ -43,7 +47,23 @@ export type HandoffOptions = {
   idleTokens?: number
 }
 
-type Phase = 'running' | 'asked' | 'restarting'
+type Phase = 'running' | 'asked' | 'restarting' | 'parked'
+
+/** A deploy coming (from the manager): hand off, then park until the restart. */
+export type PrepareOrder = {
+  id: string
+  /** What is coming, in a few words ("deploy 4d1a2b0"). */
+  reason?: string
+  /** What the deploy changes, for the next session (patch notes). */
+  notes?: string
+  /** The names of the other agents parking for the same deploy. */
+  others?: string[]
+}
+
+/** "B", "B and C", "B, C and D". */
+function names(list: string[]): string {
+  return list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`
+}
 
 export class Handoff {
   readonly dir: string
@@ -60,6 +80,8 @@ export class Handoff {
   private readonly idleTokens: number
   private tokens = 0
   private turnEndedAt: number | null = null
+  private order: PrepareOrder | null = null
+  private readonly notesFile: string
 
   constructor(
     private readonly options: HandoffOptions,
@@ -70,6 +92,8 @@ export class Handoff {
       interrupt(): Promise<void>
       /** End this process so that the container starts a fresh session. */
       restart(reason: string): void
+      /** End the session and wait for the deploy, telling the manager this agent is ready. */
+      park?(order: PrepareOrder, written: boolean): void
       log(line: string): void
       now?(): number
     },
@@ -77,6 +101,7 @@ export class Handoff {
     this.dir = join(options.stateDir, 'handoffs')
     this.plannedMarker = join(options.stateDir, 'handoff-planned')
     this.resumedMarker = join(options.stateDir, 'handoff-resumed')
+    this.notesFile = join(options.stateDir, 'deploy-notes.md')
     this.soft = options.softRatio ?? 0.8
     this.hard = options.hardRatio ?? 0.9
     this.writeTimeoutMs = options.writeTimeoutMs ?? 10 * 60_000
@@ -137,9 +162,45 @@ export class Handoff {
     if (!file) return null
     const planned = this.planned()
     if (planned) writeFileSync(this.plannedMarker, '')
-    return planned
+    const notice = planned
       ? `This is a fresh session. Your previous one ended by writing a handoff for you: read ${file} first, and carry on from it.`
       : `This is a fresh session after a restart that did not come from a handoff (a deploy, a rebuild or a crash). Your latest handoff is ${file}, and your previous session went on after writing it, so it may be stale: read it first, and check what it does not cover before relying on it.`
+    return notice + this.takeNotes()
+  }
+
+  /** The patch notes of the deploy this agent parked for, once, for the session after it. */
+  private takeNotes(): string {
+    if (!existsSync(this.notesFile)) return ''
+    const notes = readFileSync(this.notesFile, 'utf8').trim()
+    rmSync(this.notesFile, { force: true })
+    return notes ? `\n\nWhat changed in the deploy you were restarted for:\n${notes}` : ''
+  }
+
+  /**
+   * A deploy is coming: write a handoff, then park until the restart. A handoff already asked
+   * for is asked again with the deploy's words, under a new id; a second order for the same
+   * deploy changes nothing.
+   */
+  prepare(order: PrepareOrder): void {
+    if (this.phase === 'restarting' || this.phase === 'parked' || this.order?.id === order.id) return
+    this.order = order
+    if (order.notes?.trim()) writeFileSync(this.notesFile, order.notes.trim() + '\n')
+    else rmSync(this.notesFile, { force: true })
+    if (this.timer) clearTimeout(this.timer)
+    this.actions.log(`handoff: deploy ${order.id} coming; asking for a handoff, then parking`)
+    const others = order.others ?? []
+    this.ask(
+      `A deploy is coming${order.reason ? ` (${order.reason})` : ''}. Your container, or even the whole machine it runs on, may be restarted in a few minutes. Pause what you are doing and save your work: commit or stash what should survive, write down what is only in your head, and get it ready to be set up again once you are running`,
+      [
+        'Once you write your handoff, your session will end. From the moment you send it off, anything you do until you are restarted might not be saved.',
+        others.length > 0
+          ? `${names(others)} ${others.length === 1 ? 'is' : 'are'} being redeployed as well, and ${others.length === 1 ? 'is' : 'are'} going through the same process as you. Do not try to communicate with ${others.length === 1 ? 'it' : 'them'}: ${others.length === 1 ? 'it' : 'they'} won't be able to respond. If your work depends on ${others.length === 1 ? 'it' : 'them'}, you can catch up once you're redeployed.`
+          : '',
+        'Messages that come in meanwhile wait for you, and you get them after the restart.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    )
   }
 
   /** The context's size in tokens and the model's context window, after a step; busy: a turn is running. */
@@ -163,7 +224,7 @@ export class Handoff {
    * complete; with no request open, ask for one.
    */
   onCompacted(): void {
-    if (this.phase === 'restarting') return
+    if (this.phase === 'restarting' || this.phase === 'parked') return
     if (this.phase === 'asked' && this.written()) {
       this.actions.log(`handoff: compacted after ${this.id} was written; asking the agent to check it`)
       this.actions.send(
@@ -186,7 +247,7 @@ export class Handoff {
     return id
   }
 
-  private ask(why: string): void {
+  private ask(why: string, after = ''): void {
     this.phase = 'asked'
     this.askedAt = this.now()
     this.id = this.newId()
@@ -201,6 +262,7 @@ export class Handoff {
         '- files, branches and links you will need;',
         '- what you would do next.',
         `Keep what you already keep in memory files there; the handoff is for the rest.${previous ? ` Your previous handoff, ${previous}, may help as a starting point.` : ''}`,
+        ...(after ? [after] : []),
       ].join('\n'),
     )
     // if the note never comes, restart anyway: the next session is told the handoff is stale
@@ -225,11 +287,17 @@ export class Handoff {
   }
 
   private finish(written: boolean): void {
-    if (this.phase === 'restarting') return
-    this.phase = 'restarting'
+    if (this.phase === 'restarting' || this.phase === 'parked') return
     if (this.timer) clearTimeout(this.timer)
     if (written) writeFileSync(this.plannedMarker, this.file(this.id!))
     rmSync(this.resumedMarker, { force: true })
+    if (this.order && this.actions.park) {
+      this.phase = 'parked'
+      this.actions.log(written ? `handoff: ${this.id} written; parked for deploy ${this.order.id}` : `handoff: ${this.id} not written in time; parked for deploy ${this.order.id} anyway`)
+      this.actions.park(this.order, written)
+      return
+    }
+    this.phase = 'restarting'
     this.actions.log(written ? `handoff: ${this.id} written; restarting fresh` : `handoff: ${this.id} not written in time; restarting fresh anyway`)
     this.actions.restart(written ? `handoff ${this.id}` : 'handoff not written')
   }
