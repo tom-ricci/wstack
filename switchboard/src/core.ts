@@ -16,11 +16,12 @@ import { join, sep } from 'path'
 import type { Config } from './config.ts'
 import type { Probe } from './probe.ts'
 import type { SelectRequest } from './router.ts'
-import { attr, bodyText, chunk, clock, contextLine, deliveryText, excerpt, neutral, place, roleWord } from './format.ts'
+import { attr, bodyText, clock, contextLine, deliveryText, excerpt, MESSAGE_LIMIT, neutral, place, roleWord } from './format.ts'
+import { compose } from './tables.ts'
 import { idAfter, textOf, type Row, type Store } from './store.ts'
 import type {
   Addressed, ChannelInfo, MessageState, Msg, Notification, Outcome, PermissionRequest, Presence,
-  Reaction, SenderKind, Transport,
+  Reaction, SenderKind, SendOptions, Transport,
 } from './types.ts'
 
 /** "yes abcde" / "no abcde": an answer to a permission prompt, as Claude Code's relay defines it. */
@@ -1357,7 +1358,7 @@ export class Switchboard {
   }
 
   /** Sends through the transport, remembering the message as this agent's own tool-sent one. */
-  private async send(chatId: string, options: { text: string; replyTo?: string; files?: string[] }): Promise<string> {
+  private async send(chatId: string, options: SendOptions): Promise<string> {
     this.sending++
     try {
       const id = await this.transport.send(chatId, options)
@@ -1494,7 +1495,7 @@ export class Switchboard {
         'If what you wrote still stands, call reply again with the same text and it will be sent. If these change your answer, revise it first.',
       ].join('\n')
     }
-    const parts = chunk(this.withMentions(text))
+    const parts = await compose(text, t => this.withMentions(t), { log: this.log })
     // a reply arrow is for pointing back past other messages. answering the latest message in a
     // chat is just talking, as people do, so it goes out plain; it still settles that message
     const latest = this.store.recent(chatId, 1)[0]
@@ -1502,7 +1503,7 @@ export class Switchboard {
     const ids: string[] = []
     for (let i = 0; i < parts.length; i++) {
       ids.push(
-        await this.send(chatId, { text: parts[i]!, replyTo: i === 0 ? quote : undefined, files: i === 0 ? files : undefined }),
+        await this.send(chatId, { ...parts[i]!, replyTo: i === 0 ? quote : undefined, files: i === 0 ? files : undefined }),
       )
     }
     this.active(true)
@@ -1596,7 +1597,17 @@ export class Switchboard {
 
   async editMessage(chatId: string, messageId: string, text: string): Promise<string> {
     await this.allowed(chatId)
-    await this.transport.edit(chatId, messageId, text)
+    const laid = await compose(text, t => this.withMentions(t), { log: this.log })
+    if (laid.length !== 1) throw new Error(`too long for one message (${text.length} characters, max ${MESSAGE_LIMIT}): shorten it, or send the rest as a reply`)
+    try {
+      await this.transport.edit(chatId, messageId, laid[0]!.text, laid[0]!.parts)
+    } catch (e) {
+      if (!laid[0]!.parts) throw e
+      // Discord may refuse to turn an old message into one with images: tables go in as code blocks
+      this.log(`edit with a table image failed, editing as text: ${e}`)
+      const [plain] = await compose(text, t => this.withMentions(t), { images: false })
+      await this.transport.edit(chatId, messageId, plain!.text)
+    }
     return `edited (id: ${messageId})`
   }
 
@@ -1698,7 +1709,8 @@ export class Switchboard {
 
   async createForumPost(chatId: string, title: string, text: string, tags: string[] = []): Promise<string> {
     await this.allowed(chatId)
-    const parts = chunk(this.withMentions(text))
+    // a forum post opens with plain text, so its tables are code blocks however wide they are
+    const parts = (await compose(text, t => this.withMentions(t), { images: false })).map(p => p.text)
     const id = await this.transport.createForumPost(chatId, title, parts[0] ?? '', tags)
     const info = await this.transport.channel(id)
     if (info) this.store.saveChannel(info)
@@ -1724,7 +1736,7 @@ export class Switchboard {
     if (cut.sameAs) {
       const found = (await this.openCuts(forum)).find(c => c.id === cut.sameAs)
       if (!found) throw new Error(`${cut.sameAs} is not an open paper cut; call paper_cut without same_as to see the open ones`)
-      for (const part of chunk(this.withMentions(`**+1 from ${me}**\n${body}`))) await this.send(found.id, { text: part })
+      for (const part of await compose(`**+1 from ${me}**\n${body}`, t => this.withMentions(t), { log: this.log })) await this.send(found.id, part)
       return `+1 added to the paper cut "${found.name}" (chat: ${found.id})`
     }
     if (!cut.isNew) {

@@ -4,16 +4,16 @@
  */
 
 import {
-  ActionRowBuilder, ActivityType, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
-  GatewayIntentBits, LabelBuilder, MessageFlags, MessageReferenceType, ModalBuilder, Partials, RadioGroupBuilder,
+  ActionRowBuilder, ActivityType, AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
+  FileBuilder, GatewayIntentBits, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, MessageReferenceType, ModalBuilder, Partials, RadioGroupBuilder,
   RadioGroupOptionBuilder, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { saveTo } from './download.ts'
 import { mkdirSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { basename, extname, join } from 'path'
 import type {
-  ChannelInfo, HistoryQuery, Msg, PermissionRequest, Presence, SendOptions, Transport, TransportHandlers,
+  ChannelInfo, Part, HistoryQuery, Msg, PermissionRequest, Presence, SendOptions, Transport, TransportHandlers,
 } from './types.ts'
 
 /** What a bot may upload. Sending only: a download takes whatever Discord let the sender attach. */
@@ -27,6 +27,56 @@ export type DiscordOptions = {
   channels: string[]
   intents?: { members: boolean; presence: boolean }
   log?: (line: string) => void
+}
+
+const IMAGE_TYPES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp'])
+
+/**
+ * A Components V2 message's text, which Discord leaves out of content: its text displays in
+ * order, and its images and files as [Image: alt] and [File: name].
+ */
+export function componentText(components: unknown[]): string {
+  const out: string[] = []
+  const walk = (list: unknown[]) => {
+    for (const raw of list) {
+      const c = raw as { type?: number; content?: string; components?: unknown[]; accessory?: unknown; items?: { description?: string | null; media?: { url?: string } }[]; file?: { url?: string } }
+      if (c.type === 10 && c.content) out.push(c.content)
+      if (c.type === 12) for (const item of c.items ?? []) out.push(`[Image${item.description ? `: ${item.description}` : `: ${(item.media?.url ?? '').replace(/^attachment:\/\//, '')}`}]`)
+      if (c.type === 13) out.push(`[File: ${(c.file?.url ?? '').replace(/^attachment:\/\//, '')}]`)
+      if (c.components) walk(c.components)
+      if (c.accessory) walk([c.accessory])
+    }
+  }
+  walk(components)
+  return out.join('\n')
+}
+
+/**
+ * Text and images in order, as a Components V2 message: Discord shows a plain message's
+ * attachments under all of its text. Files the agent attached go last.
+ */
+export function laidOut(parts: Part[], files: string[] = []) {
+  const components: (TextDisplayBuilder | MediaGalleryBuilder | FileBuilder)[] = []
+  const attachments: AttachmentBuilder[] = []
+  let gallery: MediaGalleryBuilder | null = null
+  for (const part of parts) {
+    if ('text' in part) {
+      gallery = null
+      components.push(new TextDisplayBuilder().setContent(part.text))
+      continue
+    }
+    attachments.push(new AttachmentBuilder(Buffer.from(part.image.data), { name: part.image.name }))
+    const item = new MediaGalleryItemBuilder().setURL(`attachment://${part.image.name}`).setDescription(part.image.alt)
+    if (gallery) gallery.addItems(item)
+    else components.push((gallery = new MediaGalleryBuilder().addItems(item)))
+  }
+  const images = files.filter(f => IMAGE_TYPES.has(extname(f).toLowerCase()))
+  if (images.length > 0) {
+    components.push(new MediaGalleryBuilder().addItems(...images.map(f => new MediaGalleryItemBuilder().setURL(`attachment://${basename(f)}`))))
+  }
+  for (const f of files.filter(f => !images.includes(f))) components.push(new FileBuilder().setURL(`attachment://${basename(f)}`))
+  for (const f of files) attachments.push(new AttachmentBuilder(f, { name: basename(f) }))
+  return { components, files: attachments, flags: MessageFlags.IsComponentsV2 as const }
 }
 
 function bySnowflake(a: { id: string }, b: { id: string }): number {
@@ -227,7 +277,7 @@ export class DiscordTransport implements Transport {
       authorIsBot: author.bot,
       // a reply to a slash command comes through the app's webhook too: that is the app speaking
       webhook: message.webhookId !== null && message.webhookId !== message.applicationId,
-      content: message.content,
+      content: message.content || (message.flags.has(MessageFlags.IsComponentsV2) ? componentText(message.components.map(c => c.toJSON())) : ''),
       createdAt: message.createdTimestamp,
       editedAt: message.editedTimestamp ?? undefined,
       replyToId,
@@ -350,17 +400,30 @@ export class DiscordTransport implements Transport {
     for (const file of files) {
       if (statSync(file).size > MAX_ATTACHMENT_BYTES) throw new Error(`file too large: ${file} (max 25MB)`)
     }
+    const reply = options.replyTo ? { reply: { messageReference: options.replyTo, failIfNotExists: false } } : {}
+    if (options.parts?.some(p => 'image' in p)) {
+      const sent = await channel.send({ ...laidOut(options.parts, files), ...reply })
+      return sent.id
+    }
     const sent = await channel.send({
       content: options.text,
       ...(files.length > 0 ? { files } : {}),
-      ...(options.replyTo ? { reply: { messageReference: options.replyTo, failIfNotExists: false } } : {}),
+      ...reply,
     })
     return sent.id
   }
 
-  async edit(channelId: string, messageId: string, text: string): Promise<void> {
+  async edit(channelId: string, messageId: string, text: string, parts?: Part[]): Promise<void> {
     const channel = await this.textChannel(channelId)
-    await (await channel.messages.fetch(messageId)).edit(text)
+    const message = await channel.messages.fetch(messageId)
+    const v2 = message.flags.has(MessageFlags.IsComponentsV2)
+    // a message can become Components V2 by an edit but never go back, so once it is, text goes in a text display
+    if (v2 || parts?.some(p => 'image' in p)) {
+      const laid = laidOut(parts ?? [{ text }])
+      await message.edit({ content: v2 ? undefined : '', components: laid.components, files: laid.files, attachments: [], flags: laid.flags })
+      return
+    }
+    await message.edit(text)
   }
 
   async react(channelId: string, messageId: string, emoji: string): Promise<void> {

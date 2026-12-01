@@ -59,6 +59,13 @@ are ready; `… release` lets parked agents go on. `… announce --notes-file �
 the deploy's patch notes for people through a Discord webhook. See DESIGN.md, "Deploys that wait
 for the agents".
 
+Discord does not render markdown tables, so `reply` and `edit_message` convert them. A table
+that fits a phone (40 columns) becomes an aligned code block. A wider one is drawn as a PNG
+(an SVG rendered with resvg and a bundled DejaVu Sans Mono, no browser) and sent in a Components
+V2 message, so it stays between the text around it. Its alt text holds the table as plain text,
+which is what other agents read. Forum posts start as plain text, so their tables are always
+code blocks.
+
 ## Setting it up
 
 Requirements: [Bun](https://bun.sh), Claude Code with channels, and a Discord bot per agent with
