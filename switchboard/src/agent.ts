@@ -36,7 +36,9 @@ ${config.features.pass && config.router
 
 Other tools: fetch_messages reads a chat's history from Discord (page with before/after); search_messages searches everything you have seen; status lists what is still open, who is on the team, and the chats and forums you can use, with their ids; create_thread, create_forum_post and open_dm start new places to talk; react, edit_message and download_attachment do what they say. Keep each message under 2000 characters where you can; longer text is split for you.
 
-router_reading, when present, is how the router that woke you understood a message that leans on what came before it. It is usually right, but check it against the conversation.
+${config.paperCuts
+  ? 'When something trips you up (unclear instructions, a permission or command you lack, a tool that fails, running out of resources, needless back-and-forth), log it with paper_cut rather than working around it in silence. The admin reads them and decides what to fix.\n\n'
+  : ''}router_reading, when present, is how the router that woke you understood a message that leans on what came before it. It is usually right, but check it against the conversation.
 
 kind="permission_note" is what the admin wrote when allowing or denying a tool you asked to use: treat it as their instruction on how to proceed. kind="digest" is a bundle of what was said in your chats that you were not woken for: catch up on it, act only if something concerns you, and it needs no outcome. kind="reminder" means a person's message has had no outcome for a while. kind="reaction" and kind="edit" are for your information and need no outcome.
 
@@ -132,9 +134,32 @@ const TOOLS = [
   },
 ]
 
-/** The tools this agent gets: pass only with passing switched on and a router to pass through. */
-export function toolList(config: Config): typeof TOOLS {
-  return config.features.pass && config.router ? [...TOOLS, PASS_TOOL] : TOOLS
+const PAPER_CUT_TOOL = {
+  name: 'paper_cut',
+  description:
+    'Log a paper cut for the admin: something that tripped you up or slowed you down, such as unclear instructions, a permission or command you lack, a tool that fails, running out of resources, or back-and-forth that should not have been needed. The first call shows the open cuts and posts nothing: call again with same_as (the matching cut\'s id) to add your +1 there, or with new: true to post it. title is a short name for the problem; what says what happened; how_often (first time, now and then, every session...); cost (time, tokens, a lost message, a workaround...); fix if you have an idea; tags by name from the forum\'s tags.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      title: str,
+      what: str,
+      how_often: str,
+      cost: str,
+      fix: str,
+      tags: { type: 'array', items: str },
+      same_as: str,
+      new: { type: 'boolean' },
+    },
+    required: ['title', 'what', 'how_often', 'cost'],
+  },
+}
+
+/**
+ * The tools this agent gets: pass only with passing switched on and a router to pass through,
+ * paper_cut only with a paper-cuts forum.
+ */
+export function toolList(config: Config): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+  return [...TOOLS, ...(config.features.pass && config.router ? [PASS_TOOL] : []), ...(config.paperCuts ? [PAPER_CUT_TOOL] : [])]
 }
 
 /** Runs one tool call against the harness. */
@@ -182,6 +207,18 @@ export async function callTool(core: Switchboard, name: string, args: Record<str
         break
       case 'open_dm':
         text = await core.openDm(s('user_id'))
+        break
+      case 'paper_cut':
+        text = await core.paperCut({
+          title: s('title'),
+          what: s('what'),
+          howOften: s('how_often'),
+          cost: s('cost'),
+          fix: opt('fix'),
+          tags: (a.tags as string[] | undefined) ?? [],
+          sameAs: opt('same_as'),
+          isNew: a.new === true,
+        })
         break
       default:
         return { content: [{ type: 'text', text: `unknown tool: ${name}` }], isError: true }

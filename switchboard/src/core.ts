@@ -50,6 +50,23 @@ const ASSUMED_WORK_MS = 90_000
  * `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing.
  * `waiting`: Claude Code is stopped at its terminal, waiting for an answer there.
  */
+/** A paper cut, as an agent logs it (the paper_cut tool). */
+export type PaperCut = {
+  title: string
+  what: string
+  howOften: string
+  cost: string
+  fix?: string
+  tags?: string[]
+  /** The open cut this is the same as: a +1 there instead of a new post. */
+  sameAs?: string
+  /** The agent saw the open cuts, and this is none of them. */
+  isNew?: boolean
+}
+
+/** Tags that close a paper cut, besides the admin closing its post. */
+const CLOSED_CUT_TAGS = ["won't fix", 'wont fix', 'fixed']
+
 export type Session = { state: 'working' | 'idle' | 'failed' | 'waiting'; at: number; hook: boolean; error?: string; waitingFor?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
@@ -1683,6 +1700,48 @@ export class Switchboard {
     if (info) this.store.saveChannel(info)
     for (const part of parts.slice(1)) await this.send(id, { text: part })
     return `forum post created (chat: ${id}). Reply there with that chat id.`
+  }
+
+  /**
+   * Logs a paper cut in the paper-cuts forum, for the admin to triage. The open cuts are shown
+   * first: the same cut gets a +1 in its post (same_as) rather than a second post, so the common
+   * ones stand out. A post the admin closed, or tagged won't fix or fixed, is no longer open.
+   */
+  async paperCut(cut: PaperCut): Promise<string> {
+    const forum = this.config.paperCuts
+    if (!forum) throw new Error('no paper-cuts forum is set up')
+    const me = this.transport.me().name
+    const body = [
+      `**What happened:** ${cut.what}`,
+      `**How often:** ${cut.howOften}`,
+      `**What it cost:** ${cut.cost}`,
+      ...(cut.fix ? [`**A fix that might work:** ${cut.fix}`] : []),
+    ].join('\n')
+    if (cut.sameAs) {
+      const found = (await this.openCuts(forum)).find(c => c.id === cut.sameAs)
+      if (!found) throw new Error(`${cut.sameAs} is not an open paper cut; call paper_cut without same_as to see the open ones`)
+      for (const part of chunk(this.withMentions(`**+1 from ${me}**\n${body}`))) await this.send(found.id, { text: part })
+      return `+1 added to the paper cut "${found.name}" (chat: ${found.id})`
+    }
+    if (!cut.isNew) {
+      const open = await this.openCuts(forum)
+      if (open.length > 0) {
+        return [
+          'Nothing is posted yet. These paper cuts are open:',
+          ...open.slice(0, 60).map(c => `- "${c.name}" (same_as: ${c.id}${c.tags?.length ? `; tags: ${c.tags.join(', ')}` : ''})`),
+          'If yours is one of these, call paper_cut again with the same fields and same_as set to its id: your +1 says how it hit you. If it is new, call again with new: true.',
+        ].join('\n')
+      }
+    }
+    const posted = await this.createForumPost(forum, cut.title.slice(0, 100), `${body}\n\n_Logged by ${me}_`, cut.tags ?? [])
+    return `paper cut logged: ${posted}`
+  }
+
+  /** The paper cuts still open: posts in the forum that are not archived, won't fix or fixed. */
+  private async openCuts(forum: string): Promise<ChannelInfo[]> {
+    return (await this.transport.listChannels()).filter(
+      c => c.kind === 'forum_post' && c.parentId === forum && !(c.tags ?? []).some(t => CLOSED_CUT_TAGS.includes(t.toLowerCase())),
+    )
   }
 
   /** Opens a DM with someone on the team, so the agent can start a private conversation. */

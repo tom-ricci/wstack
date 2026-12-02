@@ -223,10 +223,10 @@ export class FakeTransport implements Transport {
     return id
   }
 
-  async createForumPost(channelId: string, title: string, text: string): Promise<string> {
+  async createForumPost(channelId: string, title: string, text: string, tags: string[] = []): Promise<string> {
     const parent = this.server.channels.get(channelId)
     const id = this.server.id()
-    this.server.addChannel({ id, kind: 'forum_post', name: title, parentId: channelId, parentName: parent?.name, serverId: parent?.serverId, serverName: parent?.serverName })
+    this.server.addChannel({ id, kind: 'forum_post', name: title, parentId: channelId, parentName: parent?.name, serverId: parent?.serverId, serverName: parent?.serverName, tags })
     this.server.post(this.self.id, id, text)
     return id
   }

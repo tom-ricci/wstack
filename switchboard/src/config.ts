@@ -123,6 +123,11 @@ export type Config = {
   intents: { members: boolean; presence: boolean }
   /** The address of a shared router (see router.ts), if one decides who is woken. Without it, agents take turns. */
   router?: string
+  /**
+   * The id of a forum where agents log paper cuts: what tripped them up, for the admin to triage.
+   * Without one, there is no paper_cut tool.
+   */
+  paperCuts?: string
   /** Files and directories the agent must never upload: wherever the token was read from. */
   protectedPaths: string[]
 }
@@ -183,6 +188,7 @@ function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     features: { ...DEFAULT_FEATURES, ...((raw.features as Partial<Features> | undefined) ?? {}) },
     reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
     router: typeof raw.router === 'string' ? raw.router : undefined,
+    paperCuts: typeof raw.paperCuts === 'string' ? raw.paperCuts : undefined,
     intents: { members: false, presence: false, ...((raw.intents as Partial<Config['intents']> | undefined) ?? {}) },
     protectedPaths: [path],
   }

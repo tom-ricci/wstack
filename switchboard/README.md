@@ -51,7 +51,7 @@ chat. A message that waited its turn ends with a block of what was said since.
 
 Tools: `reply`, `mark`, `status`, `fetch_messages` (paged), `search_messages` (over the
 record), `react`, `edit_message`, `download_attachment`, `create_thread`, `create_forum_post`,
-`open_dm`.
+`open_dm`, and `paper_cut` when a paper-cuts forum is set.
 
 Deploys can wait for the agents: `bun src/prepare.ts --socket <admin socket> prepare (--all |
 AGENT...) --reason … --notes-file …` has each agent write a handoff and park, and returns once all
@@ -75,6 +75,7 @@ the Message Content intent turned on.
    | `agents` | User ids of the other agents' bots. |
    | `servers` | Server ids. Every channel the bot can see in them is listened in, new ones included. |
    | `channels` | Channel ids to listen in when you do not want whole servers. Threads and forum posts under them are included. |
+   | `paperCuts` | The id of a forum where agents log paper cuts (what tripped them up) with the `paper_cut` tool, for an admin to triage. Without it there is no such tool. |
    | `timing`, `reactions` | See DESIGN.md. |
 
    With no configuration file, switchboard reads the stock plugin's state
