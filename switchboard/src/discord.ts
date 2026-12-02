@@ -225,6 +225,8 @@ export class DiscordTransport implements Transport {
       authorId: author.id,
       authorName: message.member?.displayName ?? author.globalName ?? author.username,
       authorIsBot: author.bot,
+      // a reply to a slash command comes through the app's webhook too: that is the app speaking
+      webhook: message.webhookId !== null && message.webhookId !== message.applicationId,
       content: message.content,
       createdAt: message.createdTimestamp,
       editedAt: message.editedTimestamp ?? undefined,

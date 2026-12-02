@@ -27,7 +27,8 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 1. **Record.** Every message in a chat the agent listens in is written to SQLite with who sent
    it, who it addressed, and its state. Each chat keeps the id of the last message seen.
 2. **Classify.** The sender is an admin, a member, a fellow agent, the agent itself, or a
-   stranger. The message is addressed to `you`, `everyone`, `someone_else` or `nobody`.
+   stranger. A webhook's message counts as a member's (Thomas: "a message is a message"), though
+   a webhook is never named or listed as one of the team. The message is addressed to `you`, `everyone`, `someone_else` or `nobody`.
 3. **Decide.** See the table below.
 4. **Deliver.** One channel event per message, with its context in the attributes and, when
    there is any, blocks of unseen earlier messages and of what was said since.
@@ -43,6 +44,7 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 | Agent | everyone | Delivered in turn, like a person's. |
 | Agent | nobody | Delivered only if it continues a conversation with this agent; otherwise context. |
 | Agent | someone else | Context. |
+| A webhook | any | As a member's (a person's). Someone who runs the server made it in that channel. |
 | Stranger, other bots | any | Recorded. Never delivered, never shown as context. |
 | The agent itself | any | Recorded. Settles what was open in that chat. |
 

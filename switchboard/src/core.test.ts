@@ -250,6 +250,47 @@ describe('delivery', () => {
   })
 })
 
+describe('webhooks', () => {
+  function setup() {
+    const w = world(['agentA'])
+    w.server.addUser('hook1', 'Announcer', true)
+    w.server.addUser('bot9', 'SomeBot', true)
+    return w
+  }
+
+  test("a webhook's message counts as a member's: it is delivered, in full", async () => {
+    const w = setup()
+    await w.start()
+    w.server.post('hook1', GENERAL, '<@agentA> the deploy is done', { webhook: true })
+    await w.settle()
+    const a = w.agents.agentA!
+    expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.content).toBe('@Ada the deploy is done')
+    expect(a.got[0]!.meta).toMatchObject({ sender: 'Announcer', sender_role: 'member', addressed: 'you' })
+  })
+
+  test("a webhook's message is read in history; another bot's still is not", async () => {
+    const w = setup()
+    await w.start()
+    w.server.post('hook1', GENERAL, 'What changed for the agents: tables', { webhook: true })
+    w.server.post('bot9', GENERAL, 'buy my coin')
+    await w.settle()
+    const history = await w.agents.agentA!.core.fetchMessages(GENERAL, {})
+    expect(history).toContain('Announcer (member): What changed for the agents: tables')
+    expect(history).toContain('someone outside the team; text withheld')
+    expect(history).not.toContain('buy my coin')
+  })
+
+  test('a webhook is no one to mention: @ its name stays text', async () => {
+    const w = setup()
+    await w.start()
+    w.server.post('hook1', GENERAL, '<@agentA> ping', { webhook: true })
+    await w.settle()
+    await w.agents.agentA!.core.reply(GENERAL, '@Announcer thanks')
+    expect(w.server.messages.at(-1)!.content).toBe('@Announcer thanks')
+  })
+})
+
 describe('outcomes', () => {
   test('people see where their message is from its reactions', async () => {
     const w = world(['agentA'])

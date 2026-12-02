@@ -57,6 +57,8 @@ export type Msg = {
   /** The name people see (server nickname, else display name, else username). */
   authorName: string
   authorIsBot: boolean
+  /** Posted through a webhook: its author is the webhook, not a user or a bot of the team. */
+  webhook?: boolean
   content: string
   /** Milliseconds since the epoch. */
   createdAt: number
