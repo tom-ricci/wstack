@@ -9,12 +9,14 @@ import {
   RadioGroupOptionBuilder, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
+import { saveTo } from './download.ts'
 import { mkdirSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type {
   ChannelInfo, HistoryQuery, Msg, PermissionRequest, Presence, SendOptions, Transport, TransportHandlers,
 } from './types.ts'
 
+/** What a bot may upload. Sending only: a download takes whatever Discord let the sender attach. */
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 export type DiscordOptions = {
@@ -419,11 +421,12 @@ export class DiscordTransport implements Transport {
     const paths: string[] = []
     mkdirSync(dir, { recursive: true })
     for (const attachment of message.attachments.values()) {
-      if (attachment.size > MAX_ATTACHMENT_BYTES) throw new Error(`attachment too large: ${attachment.name}`)
       const name = attachment.name ?? attachment.id
       const ext = (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : 'bin').replace(/[^a-zA-Z0-9]/g, '') || 'bin'
       const path = join(dir, `${Date.now()}-${attachment.id}.${ext}`)
-      writeFileSync(path, Buffer.from(await (await fetch(attachment.url)).arrayBuffer()))
+      await saveTo(attachment.url, path, attachment.size).catch(e => {
+        throw new Error(`couldn't download ${name}: ${e instanceof Error ? e.message : e}`)
+      })
       paths.push(path)
     }
     return paths
