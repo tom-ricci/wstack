@@ -330,6 +330,21 @@ describe('outcomes', () => {
     expect(w.server.reactionsOf('agentA', asked.id)).toEqual(['👀'])
   })
 
+  test('a reply with a wide table sends it as an image between its text, and settles the message', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, '<@agentA> which tokens are there?')
+    await w.settle()
+    const row = '| Verity (a) | GitHub CLI OAuth | repo, workflow, gist, read:org | ~/.config/gh/hosts.yml |'
+    const said = await a.core.reply(GENERAL, `These:\n\n| Agent | Token | Scopes | Where |\n|---|---|---|---|\n${row}\n\nAsk @Sam.`)
+    expect(said).toMatch(/^sent \(id: /)
+    const sent = w.server.messages[w.server.messages.length - 1]!
+    expect(sent.content).toBe('These:\n[table: table-1.png]\nAsk <@admin1>.')
+    expect(sent.attachments?.map(f => f.name)).toEqual(['table-1.png'])
+    expect(a.store.open()).toHaveLength(0)
+  })
+
   test('a reply to one message leaves the others in the chat open', async () => {
     const w = world(['agentA'])
     await w.start()

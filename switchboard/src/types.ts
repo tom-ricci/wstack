@@ -90,7 +90,11 @@ export type Reaction = {
   emoji: string
 }
 
-export type SendOptions = { text: string; replyTo?: string; files?: string[] }
+/** A piece of a message laid out in order: text, or an image with its alt text. */
+export type Part = { text: string } | { image: { name: string; data: Uint8Array; alt: string } }
+
+/** text is always the whole message as plain text; parts, when set, is how to lay it out with images. */
+export type SendOptions = { text: string; replyTo?: string; files?: string[]; parts?: Part[] }
 
 export type HistoryQuery = { limit?: number; before?: string; after?: string; around?: string }
 
@@ -132,7 +136,7 @@ export interface Transport {
   channel(id: string): Promise<ChannelInfo | null>
   history(channelId: string, query: HistoryQuery): Promise<Msg[]>
   send(channelId: string, options: SendOptions): Promise<string>
-  edit(channelId: string, messageId: string, text: string): Promise<void>
+  edit(channelId: string, messageId: string, text: string, parts?: Part[]): Promise<void>
   react(channelId: string, messageId: string, emoji: string): Promise<void>
   unreact(channelId: string, messageId: string, emoji: string): Promise<void>
   typing(channelId: string): Promise<void>

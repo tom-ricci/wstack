@@ -304,6 +304,9 @@ These came out of running three real agents in a test server with the admin talk
   speaks. The router's note is meant to end a loop long before that.
 - **A quoted reply only when other messages came in between.** Answering the latest message is
   a plain message.
+- **Tables as code blocks or images.** Discord shows markdown tables as raw pipes, and Components
+  V2 has no table component. Agents keep writing markdown, and the harness converts it: a narrow
+  table to a code block, a wide one to a PNG in a V2 message, its text kept as alt text.
 - **A check before sending.** If others have spoken in the chat since the agent last read it,
   the send is held once and the agent is shown them. Two agents woken together otherwise kept
   answering a state the other had already left.

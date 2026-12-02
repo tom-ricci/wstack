@@ -61,7 +61,7 @@ const TOOLS = [
   {
     name: 'reply',
     description:
-      'Send a message on Discord. Pass chat_id from the inbound message. Pass reply_to (a message_id) when answering one message among several: that settles just that message. Without reply_to, everything open in the chat counts as answered. files are absolute paths to attach (max 10, 25MB each).',
+      'Send a message on Discord. Pass chat_id from the inbound message. Pass reply_to (a message_id) when answering one message among several: that settles just that message. Without reply_to, everything open in the chat counts as answered. files are absolute paths to attach (max 10, 25MB each). Markdown tables are converted, since Discord does not render them: a narrow one to a code block, a wide one to an image in place.',
     inputSchema: {
       type: 'object',
       properties: { chat_id: str, text: str, reply_to: str, files: { type: 'array', items: str } },

@@ -5,7 +5,7 @@
  */
 
 import type {
-  ChannelInfo, HistoryQuery, Mention, Msg, PermissionRequest, Presence, Reaction, SendOptions,
+  ChannelInfo, HistoryQuery, Mention, Msg, PermissionRequest, Part, Presence, Reaction, SendOptions,
   Transport, TransportHandlers,
 } from './types.ts'
 import { idAfter } from './store.ts'
@@ -200,10 +200,13 @@ export class FakeTransport implements Transport {
       this.failSends--
       throw new Error('send failed')
     }
-    return this.server.post(this.self.id, channelId, options.text, { replyTo: options.replyTo }).id
+    // a laid-out message's images come through as its attachments, the way Discord shows them
+    const images = (options.parts ?? []).flatMap(p => ('image' in p ? [p.image] : []))
+    const attachments = images.map((image, i) => ({ id: `${channelId}-${i}`, name: image.name, type: 'image/png', size: image.data.length, url: `attachment://${image.name}` }))
+    return this.server.post(this.self.id, channelId, options.text, { replyTo: options.replyTo, ...(attachments.length > 0 ? { attachments } : {}) }).id
   }
 
-  async edit(_channelId: string, messageId: string, text: string): Promise<void> {
+  async edit(_channelId: string, messageId: string, text: string, _parts?: Part[]): Promise<void> {
     this.server.editMessage(messageId, text)
   }
 
