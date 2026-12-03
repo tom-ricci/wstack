@@ -6,7 +6,7 @@
 import {
   ActionRowBuilder, ActivityType, AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
   FileBuilder, GatewayIntentBits, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, MessageReferenceType, ModalBuilder, Partials, RadioGroupBuilder,
-  RadioGroupOptionBuilder, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
+  RadioGroupOptionBuilder, RESTJSONErrorCodes, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { saveTo } from './download.ts'
@@ -224,6 +224,21 @@ export class DiscordTransport implements Transport {
       } catch {}
     }
     return out
+  }
+
+  async rolesOf(serverId: string, userId: string): Promise<string[] | null> {
+    const guild = await this.client.guilds.fetch(serverId)
+    try {
+      // force: a cached member keeps the roles it had, and without the Server Members intent no
+      // update reaches the cache when a role is taken away
+      const member = await guild.members.fetch({ user: userId, force: true })
+      // a bot is never on the team by role
+      return member.user.bot ? null : [...member.roles.cache.keys()]
+    } catch (e) {
+      const code = (e as { code?: unknown }).code
+      if (code === RESTJSONErrorCodes.UnknownMember || code === RESTJSONErrorCodes.UnknownUser) return null
+      throw e
+    }
   }
 
   async channel(id: string): Promise<ChannelInfo | null> {

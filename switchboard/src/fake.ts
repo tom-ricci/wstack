@@ -19,6 +19,10 @@ export class FakeServer {
   /** messageId → emoji → user ids */
   reactions = new Map<string, Map<string, Set<string>>>()
   presences = new Map<string, Presence>()
+  /** serverId → userId → the role ids they hold there; anyone not listed is not in that server. */
+  roles = new Map<string, Map<string, string[]>>()
+  /** How many times each transport asked for someone's roles, for tests. */
+  roleLookups = 0
   permissionPrompts: { userIds: string[]; request: PermissionRequest }[] = []
   private listeners = new Map<string, TransportHandlers>()
   private nextId = 1000
@@ -179,6 +183,12 @@ export class FakeTransport implements Transport {
     const out: Record<string, string> = {}
     for (const id of ids) if (this.server.users.has(id)) out[id] = this.server.users.get(id)!.name
     return out
+  }
+
+  async rolesOf(serverId: string, userId: string): Promise<string[] | null> {
+    this.server.roleLookups++
+    const roles = this.server.roles.get(serverId)?.get(userId)
+    return roles && !this.server.users.get(userId)?.bot ? [...roles] : null
   }
 
   async channel(id: string): Promise<ChannelInfo | null> {

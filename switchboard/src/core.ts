@@ -42,6 +42,13 @@ const MAX_NUDGES = 3
 const STALE_WORK_MS = 2 * 60 * 60_000
 /** How long a message waits for the router's decision before agents fall back to taking turns. */
 const ROUTER_WAIT_MS = 15_000
+/** How long a check that someone holds a member role holds before it is asked again. */
+const ROLE_CHECK_MS = 60_000
+/**
+ * How long a check that they don't holds: short, so someone given the role a moment after
+ * speaking is heard the next time, while a stranger posting fast is not asked about every time.
+ */
+const NO_ROLE_CHECK_MS = 5_000
 /** With plain history, how far back already-seen messages are shown with a delivery. */
 const HISTORY_WINDOW_MS = 15 * 60_000
 /** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
@@ -116,6 +123,9 @@ export class Switchboard {
   private permissionAnswer: (requestId: string, allow: boolean) => void
   private now: () => number
   private log: (line: string) => void
+  /** Who holds a member role (config.memberRoles), as last checked: user id → whether, and when. */
+  private roleChecks = new Map<string, { member: boolean; at: number }>()
+  private roleLookups = new Map<string, Promise<void>>()
   private selector: Selector | null
   private passer: Passer | null
   private interrupter: (() => Promise<void>) | null
@@ -315,6 +325,7 @@ export class Switchboard {
         let fresh: Msg[]
         if (!last) {
           const recent = await this.transport.history(channel.id, { limit: 30 })
+          await this.checkAuthors(recent)
           const old = recent.filter(m => m.createdAt <= aliveAt)
           for (const msg of old) this.record(msg, 'recorded', null, false)
           fresh = recent.filter(m => !old.includes(m))
@@ -340,6 +351,7 @@ export class Switchboard {
           fresh = found.filter(m => !this.store.has(m.id))
         }
         // only the newest few are delivered on their own; the rest are context for them
+        await this.checkAuthors(fresh)
         const deliverable = fresh.filter(m => this.wouldDeliver(m, channel))
         const keep = new Set(deliverable.slice(-MISSED_DELIVERIES).map(m => m.id))
         for (const msg of fresh) {
@@ -366,12 +378,63 @@ export class Switchboard {
     // someone named in the configuration is who the configuration says, bot or not: a bridge
     // or a test driver can be a member. any other bot is a stranger
     if (this.config.admins.includes(authorId)) return 'admin'
-    if (this.config.members.includes(authorId)) return 'member'
+    if (this.isMember(authorId)) return 'member'
     // a webhook in a channel listened in was made there by someone who runs the server: what it
     // posts counts as a member's message (Thomas: "a message is a message"), and can wake an agent
     if (webhook) return 'member'
     void isBot
     return 'stranger'
+  }
+
+  /** A person on the team who is not an admin: named in the configuration, or holding a member role when last checked. */
+  private isMember(userId: string): boolean {
+    return this.config.members.includes(userId) || this.roleChecks.get(userId)?.member === true
+  }
+
+  /**
+   * Asks the platform whether this person holds one of the member roles, unless that was asked
+   * lately (a minute for yes, five seconds for no), so kindOf knows. Bots and webhooks never count by role, nor does anyone
+   * the configuration already names. When the platform cannot be asked, the person is not a
+   * member: what they say then is recorded as a stranger's and never delivered.
+   */
+  private async checkRoles(userId: string, bot: boolean): Promise<void> {
+    const roles = this.config.memberRoles
+    if (roles.length === 0 || bot || userId === this.selfId) return
+    if (this.config.agents.includes(userId) || this.config.admins.includes(userId) || this.config.members.includes(userId)) return
+    const known = this.roleChecks.get(userId)
+    if (known && this.now() - known.at < (known.member ? ROLE_CHECK_MS : NO_ROLE_CHECK_MS)) return
+    const pending = this.roleLookups.get(userId)
+    if (pending) return pending
+    const lookup = (async () => {
+      try {
+        let member = false
+        for (const server of new Set(roles.map(r => r.server))) {
+          const held = await this.transport.rolesOf(server, userId)
+          if (held && roles.some(r => r.server === server && held.includes(r.role))) {
+            member = true
+            break
+          }
+        }
+        this.roleChecks.set(userId, { member, at: this.now() })
+      } catch (e) {
+        this.roleChecks.delete(userId)
+        this.log(`could not check the roles of ${userId}: ${e}`)
+      } finally {
+        this.roleLookups.delete(userId)
+      }
+    })()
+    this.roleLookups.set(userId, lookup)
+    return lookup
+  }
+
+  /** checkRoles for everyone who wrote these messages or is replied to in them. */
+  private async checkAuthors(messages: Msg[]): Promise<void> {
+    const people = new Map<string, boolean>()
+    for (const m of messages) {
+      if (!m.webhook) people.set(m.authorId, m.authorIsBot)
+      if (m.replyToAuthorId && !people.has(m.replyToAuthorId)) people.set(m.replyToAuthorId, false)
+    }
+    for (const [id, bot] of people) await this.checkRoles(id, bot)
   }
 
   addressedOf(msg: Msg, channel: ChannelInfo | null): Addressed {
@@ -488,6 +551,7 @@ export class Switchboard {
   private async handleMessage(msg: Msg, options: { missed?: boolean; contextOnly?: boolean }): Promise<void> {
     if (this.store.has(msg.id)) return
     const channel = await this.channelOf(msg.channelId)
+    if (!msg.webhook) await this.checkRoles(msg.authorId, msg.authorIsBot)
     const kind = this.kindOf(msg.authorId, msg.authorIsBot, msg.webhook)
     // a webhook is no one to name or count on the team: its id is not a user's
     if (kind !== 'stranger' && kind !== 'self' && !msg.webhook) this.roster.set(msg.authorId, msg.authorName)
@@ -806,6 +870,7 @@ export class Switchboard {
 
   /** A person reacting to one of this agent's messages is told to the agent; nothing else is. */
   async onReaction(reaction: Reaction): Promise<void> {
+    await this.checkRoles(reaction.userId, reaction.userIsBot)
     const kind = this.kindOf(reaction.userId, reaction.userIsBot)
     if (kind !== 'admin' && kind !== 'member') return
     const row = this.store.get(reaction.messageId)
@@ -1318,7 +1383,8 @@ export class Switchboard {
     if (!channel) throw new Error(`chat ${chatId} is not one this agent listens in`)
     if (channel.kind === 'dm') {
       const user = channel.dmUserId ?? ''
-      if (!this.config.admins.includes(user) && !this.config.members.includes(user)) {
+      await this.checkRoles(user, false)
+      if (!this.config.admins.includes(user) && !this.isMember(user)) {
         throw new Error('DMs are only for people on the team')
       }
     }
@@ -1620,6 +1686,7 @@ export class Switchboard {
     const limit = Math.max(1, Math.min(query.limit ?? 20, 100))
     const messages = await this.transport.history(chatId, { ...query, limit })
     if (messages.length === 0) return '(no messages)'
+    await this.checkAuthors(messages)
     const byId = new Map(messages.map(m => [m.id, m]))
     const lines = messages.map(m => {
       const kind = this.kindOf(m.authorId, m.authorIsBot, m.webhook)
@@ -1762,7 +1829,8 @@ export class Switchboard {
 
   /** Opens a DM with someone on the team, so the agent can start a private conversation. */
   async openDm(userId: string): Promise<string> {
-    if (!this.config.admins.includes(userId) && !this.config.members.includes(userId)) {
+    await this.checkRoles(userId, false)
+    if (!this.config.admins.includes(userId) && !this.isMember(userId)) {
       throw new Error('DMs are only for people on the team')
     }
     const id = await this.transport.openDm(userId)

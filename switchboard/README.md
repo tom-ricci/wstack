@@ -79,6 +79,7 @@ the Message Content intent turned on.
    | --- | --- |
    | `admins` | User ids of the administrative identity. Always heard; the only ones who can answer permission prompts. |
    | `members` | User ids of other people on the team. Heard like admins. |
+   | `memberRoles` | `[{ "server": "<server id>", "role": "<role id>" }]`: whoever holds one of these roles in that server is a member too, in channels and DMs alike. Asked of Discord when they speak, react or are DMed: a yes holds a minute and a no five seconds, so giving the role works at once and taking it away works within a minute. The server's own id is its @everyone role, so that pair lets in everyone in the server. Bots never count by role. Needs no extra intent. |
    | `agents` | User ids of the other agents' bots. |
    | `servers` | Server ids. Every channel the bot can see in them is listened in, new ones included. |
    | `channels` | Channel ids to listen in when you do not want whole servers. Threads and forum posts under them are included. |

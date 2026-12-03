@@ -204,6 +204,7 @@ export async function run(scenario: Scenario): Promise<string> {
       stateDir: '/tmp/switchboard-scenario',
       admins: people.filter(([, r]) => r === 'admin').map(([n]) => idOf(n)),
       members: people.filter(([, r]) => r === 'member').map(([n]) => idOf(n)),
+      memberRoles: [],
       agents: agentDefs.map(a => idOf(a.name)).filter(x => x !== id),
       servers: [],
       channels: channelNames,

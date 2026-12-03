@@ -106,6 +106,12 @@ export type Config = {
   admins: string[]
   /** User ids of other people on the team. */
   members: string[]
+  /**
+   * Roles that make whoever holds them a member too: anyone with this role in this server, in
+   * any chat this agent hears, DMs included. Asked of Discord as they speak (a yes holds a
+   * minute, a no five seconds), so taking the role away takes them off the team within a minute.
+   */
+  memberRoles: MemberRole[]
   /** User ids of fellow agents' bots. */
   agents: string[]
   /** Server ids: every channel this bot can see there is listened in. */
@@ -130,6 +136,14 @@ export type Config = {
   paperCuts?: string
   /** Files and directories the agent must never upload: wherever the token was read from. */
   protectedPaths: string[]
+}
+
+/** A role in a server: role and server ids. */
+export type MemberRole = { server: string; role: string }
+
+function memberRoles(value: unknown): MemberRole[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((v): v is MemberRole => typeof v?.server === 'string' && typeof v?.role === 'string').map(v => ({ server: v.server, role: v.role }))
 }
 
 export const DEFAULT_TIMING: Timing = {
@@ -181,6 +195,7 @@ function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     stateDir,
     admins: strings(raw.admins),
     members: strings(raw.members),
+    memberRoles: memberRoles(raw.memberRoles),
     agents: strings(raw.agents),
     servers: strings(raw.servers),
     channels: strings(raw.channels),
@@ -219,6 +234,7 @@ function fromStockPlugin(dir: string, env: NodeJS.ProcessEnv): Config {
     stateDir: join(dir, 'switchboard'),
     admins,
     members: [...heard].filter(id => !admins.includes(id) && !agents.includes(id)),
+    memberRoles: [],
     agents,
     servers: [],
     channels,

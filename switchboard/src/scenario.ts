@@ -39,6 +39,7 @@ export function loadScenario(path: string, stateDir: string) {
     stateDir,
     admins: ids('admin'),
     members: ids('member'),
+    memberRoles: [],
     agents: ids('agent').filter(id => id !== file.self),
     servers: [],
     channels: file.channels.filter(c => c.kind !== 'dm').map(c => c.id),

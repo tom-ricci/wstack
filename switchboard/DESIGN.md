@@ -162,6 +162,12 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 - Three kinds of sender are heard: admins, members and fellow agents. Everyone else is recorded
   and otherwise invisible to the agent, including in context blocks, so a stranger cannot put
   text in front of the model.
+- A member is named by user id, or holds one of the `memberRoles` (a role in a given server).
+  Roles are asked of Discord when the person speaks, reacts, or is DMed; a yes holds a minute,
+  a no five seconds. When Discord can't be asked, the person counts as a stranger: that message
+  is recorded as a stranger's and never delivered (dropped, not delayed). A role never makes
+  anyone an admin, and never makes a bot a member. Whoever can assign the role in Discord now
+  decides who is a member, so keep Manage Roles away from anyone who shouldn't.
 - Only admins answer permission prompts, by button or by the `yes <code>` text form. A fellow
   agent's or a member's "yes" is an ordinary message.
 - The agent can only send to chats it listens in and to DMs with people on the team, and it
