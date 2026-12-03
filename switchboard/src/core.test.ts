@@ -35,7 +35,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
 
   const make = (id: string, store = new Store(':memory:')): Agent => {
     const config: Config = {
-      token: 'x', stateDir: '/tmp/switchboard-test', admins: [ADMIN], members: [MEMBER],
+      token: 'x', stateDir: '/tmp/switchboard-test', admins: [ADMIN], members: [MEMBER], memberRoles: [],
       agents: agentIds.filter(a => a !== id), servers: [], channels: [GENERAL],
       timing: { ...DEFAULT_TIMING, ...extra.timing }, features: { ...ALL_OFF, ...extra.features }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
       ...extra.config,
@@ -288,6 +288,161 @@ describe('webhooks', () => {
     await w.settle()
     await w.agents.agentA!.core.reply(GENERAL, '@Announcer thanks')
     expect(w.server.messages.at(-1)!.content).toBe('@Announcer thanks')
+  })
+})
+
+describe('members by role', () => {
+  const ROLE = { server: 's1', role: 'crew' }
+  function setup(extra: Extra = {}) {
+    const w = world(['agentA'], undefined, undefined, { ...extra, config: { memberRoles: [ROLE], ...extra.config } })
+    w.server.addUser('newcomer', 'Jo')
+    w.server.addUser('bot9', 'SomeBot', true)
+    const give = (user: string, server: string, roles: string[]) => {
+      if (!w.server.roles.has(server)) w.server.roles.set(server, new Map())
+      w.server.roles.get(server)!.set(user, roles)
+    }
+    return { ...w, give }
+  }
+
+  test('someone holding the role in that server is heard as a member', async () => {
+    const w = setup()
+    w.give('newcomer', 's1', ['other', 'crew'])
+    await w.start()
+    w.server.post('newcomer', GENERAL, '<@agentA> can you check the build?')
+    await w.settle()
+    const a = w.agents.agentA!
+    expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.meta).toMatchObject({ sender: 'Jo', sender_role: 'member', addressed: 'you' })
+  })
+
+  test('the same role id in another server, or another role, does not count', async () => {
+    const w = setup()
+    w.give('newcomer', 's2', ['crew'])
+    w.give('stranger1', 's1', ['other'])
+    await w.start()
+    w.server.post('newcomer', GENERAL, '<@agentA> hi')
+    w.server.post('stranger1', GENERAL, '<@agentA> hi')
+    await w.settle()
+    expect(w.agents.agentA!.got).toHaveLength(0)
+  })
+
+  test('a role member can DM the agent, and the agent can DM them; nobody else', async () => {
+    const w = setup()
+    w.give('newcomer', 's1', ['crew'])
+    await w.start()
+    const a = w.agents.agentA!
+    const dm = w.server.addChannel({ id: 'dm-agentA-newcomer', kind: 'dm', name: 'DM', dmUserId: 'newcomer' })
+    w.server.post('newcomer', dm.id, 'quick question')
+    await w.settle()
+    expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.meta).toMatchObject({ sender_role: 'member', addressed: 'you' })
+    await a.core.reply(dm.id, 'ask away')
+    expect(w.server.messages.at(-1)!.content).toBe('ask away')
+    await a.core.openDm('newcomer')
+    await expect(a.core.openDm('stranger1')).rejects.toThrow('only for people on the team')
+  })
+
+  test('taking the role away takes them off the team within a minute; roles are asked at most once a minute', async () => {
+    const w = setup()
+    w.give('newcomer', 's1', ['crew'])
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post('newcomer', GENERAL, '<@agentA> one')
+    await w.settle()
+    w.clock.advance(1000)
+    w.server.post('newcomer', GENERAL, '<@agentA> two')
+    await w.settle()
+    expect(a.got).toHaveLength(2)
+    expect(w.server.roleLookups).toBe(1)
+    w.give('newcomer', 's1', [])
+    w.clock.advance(61_000)
+    w.server.post('newcomer', GENERAL, '<@agentA> three')
+    await w.settle()
+    expect(a.got).toHaveLength(2)
+    expect(w.server.roleLookups).toBe(2)
+  })
+
+  test('someone given the role a moment after speaking is heard the next time', async () => {
+    const w = setup()
+    await w.start()
+    const a = w.agents.agentA!
+    w.server.post('newcomer', GENERAL, '<@agentA> hello?')
+    await w.settle()
+    expect(a.got).toHaveLength(0)
+    w.give('newcomer', 's1', ['crew'])
+    w.clock.advance(6_000)
+    w.server.post('newcomer', GENERAL, '<@agentA> hello again')
+    await w.settle()
+    expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.content).toBe('@Ada hello again')
+  })
+
+  test("a role member's message sent while the agent was down arrives when it is back", async () => {
+    const w = setup()
+    w.give('newcomer', 's1', ['crew'])
+    await w.start()
+    let a = w.agents.agentA!
+    w.server.post(ADMIN, GENERAL, '<@agentA> first')
+    await w.settle()
+    await a.core.reply(GENERAL, 'ok')
+    await a.transport.stop()
+    w.clock.advance(60_000)
+    const missed = w.server.post('newcomer', GENERAL, '<@agentA> are you there?')
+    a = w.make('agentA', a.store)
+    await a.core.start()
+    await w.settle()
+    expect(a.got.map(n => n.meta.message_id)).toEqual([missed.id])
+    expect(a.got[0]!.meta).toMatchObject({ sender_role: 'member', missed: 'true' })
+  })
+
+  test("a role member's reaction to the agent's message is told to it", async () => {
+    const w = setup()
+    w.give('newcomer', 's1', ['crew'])
+    await w.start()
+    const a = w.agents.agentA!
+    const said = await a.core.reply(GENERAL, 'Ship it on Monday.')
+    await w.settle()
+    w.server.addReaction('newcomer', /id: (\w+)/.exec(said)![1]!, '👍')
+    w.server.addReaction('stranger1', /id: (\w+)/.exec(said)![1]!, '👎')
+    await w.settle()
+    expect(a.got.map(n => n.content)).toEqual(['Jo reacted 👍 to your message: "Ship it on Monday."'])
+  })
+
+  test('a bot with the role is still a stranger', async () => {
+    const w = setup()
+    w.give('bot9', 's1', ['crew'])
+    await w.start()
+    w.server.post('bot9', GENERAL, '<@agentA> buy my coin')
+    await w.settle()
+    expect(w.agents.agentA!.got).toHaveLength(0)
+    expect(w.server.roleLookups).toBe(0)
+  })
+
+  test('when the roles cannot be asked, the person is not heard', async () => {
+    const w = setup()
+    w.give('newcomer', 's1', ['crew'])
+    await w.start()
+    const a = w.agents.agentA!
+    a.transport.rolesOf = async () => { throw new Error('Discord is down') }
+    w.server.post('newcomer', GENERAL, '<@agentA> hello?')
+    await w.settle()
+    expect(a.got).toHaveLength(0)
+  })
+
+  test('a role member is read in history', async () => {
+    const w = setup()
+    w.give('newcomer', 's1', ['crew'])
+    w.server.post('newcomer', GENERAL, 'the deploy looks stuck')
+    const history = await w.agents.agentA!.core.fetchMessages(GENERAL, {})
+    expect(history).toContain('Jo (member): the deploy looks stuck')
+  })
+
+  test('without member roles configured, nobody is asked about', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    w.server.post('stranger1', GENERAL, '<@agentA> hi')
+    await w.settle()
+    expect(w.server.roleLookups).toBe(0)
   })
 })
 

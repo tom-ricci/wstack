@@ -146,7 +146,7 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
     const host = new SessionHost(store, () => {}, now)
     const s = fakeSession(host)
     const config: Config = {
-      token: 'x', stateDir: '/tmp/switchboard-test', admins: ['admin1'], members: [], agents: [], servers: [], channels: ['general'],
+      token: 'x', stateDir: '/tmp/switchboard-test', admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general'],
       timing: { ...DEFAULT_TIMING }, features: { ...DEFAULT_FEATURES, interrupt: true }, reactions: { ...DEFAULT_REACTIONS },
       intents: { members: false, presence: false }, protectedPaths: [],
     }

@@ -133,6 +133,11 @@ export interface Transport {
   members(): Promise<{ id: string; name: string; bot: boolean; status?: string }[]>
   /** The names people see for these users, for those that can be found. */
   names(ids: string[]): Promise<Record<string, string>>
+  /**
+   * The role ids a person holds in a server, asked of the platform now (not from a cache), or
+   * null when they are not in it or are a bot. Throws when the platform cannot be asked.
+   */
+  rolesOf(serverId: string, userId: string): Promise<string[] | null>
   channel(id: string): Promise<ChannelInfo | null>
   history(channelId: string, query: HistoryQuery): Promise<Msg[]>
   send(channelId: string, options: SendOptions): Promise<string>

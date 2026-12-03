@@ -99,7 +99,7 @@ async function run(seed: number): Promise<Run> {
 
   const make = (id: string, store: Store, agent?: Agent) => {
     const config: Config = {
-      token: 'x', stateDir: '/tmp/switchboard-fuzz', admins: ['admin1'], members: ['member1'],
+      token: 'x', stateDir: '/tmp/switchboard-fuzz', admins: ['admin1'], members: ['member1'], memberRoles: [],
       agents: AGENTS.filter(a => a !== id), servers: [], channels: CHANNELS,
       timing: { ...DEFAULT_TIMING, ...timing }, features, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
     }
