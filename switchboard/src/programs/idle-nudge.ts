@@ -48,7 +48,7 @@ export function text(message: string, idleFor: number): string {
   return `[idle-nudge] ${message.replace('{idle}', String(idleFor))}`.replace(/[^\x20-\x7e]/g, ' ').slice(0, 400)
 }
 
-type Agent = { id: string; name: string; linked: boolean; parked: boolean; session: string | null }
+type Agent = { id: string; name: string; linked: boolean; parked: boolean; session: string | null; limitedUntil?: number }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
@@ -76,8 +76,8 @@ async function main(): Promise<void> {
       if (!r.ok) return log(`the post office answered ${r.status}`)
       for (const a of (await r.json()) as Agent[]) {
         if (only.length && !only.includes(a.id) && !only.includes(a.name)) continue
-        // a session that is not there (restarting, parked for a deploy) is not idle
-        const busy = !a.linked || a.parked || a.session === 'working'
+        // a session that is not there (restarting, parked for a deploy, out of usage) is not idle
+        const busy = !a.linked || a.parked || a.session === 'working' || (a.limitedUntil ?? 0) > now
         const s = step(stateOf(a.id, now), busy, now, idleMin, maxGapMin)
         states.set(a.id, s.next)
         if (!s.nudge) continue
@@ -96,9 +96,10 @@ async function main(): Promise<void> {
     }
     // next to one agent's host
     const unix = join(process.env.SWITCHBOARD_STATE_DIR ?? join(homedir(), '.local/state/switchboard'), 'host.sock')
-    const status = await fetch('http://host/status', { unix }).then(r => r.json() as Promise<{ busy?: boolean }>).catch(() => null)
+    const status = await fetch('http://host/status', { unix }).then(r => r.json() as Promise<{ busy?: boolean; limitedUntil?: number }>).catch(() => null)
     if (!status) return log('the host does not answer')
-    const s = step(stateOf('self', now), status.busy === true, now, idleMin, maxGapMin)
+    // out of usage counts as busy: a nudge would only wait for the reset too
+    const s = step(stateOf('self', now), status.busy === true || (status.limitedUntil ?? 0) > now, now, idleMin, maxGapMin)
     states.set('self', s.next)
     if (!s.nudge) return
     let line = text(message, s.idleFor)

@@ -147,6 +147,7 @@ export class Switchboard {
   /** Since when the agent is parked for a deploy: its session has ended, and messages wait. */
   private parkedAt: number | null = null
   private parkedWhy = ''
+  private limitParked = false
   /** Messages being recorded right now. */
   private inFlight = new Map<string, Promise<void>>()
   /** Last pieces that stand for a piece said to this agent. */
@@ -954,6 +955,17 @@ export class Switchboard {
       const channel = await this.channelOf(row.channelId)
       const msg = { id: row.id, channelId: row.channelId, authorId: row.authorId, authorName: row.authorName, content: row.content, createdAt: row.createdAt, mentions: [], attachments: JSON.parse(row.attachments) } as unknown as Msg
       void this.route(msg, channel, row.kind, row.addressed).catch(e => this.log(`router: ${e}`))
+    }
+    // out of usage (the session host says until when): messages wait as for a deploy, with no
+    // reminders or reports of a stuck session, and the presence says when it is back
+    const limitedUntil = Number(this.store.getFact('limited_until') ?? 0)
+    if (limitedUntil > now && (this.parkedAt === null || this.limitParked)) {
+      this.limitParked = true
+      const at = new Date(limitedUntil).toISOString().slice(11, 16)
+      await this.park(`Out of usage: back at ${at} UTC`)
+    } else if (limitedUntil <= now && this.limitParked) {
+      this.limitParked = false
+      this.unpark()
     }
     // parked: the router still says whom a message is for, but nothing is handed over
     if (this.parkedAt !== null) return this.parkedTick(now)

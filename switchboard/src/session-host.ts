@@ -30,12 +30,27 @@ export type PermissionResult = { behavior: 'allow'; updatedInput?: Record<string
 export type Asker = (request: PermissionRequest) => Promise<void>
 
 type Cron = { schedule: string; recurring?: boolean; prompt?: string }
+type RateLimitInfo = { status: 'allowed' | 'allowed_warning' | 'rejected'; resetsAt?: number; overageStatus?: string }
+
+/** A turn's error that means the plan ran out, when no rate_limit_event said so first. */
+const LIMIT_ERROR = /usage limit|rate[ _]limit|limit reached/i
+/** Out of usage with no reset time given: try again after this. */
+const RETRY_WITHOUT_RESET_MS = 30 * 60_000
 type Lifecycle = { uuid: string; state: string; at: number; what: string }
 
 export class SessionHost {
   private queue: UserMessage[] = []
   private wake: (() => void) | null = null
   private busy = false
+  /**
+   * Out of usage until then (ms): the plan's limit was reached. Nothing goes into the session before
+   * it, and the turn the limit stopped is handed over again after it. 0: not limited.
+   */
+  limitedUntil = 0
+  /** What went into the session, by uuid, so a turn the limit stopped can be handed over again. */
+  private readonly sent = new Map<string, UserMessage>()
+  /** The messages the running turn took in. */
+  private turn: string[] = []
   private interrupting = false
   private readonly recent: Lifecycle[] = []
   private readonly what = new Map<string, string>()
@@ -55,7 +70,17 @@ export class SessionHost {
   /** The session's input: what send() queues, in order, for as long as the session runs. */
   async *input(): AsyncGenerator<UserMessage> {
     while (true) {
-      while (this.queue.length > 0) yield this.queue.shift()!
+      // out of usage: everything waits for the reset, rather than failing one turn after another
+      // (a new message, or word that usage is back, wakes it to look again)
+      while (this.limitedUntil > this.now()) {
+        await new Promise<void>(resolve => {
+          this.wake = resolve
+          setTimeout(resolve, Math.min(this.limitedUntil - this.now(), 60_000))
+        })
+        this.wake = null
+      }
+      while (this.queue.length > 0 && !(this.limitedUntil > this.now())) yield this.queue.shift()!
+      if (this.limitedUntil > this.now()) continue
       await new Promise<void>(resolve => (this.wake = resolve))
       this.wake = null
     }
@@ -66,7 +91,10 @@ export class SessionHost {
     const uuid = randomUUID()
     this.what.set(uuid, what)
     if (this.what.size > 500) this.what.delete(this.what.keys().next().value!)
-    this.queue.push({ type: 'user', uuid, message: { role: 'user', content: text }, parent_tool_use_id: null, priority: 'next' })
+    const message: UserMessage = { type: 'user', uuid, message: { role: 'user', content: text }, parent_tool_use_id: null, priority: 'next' }
+    this.queue.push(message)
+    this.sent.set(uuid, message)
+    if (this.sent.size > 200) this.sent.delete(this.sent.keys().next().value!)
     this.wake?.()
     return uuid
   }
@@ -175,23 +203,71 @@ export class SessionHost {
       }
       if (message.state === 'started' && !this.busy) {
         this.busy = true
+        this.turn = []
         this.setSession('working')
       }
+      if (message.state === 'started') this.turn.push(message.command_uuid)
+    } else if (message.type === 'rate_limit_event') {
+      this.onRateLimit((m as { rate_limit_info?: RateLimitInfo }).rate_limit_info)
     } else if (message.type === 'result') {
       this.busy = false
       // a turn stopped on purpose is not a failure
       const failed = message.subtype !== 'success' && !this.interrupting
       this.interrupting = false
-      if (failed) this.setSession('failed', `${message.subtype}${message.errors?.length ? `: ${message.errors.join('; ')}` : ''}`)
+      const error = `${message.subtype}${message.errors?.length ? `: ${message.errors.join('; ')}` : ''}`
+      if (failed && (this.limitedUntil > this.now() || LIMIT_ERROR.test(error))) this.limited(error)
+      else if (failed) this.setSession('failed', error)
       else this.setSession('idle')
     } else if (message.type === 'assistant' || message.type === 'user') {
+      if ((m as { error?: string }).error === 'rate_limit' && !(this.limitedUntil > this.now())) this.setLimit(this.now() + RETRY_WITHOUT_RESET_MS)
       this.store.setFact('alive', String(this.now()))
     }
   }
 
+  /** What the CLI says about the plan's limits: rejected means out of usage until it resets. */
+  private onRateLimit(info: RateLimitInfo | undefined): void {
+    if (!info) return
+    const overage = info.overageStatus === 'allowed' || info.overageStatus === 'allowed_warning'
+    if (info.status === 'rejected' && !overage) {
+      this.setLimit(info.resetsAt ? info.resetsAt * 1000 : this.now() + RETRY_WITHOUT_RESET_MS)
+    } else if (this.limitedUntil && info.status !== 'rejected') {
+      this.setLimit(0)
+    }
+  }
+
+  private setLimit(until: number): void {
+    if (until === this.limitedUntil) return
+    this.limitedUntil = until
+    // the harness reads it to hold messages and reminders until then (core.ts)
+    this.store.setFact('limited_until', String(until))
+    this.log(until ? `out of usage until ${new Date(until).toISOString()}` : 'usage available again')
+    this.wake?.()
+  }
+
+  /**
+   * A turn the plan's limit stopped: not a failure of the agent's. What it was handling goes in
+   * again once the limit resets, with a word on why, so nothing is dropped and nobody has to ask.
+   */
+  private limited(error: string): void {
+    if (!(this.limitedUntil > this.now())) this.setLimit(this.now() + RETRY_WITHOUT_RESET_MS)
+    const again = this.turn.map(uuid => this.sent.get(uuid)).filter((m): m is UserMessage => !!m)
+    this.turn = []
+    const at = new Date(this.limitedUntil).toISOString().slice(11, 16)
+    const note = channelTag(
+      'local',
+      { from: 'switchboard' },
+      `Your last turn stopped because the team's Claude plan ran out of usage (${error.slice(0, 200)}). It reset at ${at} UTC. ` +
+        (again.length ? 'Here again is what you were handling when it stopped; carry on with it.' : 'Carry on with what you were doing.'),
+    )
+    this.queue.unshift(...again.map(m => ({ ...m, uuid: randomUUID() })))
+    this.queue.unshift({ type: 'user', uuid: randomUUID(), message: { role: 'user', content: note }, parent_tool_use_id: null, priority: 'next' })
+    this.log(`limited: ${again.length} message(s) go in again after ${at} UTC`)
+    this.setSession('idle')
+  }
+
   /** What the session is doing and what happened to the last messages, for a person looking in. */
-  status(): { busy: boolean; queued: number; recent: Lifecycle[] } {
-    return { busy: this.busy, queued: this.queue.length, recent: [...this.recent].slice(-20) }
+  status(): { busy: boolean; queued: number; recent: Lifecycle[]; limitedUntil?: number } {
+    return { busy: this.busy, queued: this.queue.length, recent: [...this.recent].slice(-20), ...(this.limitedUntil > this.now() ? { limitedUntil: this.limitedUntil } : {}) }
   }
 
   // the record keeps the session's state the way the hook script writes it for an interactive

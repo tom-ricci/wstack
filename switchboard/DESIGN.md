@@ -472,6 +472,13 @@ What runs today, with `postOffice` set (off unless set, so nothing changes until
   with the same previews the router makes (text from MarkItDown, a voice memo's transcript, an
   image, a PDF's first page), from the manager's converter (`POST /preview`); `download_attachment`
   still has the files themselves. A preview that fails leaves the message as it was.
+- **Running out of usage is waited out** (Thomas: "gracefully handle usage limits"). The session
+  host reads the CLI's rate-limit events: a rejected limit (not one that extra usage covers) holds
+  everything for the session until the reset it names, or 30 minutes when it names none. The turn
+  the limit stopped is not counted as a failure: once the limit resets, the agent is told why it
+  stopped and is handed again what it was handling. Meanwhile the harness parks as for a deploy:
+  messages wait with the parked reaction, the bot says "Out of usage: back at 14:00 UTC", and
+  there are no reminders, stuck reports or idle nudges.
 - Tested by `link.test.ts`, `postoffice.test.ts` (a fake Discord, and the agent's real side of the
   link with a stand-in for the session), and `test/linked-e2e.ts`, which runs `host.ts` with a real
   Claude Code session through a post office: the answer to a question came back out as the bot,

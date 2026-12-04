@@ -92,7 +92,7 @@ export class SqliteOutbox implements Outbox {
 }
 
 /** The session-side facts the harness reads to know what the session is doing (session-host.ts writes them). */
-export const SESSION_FACTS = ['session', 'alive', 'hook_seen', 'failed_turn_start'] as const
+export const SESSION_FACTS = ['session', 'alive', 'hook_seen', 'failed_turn_start', 'limited_until'] as const
 
 /** Told to the agent with its tools: messages from programs come in as their own kind. */
 export const LOCAL_NOTE =
@@ -208,16 +208,18 @@ export class Desk {
   }
 
   /** What the manager's bot shows of this desk. */
-  state(): { linked: boolean; parked: boolean; open: number; session: string | null } {
+  state(): { linked: boolean; parked: boolean; open: number; session: string | null; limitedUntil?: number } {
     let session: string | null = null
     try {
       session = (JSON.parse(this.store.getFact('session') ?? 'null') as { state?: string } | null)?.state ?? null
     } catch {}
+    const limitedUntil = Number(this.store.getFact('limited_until') ?? 0)
     return {
       linked: this.link.connected,
       parked: this.core.isParked(),
       open: this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member').length,
       session,
+      ...(limitedUntil > Date.now() ? { limitedUntil } : {}),
     }
   }
 
