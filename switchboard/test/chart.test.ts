@@ -110,4 +110,16 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(render(team).some(d => d.metadata.name === 'front-door')).toBe(false)
     expect(render({ ...team, postOffice: false, frontDoor: { enabled: true } }).some(d => d.metadata.name === 'front-door')).toBe(false)
   })
+
+  test("the manager's bot: its own token, the team's admins and servers, with or without the post office", () => {
+    for (const postOffice of [true, false]) {
+      const docs = render({ ...team, postOffice, bot: { enabled: true, opsChannel: '777' } })
+      const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+      expect(config.bot).toEqual({ tokenFile: '/secrets/bot/token', admins: ['1'], servers: ['900'], opsChannel: '777' })
+      const sources = find(docs, 'Deployment', 'manager').spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
+      expect(sources[0].secret).toEqual({ name: 'manager-bot', items: [{ key: 'DISCORD_BOT_TOKEN', path: 'bot/token' }] })
+      expect(sources.length).toBe(postOffice ? 4 : 1)
+    }
+    expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).bot).toBeUndefined()
+  })
 })

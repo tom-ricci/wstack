@@ -22,6 +22,14 @@
 {{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "desks" $desks) -}}
 {{- end -}}
 {{- $door := and $office (.Values.frontDoor | default dict).enabled -}}
+{{- $bot := (.Values.bot | default dict).enabled -}}
+{{- if $bot -}}
+{{- $_ := set $config "bot" (dict
+  "tokenFile" "/secrets/bot/token"
+  "admins" (.Values.admins | default list)
+  "servers" (.Values.servers | default list)
+  "opsChannel" (.Values.bot.opsChannel | default "")) -}}
+{{- end -}}
 {{- if $door -}}
 {{- $_ := set $config "frontDoor" (dict
   "port" 8780
@@ -139,11 +147,14 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
-            {{- if $office }}
-            # each agent's bot token and link token, and the desks' records
+            {{- if or $office $bot }}
+            # each agent's bot token and link token, the manager's own bot token
             - name: secrets
               mountPath: /secrets
               readOnly: true
+            {{- end }}
+            {{- if $office }}
+            # the desks' records
             - name: data
               mountPath: /data
             {{- end }}
@@ -156,11 +167,20 @@ spec:
         - name: config
           configMap:
             name: manager
-        {{- if $office }}
+        {{- if or $office $bot }}
         - name: secrets
           projected:
             defaultMode: 0400
             sources:
+              {{- if $bot }}
+              # the manager's own bot (not one of the agents')
+              - secret:
+                  name: manager-bot
+                  items:
+                    - key: DISCORD_BOT_TOKEN
+                      path: bot/token
+              {{- end }}
+              {{- if $office }}
               {{- range .Values.agents }}
               - secret:
                   name: agent-{{ .id }}
@@ -186,6 +206,9 @@ spec:
                     - key: keys.json
                       path: front-door/keys.json
               {{- end }}
+              {{- end }}
+        {{- end }}
+        {{- if $office }}
         - name: data
           persistentVolumeClaim:
             claimName: manager-data

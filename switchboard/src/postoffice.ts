@@ -59,6 +59,9 @@ export type PostOfficeOptions = {
    * agent gets the answer tool.
    */
   answer?: (askId: string, author: string, text: string) => string
+  /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
+  onLongAway?: (desk: Desk, downForMs: number) => void
+  longAwayMs?: number
   log?: (line: string) => void
 }
 
@@ -101,6 +104,9 @@ export class Desk {
   readonly link: AgentLink
   readonly transport: Transport
   private awayTimer: ReturnType<typeof setTimeout> | null = null
+  private longTimer: ReturnType<typeof setTimeout> | null = null
+  onLongAway: ((downForMs: number) => void) | null = null
+  longAwayMs = 5 * 60_000
   private ticker: ReturnType<typeof setInterval> | null = null
   private started = false
 
@@ -186,8 +192,8 @@ export class Desk {
 
   /** The agent's link came up or went down. */
   linkChanged(up: boolean): void {
-    if (this.awayTimer) clearTimeout(this.awayTimer)
-    this.awayTimer = null
+    for (const t of [this.awayTimer, this.longTimer]) if (t) clearTimeout(t)
+    this.awayTimer = this.longTimer = null
     if (up) {
       if (this.started) this.core.unpark()
       return
@@ -195,11 +201,28 @@ export class Desk {
     this.awayTimer = setTimeout(() => {
       if (!this.link.connected && this.started) void this.core.park('Restarting: back soon')
     }, this.awayAfterMs)
+    this.longTimer = setTimeout(() => {
+      if (!this.link.connected) this.onLongAway?.(this.longAwayMs)
+    }, this.longAwayMs)
+  }
+
+  /** What the manager's bot shows of this desk. */
+  state(): { linked: boolean; parked: boolean; open: number; session: string | null } {
+    let session: string | null = null
+    try {
+      session = (JSON.parse(this.store.getFact('session') ?? 'null') as { state?: string } | null)?.state ?? null
+    } catch {}
+    return {
+      linked: this.link.connected,
+      parked: this.core.isParked(),
+      open: this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member').length,
+      session,
+    }
   }
 
   async stop(): Promise<void> {
     if (this.ticker) clearInterval(this.ticker)
-    if (this.awayTimer) clearTimeout(this.awayTimer)
+    for (const t of [this.awayTimer, this.longTimer]) if (t) clearTimeout(t)
     await this.core.stop()
   }
 }
@@ -218,6 +241,8 @@ export class PostOffice {
       const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
       const deskLog = (line: string) => log(`${spec.id}: ${line}`)
       const desk = new Desk(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, deskLog, options.answer)
+      if (options.longAwayMs) desk.longAwayMs = options.longAwayMs
+      if (options.onLongAway) desk.onLongAway = ms => options.onLongAway!(desk, ms)
       this.desks.set(spec.id, desk)
       this.links.set(spec.id, desk.link)
       tokens.set(spec.linkToken, spec.id)

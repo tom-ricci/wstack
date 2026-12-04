@@ -21,6 +21,7 @@
 import { appendFileSync, chmodSync, readFileSync, rmSync } from 'fs'
 import { fromFile } from './config.ts'
 import { DiscordTransport } from './discord.ts'
+import { ManagerBot } from './bot.ts'
 import { PostOffice } from './postoffice.ts'
 import { Store as AskStore } from './sb/asks.ts'
 import { createApp as createFrontDoor, readKeysFile } from './sb/frontdoor.ts'
@@ -84,6 +85,19 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     mirrorAnswers?: boolean
     /** The built client (dist/sb.mjs), handed out at /sb.mjs. */
     client?: string
+  }
+  /**
+   * The manager's own bot (bot.ts): slash commands for the admins, and notices with buttons in the
+   * ops channel. A bot of its own, not one of the agents'.
+   */
+  bot?: {
+    tokenFile: string
+    /** Who may use its commands and buttons: Discord user ids. */
+    admins: string[]
+    /** The servers its commands are registered in. */
+    servers: string[]
+    /** Where it posts notices and what admins did. */
+    opsChannel?: string
   }
 }
 
@@ -207,7 +221,25 @@ export function mayRestart(earlier: number[], now: number, perHour: number): boo
   return earlier.filter(t => now - t < 60 * 60_000).length < perHour
 }
 
-export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner, log: (entry: Record<string, unknown>) => void = () => {}) {
+/** What the manager's own bot is told: something an admin may want to act on. */
+export type Notice = { agent: string; name: string; text: string; actions: ('restart' | 'fresh')[] }
+
+export type ManagerHooks = {
+  /**
+   * Asks an agent to start afresh by itself (behind a post office: over its link). Without it, a
+   * fresh start is the runner's, and a runner of agents that restart themselves cannot do one.
+   */
+  askFresh?: (agent: ManagedAgent, reason: string) => Promise<boolean>
+  /** A notice for the admins (the manager's bot posts it, with buttons). */
+  notice?: (notice: Notice) => void
+}
+
+export function createManager(
+  config: ManagerConfig,
+  runner: Runner = tmuxRunner,
+  log: (entry: Record<string, unknown>) => void = () => {},
+  hooks: ManagerHooks = {},
+) {
   const router = createRouter(config)
   const freshStarts = new Map<string, number[]>()
   const last = new Map<string, Report & { at: number }>()
@@ -237,7 +269,8 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
     for (const [id, p] of prepares) if (now - p.at > PREPARE_TTL_MS) prepares.delete(id)
   }
 
-  async function freshStart(agent: ManagedAgent, reason: string): Promise<void> {
+  /** ask: an admin's order, so the agent has to be told (a refusal's report is answered instead). */
+  async function freshStart(agent: ManagedAgent, reason: string, ask = false): Promise<void> {
     if (restarting.has(agent.id)) return
     const now = Date.now()
     const earlier = freshStarts.get(agent.id) ?? []
@@ -251,7 +284,7 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
       // a moment for the agent's own line about the failure to reach the chat
       await Bun.sleep(4000)
       log({ agent: agent.name, action: 'fresh start', reason })
-      await runner.start(agent, true, reason)
+      if (!(ask && (await hooks.askFresh?.(agent, reason)))) await runner.start(agent, true, reason)
     } finally {
       restarting.delete(agent.id)
     }
@@ -269,8 +302,12 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
       last.set(agent.id, { ...report, at: Date.now() })
       log({ ...report, agent: agent.name })
       if (report.event === 'failed' && curedByFreshStart(report.error)) {
+        // the answer is what starts it afresh: the harness (here or in the post office) acts on it
         void freshStart(agent, 'a message was refused by the model').catch(e => log({ agent: agent.name, error: String(e) }))
         return { action: 'fresh start' }
+      }
+      if (report.event === 'failed') {
+        hooks.notice?.({ agent: agent.id, name: agent.name, text: `${agent.name}'s turn failed: ${(report.error ?? 'no reason given').slice(0, 300)}`, actions: ['restart', 'fresh'] })
       }
       return { action: 'noted' }
     },
@@ -346,7 +383,7 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
 
     /** Restarts one agent where it stands, keeping its conversation: for one that is stuck. */
     async restart(name: string): Promise<{ action: string }> {
-      const agent = config.agents.find(a => a.name === name || a.id === name)
+      const agent = find(name)
       if (!agent) return { action: 'unknown agent' }
       log({ agent: agent.name, action: 'restart' })
       await runner.start(agent, false)
@@ -367,6 +404,39 @@ export function createManager(config: ManagerConfig, runner: Runner = tmuxRunner
 
     async startAllAgain(): Promise<void> {
       for (const agent of config.agents) await runner.start(agent, false)
+    },
+
+    /** A new conversation for one agent, by an admin's order (still at most a few an hour). */
+    async fresh(name: string, reason = 'an admin asked for a fresh start'): Promise<{ action: string }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      const before = (freshStarts.get(agent.id) ?? []).length
+      await freshStart(agent, reason, true)
+      return { action: (freshStarts.get(agent.id) ?? []).length > before ? 'started afresh' : 'not started afresh: too many fresh starts in the last hour' }
+    },
+
+    /** Stops one agent until someone starts it again. */
+    async stop(name: string): Promise<{ action: string }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      if (!runner.stop) return { action: 'this runner cannot stop agents' }
+      await runner.stop(agent)
+      log({ agent: agent.name, action: 'stop' })
+      return { action: 'stopped' }
+    },
+
+    /** Starts one stopped agent again (or restarts a running one), keeping its conversation. */
+    async start(name: string): Promise<{ action: string }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      await runner.start(agent, false)
+      log({ agent: agent.name, action: 'start' })
+      return { action: 'started' }
+    },
+
+    /** The agents, by id and name, for whoever lists them (the bot's commands). */
+    agents(): { id: string; name: string }[] {
+      return config.agents.map(a => ({ id: a.id, name: a.name }))
     },
 
     async status() {
@@ -393,11 +463,29 @@ if (import.meta.main) {
   const runner = config.runner === 'kubernetes' ? kubernetesRunner(config.namespace ?? 'default') : config.runner === 'self' ? selfRunner : tmuxRunner
   // the orders that stop and restart agents are only taken with this secret. agents never have it
   const adminSecret = process.env.SWITCHBOARD_ADMIN_SECRET
-  const manager = createManager(config, runner, entry => {
-    const line = JSON.stringify({ at: new Date().toISOString(), ...entry })
-    console.error(`switchboard manager: ${line}`)
-    if (logFile) appendFileSync(logFile, line + '\n')
-  })
+  // the manager's bot and the post office both come after the manager; the hooks reach them late
+  let bot: ManagerBot | null = null
+  let office: PostOffice | null = null
+  const deskOf = (agent: ManagedAgent) => (office ? [...office.desks.values()].find(d => d.transport.me().id === agent.id) : undefined)
+  const manager = createManager(
+    config,
+    runner,
+    entry => {
+      const line = JSON.stringify({ at: new Date().toISOString(), ...entry })
+      console.error(`switchboard manager: ${line}`)
+      if (logFile) appendFileSync(logFile, line + '\n')
+    },
+    {
+      // behind the post office, an agent is told to start afresh over its link
+      askFresh: async (agent, reason) => {
+        const desk = deskOf(agent)
+        if (!desk?.link.connected) return false
+        await desk.link.call('start-afresh', { reason })
+        return true
+      },
+      notice: n => void bot?.post(n.text, { name: n.name, actions: n.actions }),
+    },
+  )
   /** The orders only an admin gives: stopping and starting agents, and deploys. */
   async function admin(request: Request, url: URL): Promise<Response | null> {
     if (request.method === 'POST' && url.pathname === '/restart') return Response.json(await manager.restart(((await request.json()) as { agent: string }).agent))
@@ -437,8 +525,12 @@ if (import.meta.main) {
         },
       )
     : null
-  const office = config.postOffice
+  office = config.postOffice
     ? new PostOffice({
+        onLongAway: (desk, ms) => {
+          const name = desk.transport.me().name || desk.id
+          void bot?.post(`${name}'s session has been gone for ${Math.round(ms / 60_000)} minutes: messages for it are waiting.`, { name, actions: ['restart'] })
+        },
         answer: door ? (askId, author, text) => door.answer(askId, author, text) : undefined,
         dir: config.postOffice.dir,
         log: officeLog,
@@ -512,6 +604,24 @@ if (import.meta.main) {
   if (office) {
     await office.start()
     officeLog(`${office.desks.size} desks open`)
+  }
+  if (config.bot) {
+    const desks = office
+    bot = new ManagerBot({
+      token: readFileSync(config.bot.tokenFile, 'utf8').trim(),
+      admins: config.bot.admins,
+      servers: config.bot.servers,
+      opsChannel: config.bot.opsChannel,
+      ops: manager,
+      desks: desks
+        ? () => [...desks.desks.values()].map(d => ({ name: config.agents.find(a => a.id === d.transport.me().id)?.name ?? d.id, ...d.state() }))
+        : undefined,
+      log: line => console.error(`switchboard bot: ${line}`),
+    })
+    await bot.start().catch(e => {
+      console.error(`switchboard bot: could not start: ${e}`)
+      bot = null
+    })
   }
   if (process.argv.includes('--start-all')) await manager.startAll()
 }

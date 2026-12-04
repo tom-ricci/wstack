@@ -22,6 +22,15 @@ Secret `links`, one key per agent) and keeps across upgrades. The manager keeps 
 volume of its own (`manager-data`, `managerStorage`), which uninstalling leaves in place. With
 `postOffice: false`, each agent holds its own bot token and record, as before.
 
+**The manager's bot** (`bot.enabled`): slash commands for the admins and notices with buttons in
+`bot.opsChannel`. It is a bot of its own, from the Secret `manager-bot` (`DISCORD_BOT_TOKEN`),
+invited to the servers with the `applications.commands` scope.
+
+**The front door** (`frontDoor.enabled`, needs the post office): agents outside the team ask over
+HTTPS on port 8780, the Service `front-door`, which is the only thing to point a tunnel at. It
+needs the Secret `front-door` with `WEBHOOK` (a webhook into the forum the asks go to) and
+`keys.json` (the first admin's key).
+
 What the rules enforce:
 
 - An agent's pod gets no Kubernetes credentials at all, so it can't see or touch anything in the

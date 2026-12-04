@@ -27,6 +27,12 @@ managerStorage: 1Gi
 # and get one answer back (src/sb). Its port, 8780, is the Service front-door: point a tunnel or an
 # ingress there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to)
 # and keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])
+# the manager's own bot: slash commands for the admins (/status, /restart, /fresh, /stop, /start)
+# and notices with buttons in the ops channel. Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a
+# bot of its own, invited to the servers with the applications.commands scope
+bot:
+  enabled: false
+  opsChannel: ""
 frontDoor:
   enabled: false
   publicUrl: https://sb.example.com

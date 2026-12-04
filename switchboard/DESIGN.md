@@ -460,6 +460,13 @@ What runs today, with `postOffice` set (off unless set, so nothing changes until
   in the post, goes back to the asker, who waits for it with `sb wait`. A later answer is a
   revision. Asks are one answer out, because an agent waiting on the other side has to know when it
   has its answer.
+- **The manager has a bot of its own** (`bot.ts`, step 4), a plain program, not an agent. The
+  admins' slash commands: `/status` (each agent: running, linked, its session's state, what it has
+  open, its last report, its fresh starts), `/restart`, `/fresh` (behind the post office the agent
+  is told over its link), `/stop` and `/start`, for one agent or all. Each is checked against the
+  admins in code and logged in the ops channel. Notices go there too, with buttons: a turn that
+  failed in a way a fresh start does not cure (Restart, Fresh start), and an agent whose link has
+  been down five minutes (Restart). It does not chat.
 - Tested by `link.test.ts`, `postoffice.test.ts` (a fake Discord, and the agent's real side of the
   link with a stand-in for the session), and `test/linked-e2e.ts`, which runs `host.ts` with a real
   Claude Code session through a post office: the answer to a question came back out as the bot,
@@ -519,9 +526,9 @@ The rest of the plan:
 1. A trial on one real agent with the code as it is, headless.
 2. Done: the deploy foundation: `deploy/k8s.ts` ported to the Helm chart (checked by rendering both
    and comparing), Nix-built images, CI that builds and publishes them.
-3. The post office: Discord connections move into the manager; envelopes, a token per sender,
+3. Done: the post office: Discord connections move into the manager; envelopes, a token per sender,
    the "program" kind of sender.
-4. The manager's bot: slash commands, buttons on notices, an ops channel.
+4. Done: the manager's bot: slash commands, buttons on notices, an ops channel.
 5. The first programs: the schedule runner and the idle nudge.
 6. Moving the team to k3s on nexus, one agent at a time.
 
