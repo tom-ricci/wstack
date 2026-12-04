@@ -7,7 +7,7 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'fs'
 import { dirname } from 'path'
-import type { Addressed, ChannelInfo, MessageState, Msg, Outcome, SenderKind } from './types.ts'
+import { isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type Outcome, type SenderKind } from './types.ts'
 
 export type Row = {
   id: string
@@ -218,7 +218,7 @@ export class Store {
       .all(channelId) as { kind: SenderKind }[]
     let run = 0
     for (const row of rows) {
-      if (row.kind === 'admin' || row.kind === 'member') break
+      if (isPerson(row.kind)) break
       if (row.kind === 'agent' || row.kind === 'self') run++
     }
     return run

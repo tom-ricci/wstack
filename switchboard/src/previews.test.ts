@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
 import { Switchboard } from './core.ts'
-import { FakeServer, FakeTransport } from './fake.ts'
+import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { Store } from './store.ts'
 import type { Notification } from './types.ts'
 import { createRouter } from './router.ts'
@@ -14,11 +13,7 @@ function world(previewer?: (a: { name: string }[]) => Promise<string | null>) {
   server.addUser('botA', 'Ada', true)
   server.addChannel({ id: 'general1', kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
   const dm = server.addChannel({ id: 'dm-admin1-botA', kind: 'dm', name: 'Sam', dmUserId: 'admin1' })
-  const config: Config = {
-    token: 'x', stateDir: '/tmp/previews-test', admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general1'],
-    timing: { ...DEFAULT_TIMING }, features: { plainHistory: true, pass: false, interrupt: false, addressedOnly: false, handoff: false },
-    reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
-  }
+  const config = testConfig({ stateDir: '/tmp/previews-test', admins: ['admin1'], channels: ['general1'], features: { pass: false, interrupt: false } })
   const got: Notification[] = []
   const asked: string[][] = []
   const core = new Switchboard({

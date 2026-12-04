@@ -4,6 +4,8 @@
  * The webhook only posts; the server never reads Discord.
  */
 
+import { postWebhook, refusal } from '../webhook.ts'
+
 export type DiscordOptions = {
   /** the forum's webhook URL (a secret: it posts as the webhook) */
   webhook: string
@@ -17,11 +19,6 @@ export type Posted = { thread: string; message: string }
 
 /** Discord refuses a webhook username containing these. */
 const BANNED = /discord|clyde/gi
-
-/** A webhook URL is a secret: error text never carries it. */
-export function redact(text: string): string {
-  return text.replace(/\/webhooks\/\d+\/[\w-]+/g, '/webhooks/<secret>')
-}
 
 /** Splits text into pieces of at most `size`, at a line break or space when there is one. */
 export function split(text: string, size = 2000): string[] {
@@ -71,20 +68,12 @@ export class Discord {
   }
 
   private async execute(body: Record<string, unknown>, thread?: string, mention?: string): Promise<Posted> {
-    const fetcher = this.options.fetcher ?? fetch
-    const sleep = this.options.sleep ?? ((ms: number) => new Promise(r => setTimeout(r, ms)))
-    const url = new URL(this.options.webhook)
-    url.searchParams.set('wait', 'true')
-    if (thread) url.searchParams.set('thread_id', thread)
-    const payload = JSON.stringify({ ...body, allowed_mentions: { parse: [], users: mention ? [mention] : [] } })
-    const send = () => fetcher(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload })
-    let response = await send()
-    for (let tries = 0; response.status === 429 && tries < 3; tries++) {
-      const after = Number(((await response.json().catch(() => ({}))) as { retry_after?: number }).retry_after ?? 1)
-      await sleep(Math.min(after, 30) * 1000)
-      response = await send()
-    }
-    if (!response.ok) throw new Error(redact(`Discord answered ${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`))
+    const response = await postWebhook(
+      this.options.webhook,
+      { ...body, allowed_mentions: { parse: [], users: mention ? [mention] : [] } },
+      { retries: 3, thread, fetcher: this.options.fetcher, sleep: this.options.sleep },
+    )
+    if (!response.ok) throw new Error(await refusal(response))
     const message = (await response.json()) as { id: string; channel_id: string }
     return { thread: message.channel_id, message: message.id }
   }

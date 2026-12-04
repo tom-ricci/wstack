@@ -2,8 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from '../config.ts'
-import { FakeServer, FakeTransport } from '../fake.ts'
+import { FakeServer, FakeTransport, testConfig } from '../fake.ts'
 import { linkedSide } from '../linked.ts'
 import { PostOffice } from '../postoffice.ts'
 import { Store as Record } from '../store.ts'
@@ -60,11 +59,7 @@ describe('the front door through the post office', () => {
       { store: asks, discord: new Webhook({ webhook: 'https://discord.com/api/webhooks/1/x', fetcher }), log: () => {} },
     )
 
-    const config: Config = {
-      token: 'x', stateDir: '', admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['bridge'],
-      timing: { ...DEFAULT_TIMING }, features: { plainHistory: true, pass: false, interrupt: false, addressedOnly: false, handoff: false },
-      reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
-    }
+    const config = testConfig({ stateDir: '', admins: ['admin1'], channels: ['bridge'], features: { pass: false, interrupt: false } })
     const office = new PostOffice({
       dir: join(dir, 'office'),
       desks: [{ id: 'ada', config, linkToken: 't' }],

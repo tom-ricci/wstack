@@ -16,6 +16,9 @@ export type SenderKind =
   /** Anyone else. Recorded, never delivered and never shown as context. */
   | 'stranger'
 
+/** A person on the team, as opposed to an agent, this agent itself or a stranger. */
+export const isPerson = (kind: SenderKind): boolean => kind === 'admin' || kind === 'member'
+
 /** Who a message is addressed to, from this agent's point of view. */
 export type Addressed =
   /** Mentions this agent, replies to one of its messages, or is a DM. */
@@ -152,6 +155,13 @@ export interface Transport {
   download(channelId: string, messageId: string, dir: string): Promise<string[]>
   askPermission(userIds: string[], request: PermissionRequest): Promise<void>
 }
+
+/** A tool the agent is given, and what a call to one answers. */
+export type ToolDef = { name: string; description: string; inputSchema: Record<string, unknown> }
+export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
+
+/** A file the agent sends with a reply, behind a post office: it lives on the agent's disk, so its bytes come along. */
+export type Upload = { name: string; data: string }
 
 /** What is pushed into the Claude Code session: text, plus a flat map of attributes. */
 export type Notification = { content: string; meta: Record<string, string> }

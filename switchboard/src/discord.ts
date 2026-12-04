@@ -9,9 +9,9 @@ import {
   RadioGroupOptionBuilder, RESTJSONErrorCodes, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
-import { saveTo } from './download.ts'
-import { mkdirSync, statSync } from 'fs'
-import { basename, extname, join } from 'path'
+import { saveAll } from './download.ts'
+import { statSync } from 'fs'
+import { basename, extname } from 'path'
 import type {
   ChannelInfo, Part, HistoryQuery, Msg, PermissionRequest, Presence, SendOptions, Transport, TransportHandlers,
 } from './types.ts'
@@ -498,18 +498,7 @@ export class DiscordTransport implements Transport {
   async download(channelId: string, messageId: string, dir: string): Promise<string[]> {
     const channel = await this.textChannel(channelId)
     const message = await channel.messages.fetch(messageId)
-    const paths: string[] = []
-    mkdirSync(dir, { recursive: true })
-    for (const attachment of message.attachments.values()) {
-      const name = attachment.name ?? attachment.id
-      const ext = (name.includes('.') ? name.slice(name.lastIndexOf('.') + 1) : 'bin').replace(/[^a-zA-Z0-9]/g, '') || 'bin'
-      const path = join(dir, `${Date.now()}-${attachment.id}.${ext}`)
-      await saveTo(attachment.url, path, attachment.size).catch(e => {
-        throw new Error(`couldn't download ${name}: ${e instanceof Error ? e.message : e}`)
-      })
-      paths.push(path)
-    }
-    return paths
+    return saveAll([...message.attachments.values()].map(a => ({ id: a.id, name: a.name ?? a.id, url: a.url, size: a.size })), dir)
   }
 
   // ---------------------------------------------------------------- permission prompts

@@ -2,8 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
-import { FakeServer, FakeTransport } from './fake.ts'
+import type { Config } from './config.ts'
+import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { PostOffice } from './postoffice.ts'
 import { Store } from './store.ts'
@@ -41,10 +41,7 @@ async function world(options: { awayAfterMs?: number } = {}) {
   server.addUser(ADMIN, 'Sam')
   server.addUser('botA', 'Ada', true)
   server.addChannel({ id: GENERAL, kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
-  const config: Config = {
-    token: 'x', stateDir: '', admins: [ADMIN], members: [], memberRoles: [], agents: [], servers: [], channels: [GENERAL],
-    timing: { ...DEFAULT_TIMING }, features: { ...ALL_OFF }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
-  }
+  const config = testConfig({ stateDir: '', admins: [ADMIN], channels: [GENERAL], features: ALL_OFF })
   const transport = new FilesTransport(server, server.users.get('botA')!)
   const office = new PostOffice({
     dir: join(dir, 'office'),

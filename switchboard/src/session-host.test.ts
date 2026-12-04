@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
 import { Switchboard } from './core.ts'
-import { FakeServer, FakeTransport } from './fake.ts'
+import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { channelTag, SessionHost, type Session, type UserMessage } from './session-host.ts'
 import { Store } from './store.ts'
 
@@ -145,11 +144,7 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
     const store = new Store(':memory:')
     const host = new SessionHost(store, () => {}, now)
     const s = fakeSession(host)
-    const config: Config = {
-      token: 'x', stateDir: '/tmp/switchboard-test', admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general'],
-      timing: { ...DEFAULT_TIMING }, features: { ...DEFAULT_FEATURES, interrupt: true }, reactions: { ...DEFAULT_REACTIONS },
-      intents: { members: false, presence: false }, protectedPaths: [],
-    }
+    const config = testConfig({ admins: ['admin1'], channels: ['general'], features: { interrupt: true } })
     const order: string[] = []
     const core = new Switchboard({
       config, store, transport: new FakeTransport(server, server.users.get('agentA')!), now,

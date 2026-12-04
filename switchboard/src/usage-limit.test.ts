@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config } from './config.ts'
+import { DEFAULT_REACTIONS } from './config.ts'
 import { Switchboard } from './core.ts'
-import { FakeServer, FakeTransport } from './fake.ts'
+import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { SessionHost, type UserMessage } from './session-host.ts'
 import { Store } from './store.ts'
 import type { Notification } from './types.ts'
@@ -81,11 +81,7 @@ describe('the harness, out of usage', () => {
     server.addUser('admin1', 'Sam')
     server.addUser('botA', 'Ada', true)
     server.addChannel({ id: 'general1', kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
-    const config: Config = {
-      token: 'x', stateDir: '/tmp/limit-test', admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general1'],
-      timing: { ...DEFAULT_TIMING }, features: { plainHistory: true, pass: false, interrupt: false, addressedOnly: false, handoff: false },
-      reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
-    }
+    const config = testConfig({ stateDir: '/tmp/limit-test', admins: ['admin1'], channels: ['general1'], features: { pass: false, interrupt: false } })
     const store = new Store(':memory:')
     const got: Notification[] = []
     const core = new Switchboard({ config, store, transport: new FakeTransport(server, server.users.get('botA')!), now: () => t, emit: n => void got.push(n) })

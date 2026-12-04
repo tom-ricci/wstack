@@ -6,6 +6,7 @@
 
 import { excerpt, place } from './format.ts'
 import type { Store } from './store.ts'
+import { isPerson } from './types.ts'
 
 export function stopGate(store: Store, now: number, alreadyBlocked: boolean): { decision: 'block'; reason: string } | null {
   // only those the agent had in front of it during this turn: a message handed over while it
@@ -17,7 +18,7 @@ export function stopGate(store: Store, now: number, alreadyBlocked: boolean): { 
   } catch {}
   const open = store
     .open()
-    .filter(r => (r.kind === 'admin' || r.kind === 'member') && r.nudges === 0)
+    .filter(r => isPerson(r.kind) && r.nudges === 0)
     .filter(r => (r.deliveredAt ?? 0) <= turnStart + 2000)
   if (open.length === 0 || alreadyBlocked) return null
   for (const row of open) store.countNudge(row.id, now)

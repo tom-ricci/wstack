@@ -10,9 +10,9 @@
  */
 
 import { callTool } from '../src/agent.ts'
-import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from '../src/config.ts'
+import type { Features, Timing } from '../src/config.ts'
 import { Switchboard, type Passer, type Selector } from '../src/core.ts'
-import { FakeServer, FakeTransport } from '../src/fake.ts'
+import { FakeServer, FakeTransport, testConfig } from '../src/fake.ts'
 import type { Probe } from '../src/probe.ts'
 import { createRouter, type RouterConfig } from '../src/router.ts'
 import { channelTag } from '../src/session-host.ts'
@@ -195,26 +195,19 @@ export async function run(scenario: Scenario): Promise<string> {
         })
     : undefined
 
-  const features: Features = { ...DEFAULT_FEATURES, ...scenario.features }
-  const timing: Timing = { ...DEFAULT_TIMING, ...scenario.timing }
   const make = (def: { name: string }, store = new Store(':memory:')): Agent => {
     const id = idOf(def.name)
-    const config: Config = {
+    const config = testConfig({
       token: 'scenario',
       stateDir: '/tmp/switchboard-scenario',
       admins: people.filter(([, r]) => r === 'admin').map(([n]) => idOf(n)),
       members: people.filter(([, r]) => r === 'member').map(([n]) => idOf(n)),
-      memberRoles: [],
       agents: agentDefs.map(a => idOf(a.name)).filter(x => x !== id),
-      servers: [],
       channels: channelNames,
-      timing,
-      features,
-      reactions: { ...DEFAULT_REACTIONS },
+      timing: scenario.timing,
+      features: scenario.features,
       router: router ? 'scenario' : undefined,
-      intents: { members: false, presence: false },
-      protectedPaths: [],
-    }
+    })
     const transport = new FakeTransport(server, server.users.get(id)!)
     const agent: Agent = { id, name: def.name, core: null as unknown as Switchboard, store, transport, probe: { status: 'idle' }, up: false }
     agent.core = new Switchboard({

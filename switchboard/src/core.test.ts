@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
+import { DEFAULT_FEATURES, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
 import { instructions, toolList } from './agent.ts'
 import { Switchboard, type Passer, type Selector } from './core.ts'
 import { createManager, curedByFreshStart, mayRestart, type ManagedAgent, type Runner } from './manager.ts'
 import { pick, type Probe } from './probe.ts'
 import { createRouter, parse, type RouterConfig } from './router.ts'
-import { FakeServer, FakeTransport } from './fake.ts'
+import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { chunk } from './format.ts'
 import { Store } from './store.ts'
 import type { Notification } from './types.ts'
@@ -34,12 +34,11 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
   for (const id of agentIds) server.addUser(id, names[id] ?? id, true)
 
   const make = (id: string, store = new Store(':memory:')): Agent => {
-    const config: Config = {
-      token: 'x', stateDir: '/tmp/switchboard-test', admins: [ADMIN], members: [MEMBER], memberRoles: [],
-      agents: agentIds.filter(a => a !== id), servers: [], channels: [GENERAL],
-      timing: { ...DEFAULT_TIMING, ...extra.timing }, features: { ...ALL_OFF, ...extra.features }, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
+    const config = testConfig({
+      admins: [ADMIN], members: [MEMBER], agents: agentIds.filter(a => a !== id), channels: [GENERAL],
+      timing: extra.timing, features: { ...ALL_OFF, ...extra.features },
       ...extra.config,
-    }
+    })
     const transport = new FakeTransport(server, server.users.get(id)!)
     const got: Notification[] = []
     const permissions: [string, boolean][] = []

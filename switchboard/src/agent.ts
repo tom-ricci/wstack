@@ -5,10 +5,8 @@
 
 import type { Config } from './config.ts'
 import type { Passer, Selector, Switchboard } from './core.ts'
-import type { Transport } from './types.ts'
+import type { ToolDef, ToolResult, Transport } from './types.ts'
 import { FILE_LIMITS, fileKind, unread, type AttachmentInfo, type FileIn } from './attachments.ts'
-
-export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
 
 /** The standing instructions on how Discord messages arrive and what to do with them. */
 export function instructions(config: Config): string {
@@ -160,7 +158,7 @@ const PAPER_CUT_TOOL = {
  * The tools this agent gets: pass only with passing switched on and a router to pass through,
  * paper_cut only with a paper-cuts forum.
  */
-export function toolList(config: Config): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+export function toolList(config: Config): ToolDef[] {
   return [...TOOLS, ...(config.features.pass && config.router ? [PASS_TOOL] : []), ...(config.paperCuts ? [PAPER_CUT_TOOL] : [])]
 }
 

@@ -24,13 +24,10 @@ import { Switchboard } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from './link.ts'
 import { stopGate } from './stopgate.ts'
 import { Store } from './store.ts'
-import type { Notification, PermissionRequest, Transport } from './types.ts'
+import type { Notification, PermissionRequest, Transport, Upload } from './types.ts'
 
 /** What the post office hands to an agent's session. */
 export type Delivery = { notification: Notification } | { say: { from: string; text: string } }
-
-/** A file the agent sends with a reply: it lives on the agent's disk, so its bytes come along. */
-export type FileIn = { name: string; data: string }
 
 export type DeskSpec = {
   /** The agent's short id (the one its link token signs in as). */
@@ -152,7 +149,7 @@ export class Desk {
       tools: [...toolList(config), ...(this.answer ? [ANSWER_TOOL] : [])],
       instructions: instructions(config) + LOCAL_NOTE,
     }))
-    link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: FileIn[] }) => {
+    link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) => {
       if (name === 'answer' && this.answer) {
         const text = this.answer(String(args?.ask_id ?? ''), this.transport.me().name || this.id, String(args?.text ?? ''))
         return { content: [{ type: 'text', text }], ...(text.startsWith('answer sent') ? {} : { isError: true }) }
@@ -217,7 +214,7 @@ export class Desk {
     return {
       linked: this.link.connected,
       parked: this.core.isParked(),
-      open: this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member').length,
+      open: this.core.openForPeople().length,
       session,
       ...(limitedUntil > Date.now() ? { limitedUntil } : {}),
     }

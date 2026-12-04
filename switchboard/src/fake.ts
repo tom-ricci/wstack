@@ -8,7 +8,22 @@ import type {
   ChannelInfo, HistoryQuery, Mention, Msg, PermissionRequest, Part, Presence, Reaction, SendOptions,
   Transport, TransportHandlers,
 } from './types.ts'
+import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
 import { idAfter } from './store.ts'
+
+/**
+ * A harness config for a test: what a team that sets nothing gets, with nobody on the team and
+ * nowhere to listen until the test says so. timing and features are laid over the defaults.
+ */
+export function testConfig(over: Omit<Partial<Config>, 'timing' | 'features'> & { timing?: Partial<Timing>; features?: Partial<Features> } = {}): Config {
+  return {
+    token: 'x', stateDir: '/tmp/switchboard-test', admins: [], members: [], memberRoles: [], agents: [], servers: [], channels: [],
+    reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
+    ...over,
+    timing: { ...DEFAULT_TIMING, ...over.timing },
+    features: { ...DEFAULT_FEATURES, ...over.features },
+  }
+}
 
 export type FakeUser = { id: string; name: string; bot: boolean }
 

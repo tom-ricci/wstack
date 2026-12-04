@@ -5,17 +5,13 @@
  */
 
 import { chunk } from './format.ts'
+import { postWebhook, redact, refusal } from './webhook.ts'
 
 export type AnnounceResult = { posted: number; error?: string }
 export type AnnounceOptions = { webhook: string; reason?: string; fetcher?: typeof fetch; sleep?: (ms: number) => Promise<unknown> }
 
 /** Discord's SUPPRESS_EMBEDS: the notes' links stay links, without a preview card each. */
 const SUPPRESS_EMBEDS = 1 << 2
-
-/** A webhook URL is a secret (it posts as the webhook): error text never carries it. */
-function redact(text: string): string {
-  return text.replace(/\/webhooks\/\d+\/[\w-]+/g, '/webhooks/<secret>')
-}
 
 /**
  * Posts the notes to the webhook, split into messages Discord accepts. Mentions are switched off,
@@ -35,31 +31,12 @@ export async function announce(
   }
 }
 
-async function post(
-  body: string,
-  options: AnnounceOptions,
-): Promise<AnnounceResult> {
-  const fetcher = options.fetcher ?? fetch
-  const sleep = options.sleep ?? Bun.sleep
-  const url = new URL(options.webhook)
-  // wait: Discord answers once the message is posted, so an error is seen here
-  url.searchParams.set('wait', 'true')
+async function post(body: string, options: AnnounceOptions): Promise<AnnounceResult> {
   const title = `**What changed for the agents${options.reason ? ` (${options.reason})` : ''}**`
   let posted = 0
   for (const content of chunk(`${title}\n${body}`)) {
-    const send = () =>
-      fetcher(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ content, allowed_mentions: { parse: [] }, flags: SUPPRESS_EMBEDS }),
-      })
-    let response = await send()
-    if (response.status === 429) {
-      const after = Number(((await response.json().catch(() => ({}))) as { retry_after?: number }).retry_after ?? 1)
-      await sleep(Math.min(after, 30) * 1000)
-      response = await send()
-    }
-    if (!response.ok) return { posted, error: redact(`Discord answered ${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`) }
+    const response = await postWebhook(options.webhook, { content, allowed_mentions: { parse: [] }, flags: SUPPRESS_EMBEDS }, { retries: 1, fetcher: options.fetcher, sleep: options.sleep })
+    if (!response.ok) return { posted, error: await refusal(response) }
     posted++
   }
   return { posted }

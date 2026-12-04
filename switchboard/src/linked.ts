@@ -12,20 +12,17 @@
  *   from it when to hand over the next message
  */
 
-import { mkdirSync, readFileSync } from 'fs'
+import { readFileSync } from 'fs'
 import { basename, join } from 'path'
 import type { Config } from './config.ts'
 import { checkSendable } from './core.ts'
-import { saveTo } from './download.ts'
+import { downloaded, saveAll } from './download.ts'
 import { LinkClient } from './link.ts'
 import type { Delivery } from './postoffice.ts'
 import { SESSION_FACTS } from './postoffice.ts'
 import type { Facts } from './session-host.ts'
 import type { Store } from './store.ts'
-import type { Attachment, Notification, PermissionRequest } from './types.ts'
-
-export type ToolDef = { name: string; description: string; inputSchema: Record<string, unknown> }
-export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
+import type { Attachment, Notification, PermissionRequest, ToolDef, ToolResult, Upload } from './types.ts'
 
 /** Where the harness runs, as the host sees it: here (host.ts localSide) or in the post office. */
 export interface Side {
@@ -105,7 +102,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
   }
 
   /** A reply's files: checked here (this is where the agent's secrets are), then sent as bytes. */
-  function filesOf(args: Record<string, unknown> | undefined): { name: string; data: string }[] {
+  function filesOf(args: Record<string, unknown> | undefined): Upload[] {
     const paths = (args?.files as string[] | undefined) ?? []
     let total = 0
     return paths.map(path => {
@@ -121,18 +118,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     const chatId = String(args?.chat_id ?? '')
     const messageId = String(args?.message_id ?? '')
     const attachments = await link.call<Attachment[]>('attachments', { chatId, messageId })
-    const dir = join(config.stateDir, 'inbox')
-    mkdirSync(dir, { recursive: true })
-    const paths: string[] = []
-    for (const a of attachments) {
-      const ext = (a.name.includes('.') ? a.name.slice(a.name.lastIndexOf('.') + 1) : 'bin').replace(/[^a-zA-Z0-9]/g, '') || 'bin'
-      const path = join(dir, `${Date.now()}-${a.id}.${ext}`)
-      await saveTo(a.url, path, a.size).catch(e => {
-        throw new Error(`couldn't download ${a.name}: ${e instanceof Error ? e.message : e}`)
-      })
-      paths.push(path)
-    }
-    return paths.length === 0 ? 'message has no attachments' : `downloaded ${paths.length} attachment(s):\n${paths.map(p => '  ' + p).join('\n')}`
+    return downloaded(await saveAll(attachments, join(config.stateDir, 'inbox')))
   }
 
   const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) })

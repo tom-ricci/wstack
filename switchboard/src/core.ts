@@ -14,14 +14,15 @@ import { realpathSync } from 'fs'
 import { homedir } from 'os'
 import { join, sep } from 'path'
 import type { Config } from './config.ts'
+import { downloaded } from './download.ts'
 import type { Probe } from './probe.ts'
 import type { SelectRequest } from './router.ts'
 import { attr, bodyText, clock, contextLine, deliveryText, excerpt, MESSAGE_LIMIT, neutral, place, roleWord } from './format.ts'
 import { compose } from './tables.ts'
 import { idAfter, textOf, type Row, type Store } from './store.ts'
-import type {
-  Addressed, ChannelInfo, MessageState, Msg, Notification, Outcome, PermissionRequest, Presence,
-  Reaction, SenderKind, SendOptions, Transport,
+import {
+  isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type Notification, type Outcome, type PermissionRequest,
+  type Presence, type Reaction, type SenderKind, type SendOptions, type Transport,
 } from './types.ts'
 
 /** "yes abcde" / "no abcde": an answer to a permission prompt, as Claude Code's relay defines it. */
@@ -214,6 +215,9 @@ export class Switchboard {
     return this.transport.me().id
   }
 
+  /** A channel's name, for the mentions of channels in text the agent reads. */
+  private channelName = (id: string): string | null => this.store.channel(id)?.name ?? null
+
   // ---------------------------------------------------------------- starting up
 
   /** Connects, then reads everything said while this agent was not listening. */
@@ -305,7 +309,7 @@ export class Switchboard {
     if (msg.system) return false
     const kind = this.kindOf(msg.authorId, msg.webhook)
     const addressed = this.addressedOf(msg, channel)
-    if (kind === 'admin' || kind === 'member') return addressed !== 'someone_else'
+    if (isPerson(kind)) return addressed !== 'someone_else'
     return kind === 'agent' && addressed === 'you' && channel?.kind !== 'dm'
   }
 
@@ -641,7 +645,7 @@ export class Switchboard {
     // become the start of the last one, and the wait begins again
     const burst = this.config.timing.burstMs
     let routeLater = false
-    if (burst > 0 && !missed && state === 'queued' && (kind === 'admin' || kind === 'member')) {
+    if (burst > 0 && !missed && state === 'queued' && isPerson(kind)) {
       const earlier = this.store
         .recent(msg.channelId, 20)
         .filter(r => r.authorId === msg.authorId && r.state === 'queued' && r.id !== msg.id)
@@ -687,15 +691,14 @@ export class Switchboard {
    * at once; if not, it becomes context. If no decision comes, it stays queued for its turn.
    */
   private async route(msg: Msg, channel: ChannelInfo | null, kind: SenderKind, addressed: Addressed): Promise<void> {
-    const name = (id: string) => this.store.channel(id)?.name ?? null
     const recent = this.store
       .recent(msg.channelId, 12)
       .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0)
-      .map(r => contextLine(r, this.selfId, name).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
+      .map(r => contextLine(r, this.selfId, this.channelName).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
     const session = this.session(this.now())
     const work = this.store.recentWork(5).map(r => {
       const what = r.kind === 'self' ? 'said' : `was asked by ${r.authorName}`
-      return `${clock(r.createdAt)} ${what} in ${place(this.store.channel(r.channelId))}: ${excerpt(bodyText(r, name), 160)}`
+      return `${clock(r.createdAt)} ${what} in ${place(this.store.channel(r.channelId))}: ${excerpt(bodyText(r, this.channelName), 160)}`
     })
     const holders = addressed === 'someone_else' || addressed === 'you' ? this.holdersOf(msg) : []
     const answer = await this.selector!({
@@ -818,13 +821,13 @@ export class Switchboard {
     const fresh = this.store.get(msg.id)!
     let stopped = false
     if (
-      this.config.features.interrupt && this.interrupter && (fresh.kind === 'admin' || fresh.kind === 'member') &&
+      this.config.features.interrupt && this.interrupter && isPerson(fresh.kind) &&
       fresh.state === 'delivered' && this.session(this.now()).state === 'working'
     ) {
       stopped = await this.interruptTurn(fresh)
     }
     this.emit({
-      content: `[Edited. It now reads:]\n${bodyText(fresh, id => this.store.channel(id)?.name ?? null)}`,
+      content: `[Edited. It now reads:]\n${bodyText(fresh, this.channelName)}`,
       meta: { ...this.metaOf(fresh, channel), edited: 'true', kind: 'edit', ...(stopped ? { interrupted: 'by switchboard, to hand you this edit' } : {}) },
     })
     this.active()
@@ -874,7 +877,7 @@ export class Switchboard {
   async onReaction(reaction: Reaction): Promise<void> {
     await this.checkRoles(reaction.userId, reaction.userIsBot)
     const kind = this.kindOf(reaction.userId)
-    if (kind !== 'admin' && kind !== 'member') return
+    if (!isPerson(kind)) return
     const row = this.store.get(reaction.messageId)
     if (!row || row.kind !== 'self') return
     const channel = await this.channelOf(reaction.channelId)
@@ -982,7 +985,6 @@ export class Switchboard {
 
   private async deliver(row: Row): Promise<void> {
     const channel = await this.channelOf(row.channelId)
-    const name = (id: string) => this.store.channel(id)?.name ?? null
     // what was said around it that the session has not seen. what fellow agents said since is
     // the reason a broadcast waits its turn
     const around = this.store.around(row, this.config.timing.contextLimit)
@@ -1034,7 +1036,7 @@ export class Switchboard {
     // a follow-up to a message the agent is still working on: stop that turn first, so the agent
     // starts again with both in front of it (Claude Code holds a channel message until the turn ends)
     const followUp =
-      this.config.features.interrupt && this.interrupter && (row.kind === 'admin' || row.kind === 'member') &&
+      this.config.features.interrupt && this.interrupter && isPerson(row.kind) &&
       this.session(this.now()).state === 'working' &&
       this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
     // Claude Code marks the stopped turn "[Request interrupted by user]": say who it was, or an agent
@@ -1052,7 +1054,7 @@ export class Switchboard {
         if (made) files = `\n\n[A preview of the files on ${row.authorName}'s message; download_attachment has the files themselves]\n${made}`
       }
     }
-    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory) + files, meta })
+    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, this.channelName, this.config.features.plainHistory) + files, meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
     // the earlier pieces of it are handed over with it, and settled with it
@@ -1066,7 +1068,7 @@ export class Switchboard {
     this.active()
 
     // agents' chatter needs no outcome; anything from a person, and anything said to this agent, does
-    const needsOutcome = row.kind === 'admin' || row.kind === 'member' || row.addressed === 'you'
+    const needsOutcome = isPerson(row.kind) || row.addressed === 'you'
     if (!needsOutcome) this.store.resolve(row.id, 'no_reply_needed', now)
     else if (row.kind !== 'agent') {
       if (this.parkedIds().includes(row.id)) await this.signal(row, this.config.reactions.parked, false)
@@ -1252,7 +1254,6 @@ export class Switchboard {
     const rows = this.store.unshownContext(60)
     if (rows.length === 0 || now - rows[0]!.createdAt < wait) return
     this.digests.ignored++
-    const name = (id: string) => this.store.channel(id)?.name ?? null
     const parts: string[] = [
       '[Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.',
       'Read it as you would catch up on a channel: if something concerns your work, or was meant for you and went to someone else, act on it. Otherwise do nothing.',
@@ -1260,7 +1261,7 @@ export class Switchboard {
     const chats = [...new Set(rows.map(r => r.channelId))]
     for (const chat of chats) {
       parts.push('', `${place(this.store.channel(chat))} (chat_id ${chat}):`)
-      for (const row of rows.filter(r => r.channelId === chat)) parts.push(`${contextLine(row, this.selfId, name)}  (id: ${row.id})`)
+      for (const row of rows.filter(r => r.channelId === chat)) parts.push(`${contextLine(row, this.selfId, this.channelName)}  (id: ${row.id})`)
     }
     this.store.markShown(rows.map(r => r.id))
     this.emit({ content: parts.join('\n'), meta: { kind: 'digest', messages: String(rows.length), chats: String(chats.length) } })
@@ -1275,7 +1276,7 @@ export class Switchboard {
     if (session.state === 'failed' || session.state === 'waiting') return
     if (session.state !== 'idle' && this.quietFor(now) === 0) return
     for (const row of this.store.open()) {
-      if (row.kind !== 'admin' && row.kind !== 'member') continue
+      if (!isPerson(row.kind)) continue
       // again after twice as long each time, and then no more
       if (row.nudges >= MAX_NUDGES || !row.deliveredAt) continue
       const wait = this.config.timing.nudgeAfterMs * 2 ** row.nudges
@@ -1386,7 +1387,7 @@ export class Switchboard {
 
   private async showPresence(now: number): Promise<void> {
     const session = this.session(now)
-    const waiting = this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member').length
+    const waiting = this.openForPeople().length
     let presence: Presence
     const quiet = this.quietFor(now)
     if (session.state === 'failed') presence = { status: 'idle', text: 'Stopped: last turn failed' }
@@ -1575,10 +1576,9 @@ export class Switchboard {
     if (unseen.length > 0) {
       for (const row of unseen) this.warned.add(row.id)
       this.store.markShown(unseen.filter(r => r.state === 'context').map(r => r.id))
-      const name = (id: string) => this.store.channel(id)?.name ?? null
       return [
         `NOT SENT. ${unseen.length === 1 ? 'A message has' : `${unseen.length} messages have`} arrived in this chat since you last read it:`,
-        ...unseen.map(r => `${contextLine(r, this.selfId, name)}  (id: ${r.id})`),
+        ...unseen.map(r => `${contextLine(r, this.selfId, this.channelName)}  (id: ${r.id})`),
         'If what you wrote still stands, call reply again with the same text and it will be sent. If these change your answer, revise it first.',
       ].join('\n')
     }
@@ -1740,9 +1740,8 @@ export class Switchboard {
   searchMessages(text: string, chatId?: string, limit = 20): string {
     const rows = this.store.search(text, chatId, Math.max(1, Math.min(limit, 50)))
     if (rows.length === 0) return `(nothing in the record matches "${text}")`
-    const name = (id: string) => this.store.channel(id)?.name ?? null
     return rows
-      .map(r => `[${new Date(r.createdAt).toISOString()}] ${place(this.store.channel(r.channelId))} ${contextLine(r, this.selfId, name).slice(6)}  (id: ${r.id}, chat: ${r.channelId})`)
+      .map(r => `[${new Date(r.createdAt).toISOString()}] ${place(this.store.channel(r.channelId))} ${contextLine(r, this.selfId, this.channelName).slice(6)}  (id: ${r.id}, chat: ${r.channelId})`)
       .join('\n')
   }
 
@@ -1863,7 +1862,7 @@ export class Switchboard {
   async download(chatId: string, messageId: string): Promise<string> {
     await this.allowed(chatId)
     const paths = await this.transport.download(chatId, messageId, join(this.config.stateDir, 'inbox'))
-    return paths.length === 0 ? 'message has no attachments' : `downloaded ${paths.length} attachment(s):\n${paths.map(p => '  ' + p).join('\n')}`
+    return downloaded(paths)
   }
 
   /** Passes a permission prompt on to the admins, who alone may answer it. */
@@ -1884,7 +1883,7 @@ export class Switchboard {
 
   /** What the Stop hook asks: messages from people still open, as a reason not to stop yet. */
   openForPeople(): Row[] {
-    return this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member')
+    return this.store.open().filter(r => isPerson(r.kind))
   }
 }
 

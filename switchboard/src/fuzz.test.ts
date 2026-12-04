@@ -7,9 +7,9 @@
  */
 
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
+import type { Features, Timing } from './config.ts'
 import { Switchboard } from './core.ts'
-import { FakeServer, FakeTransport } from './fake.ts'
+import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { createRouter, type RouterConfig } from './router.ts'
 import { SessionHost } from './session-host.ts'
 import { Store } from './store.ts'
@@ -98,11 +98,9 @@ async function run(seed: number): Promise<Run> {
   }
 
   const make = (id: string, store: Store, agent?: Agent) => {
-    const config: Config = {
-      token: 'x', stateDir: '/tmp/switchboard-fuzz', admins: ['admin1'], members: ['member1'], memberRoles: [],
-      agents: AGENTS.filter(a => a !== id), servers: [], channels: CHANNELS,
-      timing: { ...DEFAULT_TIMING, ...timing }, features, reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
-    }
+    const config = testConfig({
+      stateDir: '/tmp/switchboard-fuzz', admins: ['admin1'], members: ['member1'], agents: AGENTS.filter(a => a !== id), channels: CHANNELS, timing, features,
+    })
     const got: Notification[] = agent?.got ?? []
     const logs: string[] = agent?.logs ?? []
     // the session is continued across a restart (claude --continue), so what it had in hand it still has
