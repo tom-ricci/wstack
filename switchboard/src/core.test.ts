@@ -122,7 +122,7 @@ describe('delivery', () => {
     await w.start()
     const asked = w.server.post(ADMIN, GENERAL, '@everyone who can take the release notes?')
     await w.settle()
-    const order = Object.values(w.agents).sort((x, y) => x.core.rank(asked) - y.core.rank(asked))
+    const order = Object.values(w.agents).sort((x, y) => x.core.who.rank(asked) - y.core.who.rank(asked))
     const [first, second, third] = order as [Agent, Agent, Agent]
     expect(first.got).toHaveLength(1)
     expect(second.got).toHaveLength(0)
@@ -169,7 +169,7 @@ describe('delivery', () => {
     w.clock.advance(2000)
     const next = w.server.post(ADMIN, GENERAL, 'and the rest?')
     await w.settle()
-    expect(w.agents.agentB!.core.rank(next)).toBe(0)
+    expect(w.agents.agentB!.core.who.rank(next)).toBe(0)
     const b = w.agents.agentB!.got
     expect(b[b.length - 1]!.meta).toMatchObject({ addressed: 'nobody', likely_for: 'you' })
     w.clock.advance(60_000)
@@ -852,7 +852,7 @@ describe('things a review found', () => {
     await w.start()
     const asked = w.server.post(ADMIN, GENERAL, '@everyone status please')
     await w.settle()
-    const last = Object.values(w.agents).sort((x, y) => y.core.rank(asked) - x.core.rank(asked))[0]!
+    const last = Object.values(w.agents).sort((x, y) => y.core.who.rank(asked) - x.core.who.rank(asked))[0]!
     const other = Object.keys(w.agents).find(id => id !== last.id)!
     w.clock.advance(1000)
     w.server.post(ADMIN, GENERAL, `<@${other}> and you, check the disk`)

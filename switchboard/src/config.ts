@@ -7,9 +7,9 @@
  * switchboard can take the stock plugin's place without anything being rewritten.
  */
 
-import { existsSync, readFileSync } from 'fs'
+import { existsSync, readFileSync, realpathSync } from 'fs'
 import { homedir } from 'os'
-import { join } from 'path'
+import { join, sep } from 'path'
 
 export type Timing = {
   /** How long a broadcast waits per place in the answering order, so later agents see earlier answers. */
@@ -281,4 +281,25 @@ export function configProblems(config: Config): string[] {
     problems.push('no servers or channels: the agent would only hear DMs')
   }
   return problems
+}
+
+/** Refuses to upload the harness's own state or anything that holds the bot's token. */
+export function checkSendable(file: string, config: Pick<Config, 'stateDir' | 'protectedPaths'>): void {
+  let real: string
+  try {
+    real = realpathSync(file)
+  } catch {
+    throw new Error(`no such file: ${file}`)
+  }
+  const within = (dir: string) => {
+    try {
+      const base = realpathSync(dir)
+      return real === base || real.startsWith(base + sep)
+    } catch {
+      return false
+    }
+  }
+  const inbox = within(join(config.stateDir, 'inbox'))
+  const guarded = [config.stateDir, join(homedir(), '.config', 'switchboard'), join(homedir(), '.claude', 'channels'), ...config.protectedPaths]
+  if (!inbox && guarded.some(within)) throw new Error(`refusing to send harness state or credentials: ${file}`)
 }
