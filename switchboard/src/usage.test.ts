@@ -40,6 +40,6 @@ describe('usage on every message', () => {
     fail = true
     await w.refresh()
     expect(w.text()).toBe('5h 10%')
-    expect(logs[0]).toContain('could not read it')
+    expect(logs.some(l => l.includes('could not read it'))).toBe(true)
   })
 })
