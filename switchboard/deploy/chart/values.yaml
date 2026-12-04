@@ -49,5 +49,13 @@ frontDoor:
   publicUrl: https://sb.example.com
   # the Discord server's id, for links to the asks' posts
   guild: ""
-# each: { id, name, botId, instructions?, storage?, remoteControl? }
+# settings every agent gets as environment variables (an agent's own env wins)
+env: {}
+# Claude Code's managed policy for every agent (/etc/claude-code/CLAUDE.md); an agent's own wins
+policy: ""
+# more volumes, and where every agent's container mounts them (raw Kubernetes: hostPath, PVCs...)
+volumes: []
+volumeMounts: []
+# each: { id, name, botId, instructions?, storage?, remoteControl?, image?, env?, policy?,
+#         home?: { hostPath }, volumes?, volumeMounts?, ports? }
 agents: []

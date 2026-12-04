@@ -145,4 +145,44 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(render(team).some(d => d.metadata.name === 'programs')).toBe(false)
     expect(() => render({ ...team, programs: { schedule: [{ agent: 'a', at: '7am', text: 'x' }] } })).toThrow(/does not match pattern/)
   })
+
+  test("what an agent moving in from nexus needs: its own image, env, policy, home, volumes and ports", () => {
+    const docs = render({
+      ...team,
+      env: { CLAUDE_CODE_EFFORT_LEVEL: 'high', ANTHROPIC_MODEL: 'opus' },
+      policy: 'You are on the team.',
+      volumes: [{ name: 'shared', hostPath: { path: '/var/lib/claude-shared' } }],
+      volumeMounts: [{ name: 'shared', mountPath: '/shared' }],
+      agents: [
+        {
+          ...team.agents[0],
+          image: 'switchboard-agent:ada',
+          env: { ANTHROPIC_MODEL: 'sonnet' },
+          policy: 'You are Ada.',
+          home: { hostPath: '/var/lib/claude-a' },
+          volumes: [{ name: 'docker', hostPath: { path: '/var/lib/claude-a-docker/socket' } }],
+          volumeMounts: [{ name: 'docker', mountPath: '/run/docker' }],
+          ports: [{ containerPort: 25600, hostPort: 25600 }],
+        },
+        team.agents[1],
+      ],
+    })
+    const set = find(docs, 'StatefulSet', 'agent-ada')
+    const c = container(set)
+    expect(c.image).toBe('switchboard-agent:ada')
+    const env = Object.fromEntries(c.env.filter((e: any) => 'value' in e).map((e: any) => [e.name, e.value]))
+    expect(env).toMatchObject({ ANTHROPIC_MODEL: 'sonnet', CLAUDE_CODE_EFFORT_LEVEL: 'high' })
+    expect(c.ports).toEqual([{ containerPort: 25600, hostPort: 25600 }])
+    expect(c.volumeMounts).toContainEqual({ name: 'config', mountPath: '/etc/claude-code/CLAUDE.md', subPath: 'policy.md', readOnly: true })
+    expect(c.volumeMounts).toContainEqual({ name: 'shared', mountPath: '/shared' })
+    expect(c.volumeMounts).toContainEqual({ name: 'docker', mountPath: '/run/docker' })
+    expect(set.spec.template.spec.volumes).toContainEqual({ name: 'home', hostPath: { path: '/var/lib/claude-a', type: 'Directory' } })
+    expect(set.spec.volumeClaimTemplates).toBeUndefined()
+    expect(find(docs, 'ConfigMap', 'agent-ada').data!['policy.md']).toBe('You are Ada.')
+    // the other agent: the team's image, policy and env, and a volume of its own
+    const bo = find(docs, 'StatefulSet', 'agent-bo')
+    expect(container(bo).image).toBe(team.image)
+    expect(find(docs, 'ConfigMap', 'agent-bo').data!['policy.md']).toBe('You are on the team.')
+    expect(bo.spec.volumeClaimTemplates[0].metadata.name).toBe('home')
+  })
 })

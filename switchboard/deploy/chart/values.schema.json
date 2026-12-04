@@ -17,6 +17,10 @@
     "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in src/config.ts)" },
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in src/config.ts)" },
     "mode": { "enum": ["sdk", "tmux", "tui"] },
+    "env": { "type": "object", "additionalProperties": { "type": "string" } },
+    "policy": { "type": "string" },
+    "volumes": { "type": "array" },
+    "volumeMounts": { "type": "array" },
     "postOffice": { "type": "boolean", "description": "the manager holds the agents' Discord connections and records (default true)" },
     "programs": {
       "type": "object",
@@ -66,7 +70,14 @@
           "botId": { "type": "string", "pattern": "^[0-9]+$" },
           "instructions": { "type": "string" },
           "storage": { "type": "string", "description": "the size of the agent's home volume (default 10Gi)" },
-          "remoteControl": { "type": "string", "description": "the agent's session shows in claude.ai/code under this name (headless only)" }
+          "remoteControl": { "type": "string", "description": "the agent's session shows in claude.ai/code under this name (headless only)" },
+          "image": { "type": "string", "description": "this agent's own image (one with more tools baked in: mkAgentImage)" },
+          "env": { "type": "object", "additionalProperties": { "type": "string" } },
+          "policy": { "type": "string", "description": "this agent's managed policy, in place of the team's" },
+          "home": { "type": "object", "properties": { "hostPath": { "type": "string" } }, "additionalProperties": false },
+          "volumes": { "type": "array" },
+          "volumeMounts": { "type": "array" },
+          "ports": { "type": "array" }
         },
         "additionalProperties": false
       }

@@ -31,6 +31,13 @@ HTTPS on port 8780, the Service `front-door`, which is the only thing to point a
 needs the Secret `front-door` with `WEBHOOK` (a webhook into the forum the asks go to) and
 `keys.json` (the first admin's key).
 
+**Agents moving in from elsewhere** (nexus's docker containers, say) keep what they had: an agent
+can have its own `image` (more tools baked in, `mkAgentImage`), `env` (over the team's: model,
+effort...), `policy` (Claude Code's managed CLAUDE.md, over the team's), a `home` that already
+exists on the node (`home.hostPath`, in place of a new volume), and more `volumes`, `volumeMounts`
+and `ports` (raw Kubernetes: a shared folder, a docker socket, a port to serve). Every agent also
+runs the executables in its own `~/.config/agent-start.d` at each start.
+
 What the rules enforce:
 
 - An agent's pod gets no Kubernetes credentials at all, so it can't see or touch anything in the

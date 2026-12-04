@@ -19,6 +19,10 @@ metadata:
 data:
   config.json: {{ toPrettyJson $config | quote }}
   CLAUDE.md: {{ $agent.instructions | default "" | quote }}
+  {{- with ($agent.policy | default $values.policy) }}
+  # Claude Code's managed policy (/etc/claude-code/CLAUDE.md): read before anything of the agent's own
+  policy.md: {{ . | quote }}
+  {{- end }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -39,7 +43,7 @@ spec:
         {{- include "switchboard.labels" (dict "role" "agent" "id" $agent.id) | nindent 8 }}
       annotations:
         # a changed config or CLAUDE.md restarts the agent
-        checksum/config: {{ printf "%s%s" (toPrettyJson $config) ($agent.instructions | default "") | sha256sum }}
+        checksum/config: {{ printf "%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") ($agent.policy | default $values.policy | default "") | sha256sum }}
     spec:
       serviceAccountName: agent
       automountServiceAccountToken: false
@@ -47,7 +51,7 @@ spec:
       terminationGracePeriodSeconds: 20
       containers:
         - name: agent
-          image: {{ $values.image | quote }}
+          image: {{ $agent.image | default $values.image | quote }}
           imagePullPolicy: IfNotPresent
           env:
             - name: SWITCHBOARD_CONFIG
@@ -65,6 +69,11 @@ spec:
             - name: SWITCHBOARD_REMOTE_CONTROL
               value: {{ . | quote }}
             {{- end }}
+            # the team's settings, then the agent's own (ANTHROPIC_MODEL, CLAUDE_CODE_EFFORT_LEVEL...)
+            {{- range $k, $v := merge (dict) ($agent.env | default dict) ($values.env | default dict) }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
             {{- if $office }}
             # behind the post office the agent holds no bot token, only its link token
             - name: SWITCHBOARD_LINK_TOKEN
@@ -81,12 +90,25 @@ spec:
             {{- end }}
             - secretRef:
                 name: claude-login
+          {{- with $agent.ports }}
+          ports:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: home
               mountPath: /home/agent
             - name: config
               mountPath: /config
               readOnly: true
+            {{- if ($agent.policy | default $values.policy) }}
+            - name: config
+              mountPath: /etc/claude-code/CLAUDE.md
+              subPath: policy.md
+              readOnly: true
+            {{- end }}
+            {{- with concat ($values.volumeMounts | default list) ($agent.volumeMounts | default list) }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
@@ -95,6 +117,17 @@ spec:
         - name: config
           configMap:
             name: agent-{{ $agent.id }}
+        {{- with ($agent.home | default dict).hostPath }}
+        # a home that already exists on the node (an agent moving in from elsewhere keeps its files)
+        - name: home
+          hostPath:
+            path: {{ . }}
+            type: Directory
+        {{- end }}
+        {{- with concat ($values.volumes | default list) ($agent.volumes | default list) }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+  {{- if not ($agent.home | default dict).hostPath }}
   volumeClaimTemplates:
     - metadata:
         name: home
@@ -103,4 +136,5 @@ spec:
         resources:
           requests:
             storage: {{ $agent.storage | default "10Gi" }}
+  {{- end }}
 {{- end }}

@@ -53,11 +53,24 @@ export SWITCHBOARD_TMUX=agent
 # ones it already knows (found live: with passing on, no agent ever loaded the pass tool)
 export ENABLE_TOOL_SEARCH=false
 
+# whatever the agent asks to have running from its own home, every start: each executable in
+# ~/.config/agent-start.d (a watcher, say), in the background, its output in
+# ~/.local/state/agent-start.log. They end with the container
+start_own() {
+  [ -d "$HOME/.config/agent-start.d" ] || return 0
+  mkdir -p "$HOME/.local/state"
+  for f in "$HOME"/.config/agent-start.d/*; do
+    [ -f "$f" ] && [ -x "$f" ] && "$f" >>"$HOME/.local/state/agent-start.log" 2>&1 &
+  done
+}
+
 # headless: switchboard hosts the session through the Agent SDK (src/host.ts), with no tmux and
 # no terminal to answer. When it exits, the container restarts, as it does when a session ends.
 if [ "${SWITCHBOARD_MODE:-}" = sdk ]; then
+  start_own
   exec bun /opt/switchboard/src/host.ts
 fi
+start_own
 
 claude="claude --strict-mcp-config --mcp-config $state/mcp.json --settings $state/settings.json --dangerously-load-development-channels server:discord --dangerously-skip-permissions"
 if [ -f "$state/fresh-start" ]; then
