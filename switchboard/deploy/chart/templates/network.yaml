@@ -1,0 +1,53 @@
+{{- $ns := .Release.Namespace -}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      switchboard/role: agent
+  policyTypes: [Ingress, Egress]
+  # nothing reaches an agent
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              switchboard/role: manager
+      ports:
+        - port: 8765
+    # the internet, but not the cluster's own addresses, so not each other and not the API server
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      switchboard/role: manager
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              switchboard/role: agent
+      ports:
+        - port: 8765

@@ -1,0 +1,22 @@
+# The team file. Every field is described in values.schema.json; deploy/team.example.json is a
+# whole example. Secrets are never values: each agent's bot token is the Secret agent-<id>
+# (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN), and
+# the manager's admin secret is the optional Secret manager-admin (SWITCHBOARD_ADMIN_SECRET).
+
+# the image every component runs
+image: switchboard-agent:latest
+# Discord user ids of the people who run the team
+admins: []
+# Discord user ids of other people the agents may talk to
+members: []
+# Discord server (guild) ids the agents listen in
+servers: []
+# channel ids the agents listen in, when not every channel of the servers
+channels: []
+router:
+  model: sonnet
+  reading: true
+# sdk (headless, the default), or tmux / tui (Claude Code in tmux, with a terminal to attach to)
+mode: sdk
+# each: { id, name, botId, instructions?, storage?, remoteControl? }
+agents: []

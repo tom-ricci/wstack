@@ -1,0 +1,6 @@
+apiVersion: v2
+name: switchboard
+description: A team of Claude Code agents on Discord, run by switchboard. The values are the team file.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

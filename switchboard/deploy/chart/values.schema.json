@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["image", "admins", "agents"],
+  "properties": {
+    "name": { "type": "string", "description": "the team's name; the namespace is the release's (helm install -n <name>)" },
+    "image": { "type": "string", "minLength": 1 },
+    "admins": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
+    "members": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
+    "servers": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
+    "channels": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
+    "router": {
+      "type": "object",
+      "properties": { "model": { "type": "string" }, "reading": { "type": "boolean" } },
+      "additionalProperties": false
+    },
+    "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in src/config.ts)" },
+    "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in src/config.ts)" },
+    "mode": { "enum": ["sdk", "tmux", "tui"] },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "botId"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$", "description": "short, lowercase: names its pod agent-<id>-0" },
+          "name": { "type": "string", "minLength": 1 },
+          "botId": { "type": "string", "pattern": "^[0-9]+$" },
+          "instructions": { "type": "string" },
+          "storage": { "type": "string", "description": "the size of the agent's home volume (default 10Gi)" },
+          "remoteControl": { "type": "string", "description": "the agent's session shows in claude.ai/code under this name (headless only)" }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,0 +1,105 @@
+{{- $ns := .Release.Namespace -}}
+{{- $values := .Values -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+{{- range $agent := .Values.agents }}
+{{- $others := list -}}
+{{- range $values.agents }}{{ if ne .id $agent.id }}{{ $others = append $others .botId }}{{ end }}{{ end -}}
+{{- $config := dict
+  "admins" ($values.admins | default list)
+  "members" ($values.members | default list)
+  "agents" $others
+  "servers" ($values.servers | default list)
+  "channels" ($values.channels | default list)
+  "router" (printf "http://manager.%s.svc:8765" $ns)
+-}}
+{{- with $values.timing }}{{ $_ := set $config "timing" . }}{{ end -}}
+{{- with $values.features }}{{ $_ := set $config "features" . }}{{ end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-{{ $agent.id }}
+  namespace: {{ $ns }}
+data:
+  config.json: {{ toPrettyJson $config | quote }}
+  CLAUDE.md: {{ $agent.instructions | default "" | quote }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: agent-{{ $agent.id }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "switchboard.labels" (dict "role" "agent" "id" $agent.id) | nindent 4 }}
+spec:
+  serviceName: agent-{{ $agent.id }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "switchboard.labels" (dict "role" "agent" "id" $agent.id) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "switchboard.labels" (dict "role" "agent" "id" $agent.id) | nindent 8 }}
+      annotations:
+        # a changed config or CLAUDE.md restarts the agent
+        checksum/config: {{ printf "%s%s" (toPrettyJson $config) ($agent.instructions | default "") | sha256sum }}
+    spec:
+      serviceAccountName: agent
+      automountServiceAccountToken: false
+      # long enough for a turn in progress to be told and to stop
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: agent
+          image: {{ $values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SWITCHBOARD_CONFIG
+              value: /config/config.json
+            - name: AGENT_INSTRUCTIONS
+              value: /config/CLAUDE.md
+            - name: IS_SANDBOX
+              value: "1"
+            {{- if not (has ($values.mode | default "sdk") (list "tmux" "tui")) }}
+            # headless sessions hosted through the Agent SDK, unless the team asks for tmux
+            - name: SWITCHBOARD_MODE
+              value: sdk
+            {{- end }}
+            {{- with $agent.remoteControl }}
+            - name: SWITCHBOARD_REMOTE_CONTROL
+              value: {{ . | quote }}
+            {{- end }}
+          # the bot token and the Claude login come from Secrets, never from the values
+          envFrom:
+            - secretRef:
+                name: agent-{{ $agent.id }}
+            - secretRef:
+                name: claude-login
+          volumeMounts:
+            - name: home
+              mountPath: /home/agent
+            - name: config
+              mountPath: /config
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: config
+          configMap:
+            name: agent-{{ $agent.id }}
+  volumeClaimTemplates:
+    - metadata:
+        name: home
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ $agent.storage | default "10Gi" }}
+{{- end }}
