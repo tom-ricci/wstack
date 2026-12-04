@@ -1,6 +1,7 @@
-# Tests switchboard and builds its images on every PR and push; on main, also publishes the images
-# to the GitHub Container Registry as ghcr.io/<owner>/switchboard-{agent,manager}, tagged with the
-# commit and "latest". A deploy only pulls them (see nix/README.md and switchboard/deploy/chart).
+# Tests switchboard and airlock, and builds switchboard's images, on every PR and push; on main,
+# also publishes the images to the GitHub Container Registry as
+# ghcr.io/<owner>/switchboard-{agent,manager}, tagged with the commit and "latest". A deploy only
+# pulls them (see nix/README.md and switchboard/deploy/chart).
 name: images
 
 on:
@@ -32,6 +33,14 @@ jobs:
             bunx tsc --noEmit
             bun test
             helm lint deploy/chart -f deploy/team.example.json
+          '
+      - name: airlock
+        working-directory: airlock
+        run: |
+          nix shell nixpkgs#bun --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            bunx tsc --noEmit
+            bun test
           '
 
   images:
