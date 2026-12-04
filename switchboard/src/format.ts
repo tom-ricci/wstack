@@ -4,7 +4,7 @@
  */
 
 import type { Row } from './store.ts'
-import type { Addressed, ChannelInfo, Mention, SenderKind } from './types.ts'
+import type { ChannelInfo, Mention, SenderKind } from './types.ts'
 
 /** Discord's limit on one message. */
 export const MESSAGE_LIMIT = 2000
@@ -116,10 +116,6 @@ export function deliveryText(
     for (const r of after) parts.push(contextLine(r, selfId, channelName))
   }
   return parts.join('\n')
-}
-
-export function addressedWord(addressed: Addressed): string {
-  return addressed
 }
 
 /**

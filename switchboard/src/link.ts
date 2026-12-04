@@ -161,22 +161,6 @@ export interface Outbox {
   ack(seq: number): void
 }
 
-/** An outbox in memory, for tests. */
-export class MemoryOutbox implements Outbox {
-  private items: { seq: number; data: unknown }[] = []
-  private seq = 0
-  add(data: unknown): number {
-    this.items.push({ seq: ++this.seq, data })
-    return this.seq
-  }
-  pending() {
-    return [...this.items]
-  }
-  ack(seq: number) {
-    this.items = this.items.filter(i => i.seq > seq)
-  }
-}
-
 /** The post office's end of one agent's link: deliveries go through the outbox. */
 export class AgentLink extends Peer {
   constructor(

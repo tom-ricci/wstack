@@ -339,7 +339,7 @@ export function makeReport(
   transport: Transport,
   startAfresh: (reason: string) => void,
   log: (line: string) => void,
-): ((event: 'failed' | 'waiting' | 'started', error?: string) => void) | undefined {
+): ((event: 'failed', error?: string) => void) | undefined {
   return config.router
     ? (event, error) => {
         void fetch(new URL('/report', config.router).href, {

@@ -101,7 +101,7 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
   }
 }
 
-export type Report = { agent: string; event: 'failed' | 'waiting' | 'started'; error?: string }
+export type Report = { agent: string; event: 'failed'; error?: string }
 
 /** Agents to get ready for a deploy: ids or names, or all of them. */
 export type PrepareRequest = { agents: string[] | 'all'; reason?: string; notes?: string }

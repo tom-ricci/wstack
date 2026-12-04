@@ -10,7 +10,7 @@ import {
   type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { saveTo } from './download.ts'
-import { mkdirSync, statSync, writeFileSync } from 'fs'
+import { mkdirSync, statSync } from 'fs'
 import { basename, extname, join } from 'path'
 import type {
   ChannelInfo, Part, HistoryQuery, Msg, PermissionRequest, Presence, SendOptions, Transport, TransportHandlers,

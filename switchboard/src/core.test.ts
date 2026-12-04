@@ -902,7 +902,7 @@ describe('with a router', () => {
       asked++
       return '{"wake": ["agentB"], "reason": "design question"}'
     }, 0)
-    const w = world(undefined, async request => (await router.select(request)).wake)
+    const w = world(undefined, async request => ({ wake: (await router.select(request)).wake }))
     await w.start()
     w.server.post(ADMIN, GENERAL, 'what colour should the button be?')
     await w.settle()
@@ -1050,7 +1050,7 @@ describe('the router sees what each agent is doing', () => {
       seen = text
       return '{"wake": ["agentB"]}'
     }, 20)
-    const w = world(['agentA', 'agentB'], async request => (await router.select(request)).wake)
+    const w = world(['agentA', 'agentB'], async request => ({ wake: (await router.select(request)).wake }))
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentB> please migrate the billing tables this afternoon')
     await w.settle()
@@ -1378,7 +1378,7 @@ describe('a message sent in pieces', () => {
       seen.push(text)
       return text.includes('Everyone') ? '{"wake": ["agentA", "agentB", "agentC"]}' : '{"wake": ["agentA"]}'
     }, 0)
-    const w = world(undefined, async r => (await router.select(r)).wake, undefined, { timing: { burstMs: 5000 }, features: { plainHistory: true } })
+    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), undefined, { timing: { burstMs: 5000 }, features: { plainHistory: true } })
     await w.start()
     w.server.post(ADMIN, GENERAL, 'say your favourite colour')
     await w.settle()
@@ -1417,7 +1417,7 @@ describe('a message sent in pieces', () => {
   test('a piece that names the agent makes the whole of it the agent\'s, without asking the router', async () => {
     let asked = 0
     const router = createRouter(config, async () => (asked++, '{"wake": ["agentC"]}'), 0)
-    const w = world(undefined, async r => (await router.select(r)).wake, undefined, { timing: { burstMs: 5000 } })
+    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), undefined, { timing: { burstMs: 5000 } })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentB> quick one')
     await w.settle()
@@ -1573,7 +1573,7 @@ describe('passing a message on', () => {
       for (const id of Object.keys(w.agents)) for (const h of router.handovers(id)) await w.agents[id]!.core.onHandover(h.message, h.from, h.reason)
       return result
     }
-    w = world(undefined, async r => (await router.select(r)).wake, undefined, { features: { pass: true }, timing, passer })
+    w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), undefined, { features: { pass: true }, timing, passer })
     return { w, router }
   }
 

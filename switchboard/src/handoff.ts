@@ -84,7 +84,7 @@ export class Handoff {
   private readonly notesFile: string
 
   constructor(
-    private readonly options: HandoffOptions,
+    options: HandoffOptions,
     private readonly actions: {
       /** Hand the agent a message (the host's send, as a local message). */
       send(text: string): void

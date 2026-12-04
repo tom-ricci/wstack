@@ -36,7 +36,7 @@ if (problems.length > 0) {
   if (!config.token) process.exit(1)
 }
 
-export const INSTRUCTIONS = instructions(config)
+const INSTRUCTIONS = instructions(config)
 
 const mcp = new Server(
   { name: 'discord', version: '0.1.0' },

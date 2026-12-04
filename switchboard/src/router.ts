@@ -1,30 +1,24 @@
-#!/usr/bin/env bun
 /**
- * The router: one shared process for a room of agents that decides, for each message that names
- * nobody in particular, which agents should be woken for it. A PROTOTYPE, to compare against
- * the per-agent turn-taking in core.ts.
+ * The router: decides, for a room of agents, which of them should be woken for a message. It runs
+ * inside the manager (manager.ts).
  *
  * It decides and nothing more. It never rewrites a message and never speaks: the agents it
  * picks still receive the whole message with its context, straight from their own harness, and
  * answer for themselves. The agents it does not pick keep the message as context.
  *
- * Each agent's harness asks it over HTTP (POST /select). The first to ask about a message
- * starts the decision; the others, asking about the same message, wait for the same answer, so
- * every agent hears the same thing. The decision is made by a small, fast model: here, through
+ * Each agent's harness asks it over HTTP (POST /select on the manager). The first to ask about a
+ * message starts the decision; the others, asking about the same message, wait for the same answer,
+ * so every agent hears the same thing. The decision is made by a small, fast model: here, through
  * the `claude` command line, or, given `decide`, by the router service (decide.ts), which holds
  * the model's login so that whoever runs this needs none. A message's files are turned into
  * previews by the converter (convert.ts), given `convert`, and shown to the model with it
  * (attachments.ts).
- *
- *   SWITCHBOARD_ROUTER_CONFIG=/path/router.json bun src/router.ts
  */
 
-import { appendFileSync, readFileSync } from 'fs'
+import { appendFileSync } from 'fs'
 import { attachmentBlock, FILE_LIMITS, unread, type AttachmentInfo, type FileIn, type ImageIn, type Preview } from './attachments.ts'
 import { localAsk } from './decide.ts'
 import { convert as convertHere } from './convert.ts'
-
-export type { AttachmentInfo } from './attachments.ts'
 
 export type RouterAgent = {
   id: string
@@ -126,8 +120,10 @@ export function heldNote(config: RouterConfig, holders: string[]): string {
 
 export type AgentState = { state: string; open: number; work?: string[] }
 
-/** What an agent's harness sends when it passes a message on. */
-/** addressed: the message named the agent passing it, so whom the router woke for it does not matter. */
+/**
+ * What an agent's harness sends when it passes a message on. addressed: the message named the
+ * agent passing it, so whom the router woke for it does not matter.
+ */
 export type PassRequest = { message: string; agent: string; reason: string; suggest?: string; addressed?: boolean }
 
 /** A message passed to an agent, waiting for that agent's harness to collect it. */
@@ -434,30 +430,4 @@ export function createRouter(
       return queue
     },
   }
-}
-
-if (import.meta.main) {
-  const path = process.env.SWITCHBOARD_ROUTER_CONFIG
-  if (!path) {
-    console.error('SWITCHBOARD_ROUTER_CONFIG is not set')
-    process.exit(1)
-  }
-  const config = { port: 8765, model: 'sonnet', reading: true, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<RouterConfig>) } as RouterConfig
-  const router = createRouter(config)
-  Bun.serve({
-    port: config.port,
-    hostname: '127.0.0.1',
-    async fetch(request) {
-      const url = new URL(request.url)
-      if (request.method === 'POST' && url.pathname === '/select') {
-        try {
-          return Response.json(await router.select((await request.json()) as SelectRequest))
-        } catch (e) {
-          return Response.json({ error: String(e) }, { status: 400 })
-        }
-      }
-      return new Response('switchboard router', { status: url.pathname === '/' ? 200 : 404 })
-    },
-  })
-  console.error(`switchboard router: listening on 127.0.0.1:${config.port}, deciding with ${config.model}`)
 }

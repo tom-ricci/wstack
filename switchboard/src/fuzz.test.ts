@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, test } from 'bun:test'
-import { DEFAULT_FEATURES, DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
+import { DEFAULT_REACTIONS, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
 import { Switchboard } from './core.ts'
 import { FakeServer, FakeTransport } from './fake.ts'
 import { createRouter, type RouterConfig } from './router.ts'
@@ -150,7 +150,7 @@ async function run(seed: number): Promise<Run> {
           self.host.observe({ type: 'result', subtype: 'error_during_execution' })
         }
       },
-      selector: routerMode === 'none' ? async () => null : async request => (await router.select(request)).wake,
+      selector: routerMode === 'none' ? async () => null : async request => ({ wake: (await router.select(request)).wake }),
       // as in the real harness, what was passed waits at the router until collected (collect())
       passer: async request => {
         const result = await router.pass(request)

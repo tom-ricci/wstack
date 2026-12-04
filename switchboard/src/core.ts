@@ -54,10 +54,6 @@ const HISTORY_WINDOW_MS = 15 * 60_000
 /** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
 const ASSUMED_WORK_MS = 90_000
 
-/**
- * `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing.
- * `waiting`: Claude Code is stopped at its terminal, waiting for an answer there.
- */
 /** A paper cut, as an agent logs it (the paper_cut tool). */
 export type PaperCut = {
   title: string
@@ -75,10 +71,14 @@ export type PaperCut = {
 /** Tags that close a paper cut, besides the admin closing its post. */
 const CLOSED_CUT_TAGS = ["won't fix", 'wont fix', 'fixed']
 
+/**
+ * `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing.
+ * `waiting`: Claude Code is stopped at its terminal, waiting for an answer there.
+ */
 export type Session = { state: 'working' | 'idle' | 'failed' | 'waiting'; at: number; hook: boolean; error?: string; waitingFor?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
-export type Selector = (request: SelectRequest) => Promise<string[] | { wake: string[]; reading?: string; loop?: string; attachments?: string } | null>
+export type Selector = (request: SelectRequest) => Promise<{ wake: string[]; reading?: string; loop?: string; attachments?: string } | null>
 
 /**
  * Tells the router this agent passed a message, and returns who it went to next: an agent's
@@ -100,7 +100,7 @@ export type CoreOptions = {
   /** Asks Claude Code what state the session is in (see probe.ts). Without it, state is worked out from hooks and silence. */
   probe?: () => Promise<Probe | null>
   /** Tells the manager, if there is one, what has happened to this session. */
-  report?: (event: 'failed' | 'waiting' | 'started', error?: string) => void
+  report?: (event: 'failed', error?: string) => void
   /** Previews of a message's files, for one the router did not read (it names this agent, a DM). */
   previewer?: (attachments: { id?: string; name: string; type: string; size: number; url?: string }[]) => Promise<string | null>
   now?: () => number
@@ -170,13 +170,15 @@ export class Switchboard {
   /** What Claude Code last said about the session, when, and since when it has been waiting. */
   private probed: { value: Probe; at: number; waitingSince: number } | null = null
   private probing = false
-  private report: ((event: 'failed' | 'waiting' | 'started', error?: string) => void) | null
+  private report: CoreOptions['report'] | null
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
   /** When the agent last called one of this harness's tools: a sign of life, unlike being handed something. */
   private lastToolAt = 0
-  /** While catching up, live messages wait here so they cannot move a chat's read position past what was missed. */
-  /** What arrived live during a catch-up, in order: messages, edits and deletes. */
+  /**
+   * What arrived live during a catch-up, in order: messages, edits and deletes. They wait here so
+   * they cannot move a chat's read position past what was missed.
+   */
   private held: Array<{ msg: Msg; edit?: true } | { deleted: [string, string] }> | null = null
   private ticking: Promise<void> = Promise.resolve()
   private sending = 0
@@ -301,7 +303,7 @@ export class Switchboard {
   /** Whether a missed message would be handed to the session on its own, not just kept as context. */
   private wouldDeliver(msg: Msg, channel: ChannelInfo | null): boolean {
     if (msg.system) return false
-    const kind = this.kindOf(msg.authorId, msg.authorIsBot, msg.webhook)
+    const kind = this.kindOf(msg.authorId, msg.webhook)
     const addressed = this.addressedOf(msg, channel)
     if (kind === 'admin' || kind === 'member') return addressed !== 'someone_else'
     return kind === 'agent' && addressed === 'you' && channel?.kind !== 'dm'
@@ -312,7 +314,7 @@ export class Switchboard {
    * A channel never seen before gets its recent history recorded without being delivered, so
    * the first start does not replay old conversations at the agent.
    */
-  async catchUp(): Promise<{ channels: number; missed: number }> {
+  async catchUp(): Promise<void> {
     let missed = 0
     const channels = await this.transport.listChannels()
     // the platform does not list DMs: the ones this agent has had are in its record
@@ -369,7 +371,6 @@ export class Switchboard {
       }
     }
     this.log(`caught up: ${channels.length} channels, ${missed} missed messages`)
-    return { channels: channels.length, missed }
   }
 
   async stop(): Promise<void> {
@@ -378,7 +379,7 @@ export class Switchboard {
 
   // ---------------------------------------------------------------- classifying
 
-  kindOf(authorId: string, isBot: boolean, webhook = false): SenderKind {
+  kindOf(authorId: string, webhook = false): SenderKind {
     if (authorId === this.selfId) return 'self'
     if (this.config.agents.includes(authorId)) return 'agent'
     // someone named in the configuration is who the configuration says, bot or not: a bridge
@@ -388,7 +389,6 @@ export class Switchboard {
     // a webhook in a channel listened in was made there by someone who runs the server: what it
     // posts counts as a member's message (Thomas: "a message is a message"), and can wake an agent
     if (webhook) return 'member'
-    void isBot
     return 'stranger'
   }
 
@@ -517,7 +517,7 @@ export class Switchboard {
   private record(msg: Msg, state: MessageState, dueAt: number | null, missed: boolean, channel?: ChannelInfo | null): Row | null {
     if (this.store.has(msg.id)) return null
     const info = channel === undefined ? this.store.channel(msg.channelId) : channel
-    const kind = this.kindOf(msg.authorId, msg.authorIsBot, msg.webhook)
+    const kind = this.kindOf(msg.authorId, msg.webhook)
     this.store.insert(msg, kind, this.addressedOf(msg, info), state, dueAt, missed)
     this.store.sawMessage(msg.channelId, msg.id)
     return this.store.get(msg.id)
@@ -558,7 +558,7 @@ export class Switchboard {
     if (this.store.has(msg.id)) return
     const channel = await this.channelOf(msg.channelId)
     if (!msg.webhook) await this.checkRoles(msg.authorId, msg.authorIsBot)
-    const kind = this.kindOf(msg.authorId, msg.authorIsBot, msg.webhook)
+    const kind = this.kindOf(msg.authorId, msg.webhook)
     // a webhook is no one to name or count on the team: its id is not a user's
     if (kind !== 'stranger' && kind !== 'self' && !msg.webhook) this.roster.set(msg.authorId, msg.authorName)
     const addressed = this.addressedOf(msg, channel)
@@ -622,8 +622,7 @@ export class Switchboard {
       // waits as context for the next delivery, so one answer does not wake every agent
       const fromAgent = kind === 'agent'
       const forMe = addressed === 'everyone' || this.likelyFor(msg).includes(this.selfId)
-      const longRun = fromAgent && this.store.agentRun(msg.channelId) >= this.config.timing.maxAgentRun
-      if (fromAgent && (!forMe || longRun)) state = 'context'
+      if (fromAgent && !forMe) state = 'context'
       // in a team where the others are not on switchboard, nobody would take turns on it
       else if (!fromAgent && this.config.features.addressedOnly && addressed !== 'everyone') state = 'context'
       else {
@@ -715,10 +714,7 @@ export class Switchboard {
       agent: { id: this.selfId, state: session.state === 'working' ? 'working' : 'idle', open: this.openForPeople().length, work },
     })
     if (!answer) return
-    const picked = Array.isArray(answer) ? answer : answer.wake
-    const reading = Array.isArray(answer) ? undefined : answer.reading
-    const previews = Array.isArray(answer) ? undefined : answer.attachments
-    const loop = Array.isArray(answer) ? undefined : answer.loop
+    const { wake: picked, reading, attachments: previews, loop } = answer
     const row = this.store.get(msg.id)
     if (!row) return
     // kept only for a message this agent is about to be handed
@@ -877,7 +873,7 @@ export class Switchboard {
   /** A person reacting to one of this agent's messages is told to the agent; nothing else is. */
   async onReaction(reaction: Reaction): Promise<void> {
     await this.checkRoles(reaction.userId, reaction.userIsBot)
-    const kind = this.kindOf(reaction.userId, reaction.userIsBot)
+    const kind = this.kindOf(reaction.userId)
     if (kind !== 'admin' && kind !== 'member') return
     const row = this.store.get(reaction.messageId)
     if (!row || row.kind !== 'self') return
@@ -1338,11 +1334,6 @@ export class Switchboard {
   }
 
   /**
-   * Parks the agent for a deploy: its session has ended after writing its handoff. Nothing is
-   * handed over any more. Messages for it wait in the record, marked 💤 so their senders know, and
-   * the session that starts after the restart gets them.
-   */
-  /**
    * Stops handing messages to the session: they wait in the record, marked with the parked
    * reaction, and the presence says why. For a deploy, and, behind a post office, while the
    * agent's link is down.
@@ -1719,13 +1710,13 @@ export class Switchboard {
     await this.checkAuthors(messages)
     const byId = new Map(messages.map(m => [m.id, m]))
     const lines = messages.map(m => {
-      const kind = this.kindOf(m.authorId, m.authorIsBot, m.webhook)
+      const kind = this.kindOf(m.authorId, m.webhook)
       const who = kind === 'self' ? 'you' : `${m.authorName} (${roleWord(kind)})`
       if (kind === 'stranger') {
         return `[${new Date(m.createdAt).toISOString()}] (someone outside the team; text withheld)  (id: ${m.id})`
       }
       let reply = ''
-      const targetIsStranger = m.replyToAuthorId ? this.kindOf(m.replyToAuthorId, false, byId.get(m.replyToId ?? '')?.webhook) === 'stranger' : false
+      const targetIsStranger = m.replyToAuthorId ? this.kindOf(m.replyToAuthorId, byId.get(m.replyToId ?? '')?.webhook) === 'stranger' : false
       if (m.replyToId && targetIsStranger) reply = ' ↩ someone outside the team'
       else if (m.replyToId) {
         const target = byId.get(m.replyToId)
@@ -1780,7 +1771,7 @@ export class Switchboard {
       lines.push('People and agents (write @ and the name in a message to mention one):')
       for (const [id, name] of team) {
         const status = online.get(id)
-        lines.push(`  ${name} (${roleWord(this.kindOf(id, false))}${status ? ', ' + status : ''}, user id: ${id})`)
+        lines.push(`  ${name} (${roleWord(this.kindOf(id))}${status ? ', ' + status : ''}, user id: ${id})`)
       }
     }
     const others = members.filter(m => !this.roster.has(m.id) && m.id !== this.selfId)
@@ -1896,8 +1887,6 @@ export class Switchboard {
     return this.store.open().filter(r => r.kind === 'admin' || r.kind === 'member')
   }
 }
-
-export { clock, idAfter }
 
 /** Refuses to upload the harness's own state or anything that holds the bot's token. */
 export function checkSendable(file: string, config: Pick<Config, 'stateDir' | 'protectedPaths'>): void {

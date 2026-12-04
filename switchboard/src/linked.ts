@@ -14,7 +14,6 @@
 
 import { mkdirSync, readFileSync } from 'fs'
 import { basename, join } from 'path'
-import type { Orders } from './agent.ts'
 import type { Config } from './config.ts'
 import { checkSendable } from './core.ts'
 import { saveTo } from './download.ts'
@@ -166,5 +165,3 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     },
   }
 }
-
-export type { Orders }

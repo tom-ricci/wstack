@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { AgentLink, LinkClient, LinkServer, MemoryOutbox } from './link.ts'
+import { AgentLink, LinkClient, LinkServer } from './link.ts'
+import { SqliteOutbox } from './postoffice.ts'
 
 const servers: { stop(force?: boolean): void }[] = []
 const clients: LinkClient[] = []
@@ -40,14 +41,14 @@ const until = async (check: () => boolean, ms = 3000) => {
 
 describe('the link', () => {
   test('a wrong token is turned away', async () => {
-    const links = new Map([['ada', new AgentLink('ada', new MemoryOutbox())]])
+    const links = new Map([['ada', new AgentLink('ada', new SqliteOutbox(':memory:'))]])
     const { url } = serve(links, { good: 'ada' })
     const r = await fetch(url.replace('ws:', 'http:'), { headers: { authorization: 'Bearer bad', upgrade: 'websocket', connection: 'Upgrade', 'sec-websocket-key': 'x', 'sec-websocket-version': '13' } })
     expect(r.status).toBe(401)
   })
 
   test('calls both ways, with results and errors', async () => {
-    const ada = new AgentLink('ada', new MemoryOutbox())
+    const ada = new AgentLink('ada', new SqliteOutbox(':memory:'))
     ada.handle('add', ({ a, b }) => a + b)
     ada.handle('boom', () => {
       throw new Error('nope')
@@ -65,7 +66,7 @@ describe('the link', () => {
   })
 
   test('events reach their listeners', async () => {
-    const ada = new AgentLink('ada', new MemoryOutbox())
+    const ada = new AgentLink('ada', new SqliteOutbox(':memory:'))
     const seen: unknown[] = []
     ada.on('fact', d => void seen.push(d))
     const { url } = serve(new Map([['ada', ada]]), { t: 'ada' })
@@ -78,7 +79,7 @@ describe('the link', () => {
   })
 
   test('deliveries made while the agent is away arrive when it connects, in order, until acknowledged', async () => {
-    const outbox = new MemoryOutbox()
+    const outbox = new SqliteOutbox(':memory:')
     const ada = new AgentLink('ada', outbox)
     ada.deliver('one')
     ada.deliver('two')
@@ -98,7 +99,7 @@ describe('the link', () => {
   })
 
   test('an unacknowledged delivery comes again after a reconnect; the client can tell by its number', async () => {
-    const ada = new AgentLink('ada', new MemoryOutbox())
+    const ada = new AgentLink('ada', new SqliteOutbox(':memory:'))
     const tokens = { t: 'ada' }
     const first = serve(new Map([['ada', ada]]), tokens)
     const got: number[] = []
@@ -116,7 +117,7 @@ describe('the link', () => {
   })
 
   test('a second connection from the same agent replaces the first', async () => {
-    const ada = new AgentLink('ada', new MemoryOutbox())
+    const ada = new AgentLink('ada', new SqliteOutbox(':memory:'))
     const { url, changes } = serve(new Map([['ada', ada]]), { t: 'ada' })
     const a = client(url, 't')
     a.handle('who', () => 'a')
@@ -132,7 +133,7 @@ describe('the link', () => {
   })
 
   test('the client opens the connection again after the server comes back', async () => {
-    const ada = new AgentLink('ada', new MemoryOutbox())
+    const ada = new AgentLink('ada', new SqliteOutbox(':memory:'))
     const links = new Map([['ada', ada]])
     const linkServer = new LinkServer(links, t => (t === 't' ? 'ada' : null))
     const make = (port: number) =>

@@ -139,7 +139,6 @@ export class FakeServer {
 }
 
 export class FakeTransport implements Transport {
-  private handlers: TransportHandlers | null = null
   roles: string[] = []
   /** Fails the next sends, to test what happens when the platform is down. */
   failSends = 0
@@ -154,12 +153,10 @@ export class FakeTransport implements Transport {
   }
 
   async start(handlers: TransportHandlers): Promise<void> {
-    this.handlers = handlers
     this.server.listen(this.self.id, handlers)
   }
 
   async stop(): Promise<void> {
-    this.handlers = null
     this.server.listen(this.self.id, null)
   }
 

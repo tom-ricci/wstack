@@ -63,5 +63,3 @@ export type WaitResult =
 export type Me = { name: string; role: Role }
 
 export type KeyInfo = { name: string; role: Role; created: string; source: 'api' | 'file' }
-
-export type ApiError = { error: string }
