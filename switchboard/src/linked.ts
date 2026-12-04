@@ -19,11 +19,10 @@ import { checkSendable } from './core.ts'
 import { downloaded, saveAll } from './download.ts'
 import { LinkClient } from './link.ts'
 import type { Delivery } from './postoffice.ts'
-import { SESSION_FACTS } from './postoffice.ts'
 import type { Facts } from './session-host.ts'
 import type { Store } from './store.ts'
 import { localPart } from './tools.ts'
-import type { Attachment, Notification, PermissionRequest, ToolDef, ToolResult, Upload } from './types.ts'
+import type { Attachment, Notification, PermissionRequest, SessionState, ToolDef, ToolResult, Upload } from './types.ts'
 
 /** Where the harness runs, as the host sees it: here (host.ts localSide) or in the post office. */
 export interface Side {
@@ -62,18 +61,36 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
   let signedIn: (() => void) | null = null
   const firstHello = new Promise<void>(resolve => (signedIn = resolve))
 
+  /** Parked for a deploy: the session has ended, and this process waits for the restart. */
+  let parked = false
+  /** The session's state, from what the session host recorded (session-host.ts) and whether this process is parked. */
+  const state = (): SessionState => {
+    const number = (key: string) => (store.getFact(key) === null ? undefined : Number(store.getFact(key)))
+    let session: SessionState['session']
+    try {
+      const s = JSON.parse(store.getFact('session') ?? 'null') as { state: 'working' | 'idle' | 'failed'; at: number; error?: string } | null
+      if (s) session = { state: s.state, at: s.at, ...(s.error ? { error: s.error } : {}) }
+    } catch {}
+    return { ...(session ? { session } : {}), failedTurnStart: number('failed_turn_start'), alive: number('alive'), limitedUntil: number('limited_until'), parked }
+  }
+  let told = ''
+  /** Tells the post office the session's state, if it differs from what it was last told. */
+  const tell = () => {
+    const now = JSON.stringify(state())
+    if (now !== told && link.emit('session', JSON.parse(now))) told = now
+  }
+
   const link: LinkClient = new LinkClient(
     config.postOffice!,
     config.linkToken!,
     log,
     async () => {
-      hello = await link.call<Hello>('hello')
+      // signing in says what the session is doing: the post office may have restarted meanwhile,
+      // and it hands nothing over before it knows
+      const now = state()
+      hello = await link.call<Hello>('hello', now)
+      told = JSON.stringify(now)
       log(`signed in to the post office as ${hello.agent} (${hello.bot.name})`)
-      // what the session was doing, for the harness there (it may have restarted meanwhile)
-      for (const key of SESSION_FACTS) {
-        const value = store.getFact(key)
-        if (value !== null) link.emit('fact', { key, value })
-      }
       signedIn?.()
     },
     () => log('the link to the post office is down; opening it again'),
@@ -98,7 +115,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     getFact: key => store.getFact(key),
     setFact: (key, value) => {
       store.setFact(key, value)
-      if ((SESSION_FACTS as readonly string[]).includes(key)) link.emit('fact', { key, value })
+      tell()
     },
   }
 
@@ -143,7 +160,13 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     askPermission: request => link.call('ask-permission', { request }).then(() => {}),
     stopGate: alreadyBlocked => link.call('stop-gate', { alreadyBlocked }),
     announceFreshStart: marker => link.call('fresh-start', { marker }).then(() => {}),
-    park: () => link.call('park').then(() => {}),
+    // answered, so the post office holds everything back before this process ends its session
+    async park() {
+      parked = true
+      const now = state()
+      await link.call('session', now)
+      told = JSON.stringify(now)
+    },
     async start() {
       link.start()
       await firstHello

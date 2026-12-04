@@ -114,6 +114,8 @@ function localSide(): Side {
     ...routed,
     // a message sent after interrupt() is never stopped by it, so the follow-up can go in at once
     interrupter: () => host.interrupt(session),
+    // parked for a deploy: the session has ended, and this process holds Discord until the restart
+    hold: () => (parkedAt !== null ? 'Parked for a deploy: back soon' : null),
     // no probe: the host writes the session's state to the record as the CLI reports it, and the
     // harness reads it there at once (a probe is cached for seconds, which is too slow here)
     permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
@@ -130,7 +132,8 @@ function localSide(): Side {
     askPermission: request => core.askPermission(request),
     stopGate: async alreadyBlocked => host.stop(alreadyBlocked),
     announceFreshStart: marker => core.announceFreshStart(marker),
-    park: () => core.park(),
+    // the harness sees it at its next look (hold, above); have it look now
+    park: () => core.tick(),
     async start() {
       await core.start()
       setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)

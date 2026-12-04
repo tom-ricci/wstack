@@ -20,7 +20,7 @@ const GENERAL = 'general'
 type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
-type Extra = { config?: Partial<Config>; features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
+type Extra = { hold?: (id: string) => string | null; config?: Partial<Config>; features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
 
 function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, probe?: () => Promise<Probe | null>, extra: Extra = {}) {
   let time = 1_700_000_000_000
@@ -48,6 +48,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
       selector,
       passer: extra.passer?.(id),
       interrupter: extra.interrupter?.(id),
+      hold: () => extra.hold?.(id) ?? null,
       probe,
       permissionAnswer: (requestId, allow) => permissions.push([requestId, allow]),
     })
@@ -464,17 +465,20 @@ describe('outcomes', () => {
   })
 
   test('parked for a deploy, messages wait with 💤, and the session after the restart gets them', async () => {
-    const w = world(['agentA'])
+    let parked = false
+    const w = world(['agentA'], undefined, undefined, { hold: () => (parked ? 'Parked for a deploy: back soon' : null) })
     await w.start()
     let a = w.agents.agentA!
-    await a.core.park()
+    parked = true
     expect(a.core.isParked()).toBe(true)
     const asked = w.server.post(ADMIN, GENERAL, '<@agentA> are you there?')
     await w.settle()
     await w.tick()
     expect(a.got).toHaveLength(0)
     expect(w.server.reactionsOf('agentA', asked.id)).toEqual(['💤'])
+    expect(w.server.presences.get('agentA')?.text).toBe('Parked for a deploy: back soon')
     await a.transport.stop()
+    parked = false
 
     a = w.make('agentA', a.store)
     await a.core.start()
@@ -606,16 +610,19 @@ describe('restarts', () => {
 
   test('what the router said about a message waits with it through a restart, and it can still be passed on', async () => {
     const selector: Selector = async () => ({ wake: ['agentA'], reading: 'asks who can look at the build' })
-    const w = world(['agentA', 'agentB'], selector, undefined, { features: { pass: true }, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
+    let parked = false
+    const hold = (id: string) => (parked && id === 'agentA' ? 'Parked for a deploy: back soon' : null)
+    const w = world(['agentA', 'agentB'], selector, undefined, { hold, features: { pass: true }, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
     await w.start()
     let a = w.agents.agentA!
     // parked, as for a deploy: the router still says whom a message is for, but nothing is handed over
-    await a.core.park()
+    parked = true
     const asked = w.server.post(ADMIN, GENERAL, 'can someone look at the build?')
     await w.settle()
     await w.tick()
     expect(a.got).toHaveLength(0)
     await a.transport.stop()
+    parked = false
 
     // the restart the deploy was for
     a = w.make('agentA', a.store)

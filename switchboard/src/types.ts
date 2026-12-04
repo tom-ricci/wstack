@@ -163,6 +163,23 @@ export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: 
 /** A file the agent sends with a reply, behind a post office: it lives on the agent's disk, so its bytes come along. */
 export type Upload = { name: string; data: string }
 
+/**
+ * What an agent's process tells the post office about its session: all of it, when it signs in
+ * and whenever any of it changes.
+ */
+export type SessionState = {
+  /** What the session is doing, since when, and the error a failed turn ended in. */
+  session?: { state: 'working' | 'idle' | 'failed'; at: number; error?: string }
+  /** When the turn that failed began. */
+  failedTurnStart?: number
+  /** The last sign of life in a turn. */
+  alive?: number
+  /** Out of usage until then; 0 when it is not. */
+  limitedUntil?: number
+  /** Parked for a deploy: the session has ended, and a new one starts after the restart. */
+  parked: boolean
+}
+
 /** What is pushed into the Claude Code session: text, plus a flat map of attributes. */
 export type Notification = { content: string; meta: Record<string, string> }
 

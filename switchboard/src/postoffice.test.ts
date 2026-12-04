@@ -44,23 +44,27 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
   server.addChannel({ id: GENERAL, kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
   const config = testConfig({ stateDir: '', admins: [ADMIN], channels: [GENERAL], features: { ...ALL_OFF, ...options.features } })
   const transport = new FilesTransport(server, server.users.get('botA')!)
-  const office = new PostOffice({
-    dir: join(dir, 'office'),
-    desks: [{ id: 'ada', config, linkToken: 'ada-token' }],
-    transportFor: () => transport,
-    awayAfterMs: options.awayAfterMs ?? 200,
-    programs: [{ name: 'idle-nudge', token: 'nudge-token' }],
-    manager: options.manager,
-  })
-  const http = Bun.serve({
-    port: 0,
-    hostname: '127.0.0.1',
-    fetch: (r, s) => office.server.upgrade(r, s),
-    websocket: { ...office.server.websocket, maxPayloadLength: 128 * 1024 * 1024 },
-  })
+  /** Opens the post office on its records: the first time, and again as a manager that restarted would. */
+  const open = async (port = 0) => {
+    const office = new PostOffice({
+      dir: join(dir, 'office'),
+      desks: [{ id: 'ada', config, linkToken: 'ada-token' }],
+      transportFor: () => transport,
+      awayAfterMs: options.awayAfterMs ?? 200,
+      programs: [{ name: 'idle-nudge', token: 'nudge-token' }],
+      manager: options.manager,
+    })
+    const http = Bun.serve({
+      port,
+      hostname: '127.0.0.1',
+      fetch: (r, s) => office.server.upgrade(r, s),
+      websocket: { ...office.server.websocket, maxPayloadLength: 128 * 1024 * 1024 },
+    })
+    await office.start()
+    return { office, http }
+  }
+  let { office, http } = await open()
   cleanup.push(() => http.stop(true), () => office.stop())
-  await office.start()
-  const desk = office.desks.get('ada')!
 
   /** The agent's process: its own state dir and record, and a stand-in for the session. */
   const agentDir = join(dir, 'agent')
@@ -83,9 +87,24 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
     return { side, store }
   }
   return {
-    server, transport, office, desk, agent, got, said, answers, dir, agentDir,
+    server, transport, agent, got, said, answers, dir, agentDir,
+    get office() {
+      return office
+    },
+    get desk() {
+      return office.desks.get('ada')!
+    },
     interrupts: () => interrupts,
     setParked: (p: boolean) => void (parked = p),
+    /** The post office restarts: the same records, and nothing remembered of the agent's session. */
+    reopen: async () => {
+      const port = http.port
+      await http.stop(true)
+      await office.stop()
+      ;({ office, http } = await open(port))
+    },
+    /** The agent's connection is cut from the post office's end; the agent opens another by itself. */
+    cut: () => (office.server as unknown as { sockets: Map<string, { close(): void }> }).sockets.get('ada')!.close(),
   }
 }
 
@@ -185,6 +204,50 @@ describe('the post office', () => {
     await until(() => w.got.length === 1)
     expect(w.got[0]!.content).toContain('are you there?')
     expect(w.desk.core.isParked()).toBe(false)
+  })
+
+  // an agent parked for a deploy has ended its session and waits for its container to restart. It
+  // says so each time it signs in, so neither a link that drops nor a post office that restarts
+  // has the desk hand messages to a session that is not there
+  const parkedAgent = async () => {
+    const w = await world({ awayAfterMs: 100 })
+    const { side } = w.agent()
+    await side.start()
+    await until(() => w.desk.link.connected)
+    w.setParked(true)
+    await side.park()
+    expect(w.desk.core.isParked()).toBe(true)
+    return { w, side }
+  }
+  const stillParkedThenRestarted = async (w: Awaited<ReturnType<typeof world>>, side: Side, askedId: string) => {
+    await Bun.sleep(1200) // more than a tick
+    expect(w.got).toHaveLength(0)
+    expect(w.server.presences.get('botA')?.text).toBe('Parked for a deploy: back soon')
+    expect(w.server.reactionsOf('botA', askedId)).toEqual(['💤'])
+    // the restart the deploy was for: a new process, with a session
+    await side.stop()
+    w.setParked(false)
+    await w.agent().side.start()
+    await until(() => w.got.length === 1)
+    expect(w.got[0]!.meta.message_id).toBe(askedId)
+    expect(w.desk.core.isParked()).toBe(false)
+  }
+
+  test('a desk parked for a deploy is still parked after its link drops and comes back', async () => {
+    const { w, side } = await parkedAgent()
+    const asked = w.server.post(ADMIN, GENERAL, '<@botA> are you there?')
+    w.cut()
+    await until(() => !w.desk.link.connected)
+    await until(() => w.desk.link.connected)
+    await stillParkedThenRestarted(w, side, asked.id)
+  })
+
+  test('a post office that restarts while an agent is parked hears it from the agent when it signs in again', async () => {
+    const { w, side } = await parkedAgent()
+    await w.reopen()
+    const asked = w.server.post(ADMIN, GENERAL, '<@botA> are you there?')
+    await until(() => w.desk.link.connected)
+    await stillParkedThenRestarted(w, side, asked.id)
   })
 
   test('a delivery sent again after a reconnect is handed to the session only once', async () => {

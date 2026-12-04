@@ -24,7 +24,7 @@ import { AgentLink, LinkServer, type Outbox } from './link.ts'
 import { stopGate } from './stopgate.ts'
 import { Store } from './store.ts'
 import { callTool, instructions, toolList } from './tools.ts'
-import type { Notification, PermissionRequest, Transport, Upload } from './types.ts'
+import type { Notification, PermissionRequest, SessionState, Transport, Upload } from './types.ts'
 
 /** What the post office hands to an agent's session. */
 export type Delivery = { notification: Notification } | { say: { from: string; text: string } }
@@ -86,9 +86,6 @@ export class SqliteOutbox implements Outbox {
   }
 }
 
-/** The session-side facts the harness reads to know what the session is doing (session-host.ts writes them). */
-export const SESSION_FACTS = ['session', 'alive', 'hook_seen', 'failed_turn_start', 'limited_until'] as const
-
 /** Told to the agent with its tools: messages from programs come in as their own kind. */
 export const LOCAL_NOTE =
   '\n\nA <channel source="local"> message comes from a program on your own machine (a watcher or start script), not from Discord: act on it as its text says; it needs no outcome on Discord.'
@@ -105,6 +102,12 @@ export class Desk {
   private ticker: ReturnType<typeof setInterval> | null = null
   private handovers: ReturnType<typeof setInterval> | null = null
   private started = false
+  /** The agent has signed in since this desk opened, so the desk knows what its session is doing. */
+  private signedIn = false
+  /** The link has been down longer than a reconnect takes. */
+  private away = false
+  /** The agent said it is parked for a deploy, and has not said otherwise since. */
+  private parked = false
   private readonly manager: ManagerService | null
 
   constructor(
@@ -133,6 +136,7 @@ export class Desk {
         const seq = link.deliver({ notification } satisfies Delivery)
         log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as #${seq}${link.connected ? '' : ' (kept until the agent is back)'}`)
       },
+      hold: () => this.hold(),
       permissionAnswer: (requestId, allow) => void link.emit('permission-answer', { requestId, allow }),
       // a message sent after this returns is never stopped by it: the agent stops the turn, then
       // answers, and the follow-up comes after the answer on the same connection
@@ -143,12 +147,18 @@ export class Desk {
 
   private handle(): void {
     const { link, core, store, config } = this
-    link.handle('hello', () => ({
+    link.handle('hello', (state?: SessionState) => {
+      if (state) this.heard(state)
+      this.signedIn = true
+      this.look()
+      return hello()
+    })
+    const hello = () => ({
       agent: this.id,
       bot: this.transport.me(),
       tools: toolList(config, this.manager !== null, this.answer !== undefined),
       instructions: instructions(config, this.manager !== null) + LOCAL_NOTE,
-    }))
+    })
     link.handle('tool', ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) =>
       callTool(core, name, args, {
         uploads: files,
@@ -161,16 +171,51 @@ export class Desk {
     link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))
     link.handle('stop-gate', ({ alreadyBlocked }: { alreadyBlocked: boolean }) => stopGate(store, Date.now(), alreadyBlocked) ?? {})
     link.handle('fresh-start', ({ marker }: { marker: string }) => core.announceFreshStart(marker))
-    link.handle('park', () => core.park())
-    link.on('fact', ({ key, value }: { key: string; value: string }) => {
-      if ((SESSION_FACTS as readonly string[]).includes(key)) store.setFact(key, value)
-    })
+    // the session's state, whole: as an event whenever it changes, and as a call when the agent
+    // parks, so that it knows the desk has heard before it ends its session
+    link.on('session', (state: SessionState) => this.heard(state))
+    link.handle('session', (state: SessionState) => this.heard(state))
+  }
+
+  /**
+   * What the agent's process says its session is doing. The harness reads it from the record, where
+   * a session host next to it would have written it (session-host.ts).
+   */
+  private heard(state: SessionState): void {
+    const { store } = this
+    if (state.session) {
+      store.setFact('hook_seen', String(state.session.at))
+      store.setFact('session', JSON.stringify({ ...state.session, hook: true }))
+    }
+    if (state.failedTurnStart !== undefined) store.setFact('failed_turn_start', String(state.failedTurnStart))
+    if (state.alive !== undefined) store.setFact('alive', String(state.alive))
+    if (state.limitedUntil !== undefined) store.setFact('limited_until', String(state.limitedUntil))
+    if (state.parked === this.parked) return
+    this.parked = state.parked
+    this.look()
+  }
+
+  /** Has the harness look again now, when what holds it back may have changed. */
+  private look(): void {
+    if (this.started) void this.core.tick().catch(e => this.log(`tick failed: ${e}`))
+  }
+
+  /**
+   * Why nothing is handed to this agent's session just now, or null: worked out from what is so,
+   * never set. The agent said it is parked for a deploy (and it says so again each time it signs
+   * in, so a link that drops or a post office that restarts does not forget it); it has not signed
+   * in yet since this desk opened; or its link has been down longer than a reconnect takes.
+   */
+  hold(): string | null {
+    if (this.parked) return 'Parked for a deploy: back soon'
+    if (!this.signedIn) return 'Starting up: back soon'
+    return this.away ? 'Restarting: back soon' : null
   }
 
   async start(): Promise<void> {
     await this.core.start()
     this.started = true
-    if (!this.link.connected) await this.core.park('Starting up: back soon')
+    await this.core.tick()
     this.ticker = setInterval(() => void this.core.tick().catch(e => this.log(`tick failed: ${e}`)), 1000)
     if (this.manager && this.config.features.pass) this.handovers = pollHandovers(this.core, this.manager, () => this.transport.me().id, this.log)
   }
@@ -179,12 +224,12 @@ export class Desk {
   linkChanged(up: boolean): void {
     for (const t of [this.awayTimer, this.longTimer]) if (t) clearTimeout(t)
     this.awayTimer = this.longTimer = null
-    if (up) {
-      if (this.started) this.core.unpark()
-      return
-    }
+    this.away = false
+    if (up) return
     this.awayTimer = setTimeout(() => {
-      if (!this.link.connected && this.started) void this.core.park('Restarting: back soon')
+      if (this.link.connected) return
+      this.away = true
+      this.look()
     }, this.awayAfterMs)
     this.longTimer = setTimeout(() => {
       if (!this.link.connected) this.onLongAway?.(this.longAwayMs)

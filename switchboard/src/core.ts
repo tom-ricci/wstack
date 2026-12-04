@@ -98,6 +98,12 @@ export type CoreOptions = {
   passer?: Passer
   /** Stops the turn the session is taking (Escape to Claude Code); with features.interrupt. */
   interrupter?: () => Promise<void>
+  /**
+   * Why the session is away just now, in words for the bot's status, or null when it is there:
+   * parked for a deploy, a link that is down. Asked at every tick. While it is away nothing is
+   * handed over (see `holding`).
+   */
+  hold?: () => string | null
   /** Asks Claude Code what state the session is in (see probe.ts). Without it, state is worked out from hooks and silence. */
   probe?: () => Promise<Probe | null>
   /** Tells the manager, if there is one, what has happened to this session. */
@@ -145,10 +151,9 @@ export class Switchboard {
   private goneEarly = new Set<string>()
   /** When start() began. */
   private startedAt = 0
-  /** Since when the agent is parked for a deploy: its session has ended, and messages wait. */
-  private parkedAt: number | null = null
-  private parkedWhy = ''
-  private limitParked = false
+  private hold: (() => string | null) | null
+  /** Why nothing was handed over at the last tick, to tell when that changes. */
+  private heldFor: string | null = null
   /** Messages being recorded right now. */
   private inFlight = new Map<string, Promise<void>>()
   /** Last pieces that stand for a piece said to this agent. */
@@ -192,6 +197,7 @@ export class Switchboard {
     this.selector = options.selector ?? null
     this.passer = options.passer ?? null
     this.interrupter = options.interrupter ?? null
+    this.hold = options.hold ?? null
     this.previewer = options.previewer ?? null
     this.probe = options.probe ?? null
     this.report = options.report ?? null
@@ -934,19 +940,15 @@ export class Switchboard {
       const msg = { id: row.id, channelId: row.channelId, authorId: row.authorId, authorName: row.authorName, content: row.content, createdAt: row.createdAt, mentions: [], attachments: JSON.parse(row.attachments) } as unknown as Msg
       void this.route(msg, channel, row.kind, row.addressed).catch(e => this.log(`router: ${e}`))
     }
-    // out of usage (the session host says until when): messages wait as for a deploy, with no
-    // reminders or reports of a stuck session, and the presence says when it is back
-    const limitedUntil = Number(this.store.getFact('limited_until') ?? 0)
-    if (limitedUntil > now && (this.parkedAt === null || this.limitParked)) {
-      this.limitParked = true
-      const at = new Date(limitedUntil).toISOString().slice(11, 16)
-      await this.park(`Out of usage: back at ${at} UTC`)
-    } else if (limitedUntil <= now && this.limitParked) {
-      this.limitParked = false
-      this.unpark()
+    // held: the router still says whom a message is for, but nothing is handed over
+    const why = this.holding(now)
+    if (why !== this.heldFor) {
+      this.log(why ? `parked: ${why}` : 'no longer parked')
+      // back: the presence follows the session again at once
+      if (!why) this.presence = { value: '', at: 0 }
+      this.heldFor = why
     }
-    // parked: the router still says whom a message is for, but nothing is handed over
-    if (this.parkedAt !== null) return this.parkedTick(now)
+    if (why) return this.parkedTick(now, why)
     await this.passSilent(now)
     for (const row of this.store.due(now)) {
       // shown meanwhile as context of another delivery
@@ -1301,28 +1303,22 @@ export class Switchboard {
   }
 
   /**
-   * Stops handing messages to the session: they wait in the record, marked with the parked
-   * reaction, and the presence says why. For a deploy, and, behind a post office, while the
-   * agent's link is down.
+   * Why nothing is handed to the session just now, or null. While this says anything, messages
+   * wait in the record, marked with the parked reaction, and the presence says why; those that
+   * waited go at the first tick after. It is worked out afresh each time and never set: the
+   * session is away (whoever runs the harness says so: parked for a deploy, a link that is down),
+   * or it is out of usage (the session host recorded until when).
    */
-  async park(why = 'Parked for a deploy: back soon'): Promise<void> {
-    if (this.parkedAt !== null && why === this.parkedWhy) return
-    this.parkedAt ??= this.now()
-    this.parkedWhy = why
-    this.log(`parked: ${why}`)
-    await this.parkedTick(this.parkedAt)
-  }
-
-  /** Hands messages to the session again; those that waited go at the next tick. */
-  unpark(): void {
-    if (this.parkedAt === null) return
-    this.parkedAt = null
-    this.presence = { value: '', at: 0 }
-    this.log('no longer parked')
+  holding(now = this.now()): string | null {
+    const away = this.hold?.() ?? null
+    if (away) return away
+    // out of usage: messages wait as for a deploy, with no reminders or reports of a stuck session
+    const limitedUntil = Number(this.store.getFact('limited_until') ?? 0)
+    return limitedUntil > now ? `Out of usage: back at ${new Date(limitedUntil).toISOString().slice(11, 16)} UTC` : null
   }
 
   isParked(): boolean {
-    return this.parkedAt !== null
+    return this.holding() !== null
   }
 
   private parkedIds(): string[] {
@@ -1333,7 +1329,7 @@ export class Switchboard {
     }
   }
 
-  private async parkedTick(now: number): Promise<void> {
+  private async parkedTick(now: number, why: string): Promise<void> {
     const marked = new Set(this.parkedIds())
     const waiting = this.store.due(now).filter(r => !marked.has(r.id) && r.kind !== 'agent' && r.kind !== 'self')
     for (const row of waiting) {
@@ -1341,11 +1337,11 @@ export class Switchboard {
       await this.signal(row, this.config.reactions.parked, true)
     }
     if (waiting.length > 0) this.store.setFact('parked_ids', JSON.stringify([...marked].slice(-500)))
-    const value = `idle|${this.parkedWhy}`
+    const value = `idle|${why}`
     if (value === this.presence.value) return
     this.presence = { value, at: now }
     try {
-      await this.transport.setPresence({ status: 'idle', text: this.parkedWhy })
+      await this.transport.setPresence({ status: 'idle', text: why })
     } catch (e) {
       this.log(`presence failed: ${e}`)
     }
