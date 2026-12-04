@@ -10,7 +10,8 @@
  *
  * AGENT is an agent's bot id or name. prepare exits 0 once every agent is ready, and 3 when the
  * timeout (1260 s: an agent gets ten minutes, then its turn is stopped and it gets ten more)
- * passed first: the deploy decides what to do then. release lets parked agents go
+ * passed first, or when the manager no longer knows the prepare (it restarted meanwhile): the
+ * deploy decides what to do then. release lets parked agents go
  * on (each starts again from its handoff); run it after the deploy, whatever happened.
  * announce posts a deploy's patch notes for people, to the Discord webhook whose URL is in the
  * webhook file (announce.ts). Without one it does nothing; it never fails a deploy.
@@ -89,7 +90,12 @@ say(`${made.id}: waiting for ${made.agents.join(', ')} to hand off (up to ${time
 const until = Date.now() + timeout * 1000
 let last = ''
 while (true) {
-  const { data } = await call<Status>('GET', `/prepare/${made.id}`)
+  const { status: found, data } = await call<Status>('GET', `/prepare/${made.id}`)
+  if (found === 404) {
+    // the manager restarted (it keeps prepares in memory), or someone released it: nothing left to wait for
+    say(`the manager no longer knows ${made.id} (it restarted, or the prepare was released); not waiting any longer`)
+    process.exit(3)
+  }
   const line = `ready: ${data.ready?.join(', ') || 'none'}; waiting: ${data.waiting?.join(', ') || 'none'}`
   if (line !== last) say(line)
   last = line

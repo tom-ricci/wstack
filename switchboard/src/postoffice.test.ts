@@ -2,10 +2,11 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { ManagerService } from './agent.ts'
+import type { ManagerService, Orders } from './agent.ts'
 import type { Config, Features } from './config.ts'
 import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { linkedSide, type Side } from './linked.ts'
+import { createManager, selfRunner } from './manager.ts'
 import { PostOffice } from './postoffice.ts'
 import { Store } from './store.ts'
 import type { Notification, SendOptions } from './types.ts'
@@ -126,6 +127,8 @@ describe('the post office', () => {
       pass: async () => ({ next: null, reasons: [] }),
       report: async () => ({}),
       handovers: () => [],
+      orders: () => null,
+      ready: () => {},
     }
     const w = await world({ manager, features: { pass: true } })
     const { side } = w.agent()
@@ -204,6 +207,39 @@ describe('the post office', () => {
     await until(() => w.got.length === 1)
     expect(w.got[0]!.content).toContain('are you there?')
     expect(w.desk.core.isParked()).toBe(false)
+  })
+
+  test("a deploy's orders reach the agent over its link, its ready goes back the same way, and so does the release", async () => {
+    let changed = () => {}
+    const manager = createManager({ port: 0, model: 'test', agents: [{ id: 'botA', name: 'Ada' }] }, selfRunner, () => {}, { orders: () => changed() })
+    const w = await world({ manager })
+    changed = () => w.office.ordersChanged()
+    const { side } = w.agent()
+    await side.start()
+    const heard: Orders[] = []
+    const ready = side.orders(o => void heard.push(o))!
+    // what stood when it signed in: nothing
+    await until(() => heard.length === 1)
+    expect(heard[0]).toEqual({ prepare: null, releasedAt: 0 })
+
+    const made = manager.prepare({ agents: 'all', reason: 'deploy abc1234', notes: '- a fix' })
+    await until(() => heard.length === 2)
+    expect(heard[1]!.prepare).toEqual({ id: made.id, reason: 'deploy abc1234', notes: '- a fix', others: [] })
+    expect(manager.prepareStatus(made.id)).toMatchObject({ ready: [], waiting: ['Ada'] })
+
+    // an agent that signs in again in the middle of it is told again
+    w.cut()
+    await until(() => heard.length === 3, 15_000)
+    expect(heard[2]!.prepare?.id).toBe(made.id)
+
+    await ready(made.id, true)
+    expect(manager.prepareStatus(made.id)).toMatchObject({ ready: ['Ada'], waiting: [], unwritten: [] })
+
+    const before = Date.now()
+    manager.release()
+    await until(() => heard.length === 4)
+    expect(heard[3]!.prepare).toBeNull()
+    expect(heard[3]!.releasedAt).toBeGreaterThanOrEqual(before)
   })
 
   // an agent parked for a deploy has ended its session and waits for its container to restart. It

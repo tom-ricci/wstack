@@ -232,6 +232,8 @@ export type ManagerHooks = {
   askFresh?: (agent: ManagedAgent, reason: string) => Promise<boolean>
   /** A notice for the admins (the manager's bot posts it, with buttons). */
   notice?: (notice: Notice) => void
+  /** A deploy was ordered or released: the post office tells the agents behind it over their links. */
+  orders?: () => void
 }
 
 export function createManager(
@@ -334,6 +336,7 @@ export function createManager(
       const p: Prepare = { id, agents, reason: request.reason, notes: request.notes, at: now, ready: new Map() }
       if (agents.length > 0) prepares.set(id, p)
       log({ action: 'prepare', id, agents: agents.map(a => a.name), unknown, reason: request.reason })
+      hooks.orders?.()
       return { ...prepareStatus(p), agents: agents.map(a => a.name), unknown }
     },
 
@@ -351,10 +354,15 @@ export function createManager(
       const released = [...new Set([...prepares.values()].flatMap(p => p.agents.filter(a => p.ready.has(a.id)).map(a => a.name)))]
       prepares.clear()
       log({ action: 'release', released })
+      hooks.orders?.()
       return { action: 'released', released }
     },
 
-    /** What an agent's harness polls for: a deploy to get ready for, and when parked agents were last released. */
+    /**
+     * A deploy's orders for one agent: one to get ready for, and when parked agents were last
+     * released. A desk in the post office passes them on over the agent's link; a harness in an
+     * agent's own container polls for them.
+     */
     orders(agentId: string): { prepare: { id: string; reason?: string; notes?: string; others: string[] } | null; releasedAt: number } {
       expire(Date.now())
       const open = [...prepares.values()].filter(p => p.agents.some(a => a.id === agentId) && !p.ready.has(agentId)).at(-1)
@@ -485,6 +493,7 @@ if (import.meta.main) {
         return true
       },
       notice: n => void bot?.post(n.text, { name: n.name, actions: n.actions }),
+      orders: () => office?.ordersChanged(),
     },
   )
   /** The orders only an admin gives: stopping and starting agents, and deploys. */

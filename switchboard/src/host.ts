@@ -134,6 +134,7 @@ function localSide(): Side {
     announceFreshStart: marker => core.announceFreshStart(marker),
     // the harness sees it at its next look (hold, above); have it look now
     park: () => core.tick(),
+    orders: onOrders => (manager ? pollOrders(manager, () => transport.me().id, onOrders, log) : null),
     async start() {
       await core.start()
       setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
@@ -333,7 +334,7 @@ if (askUsage) {
 
 if (fresh !== null) void side.announceFreshStart(`${Date.now()}:${fresh}`).catch(e => log(`fresh start notice: ${e}`))
 if (handoff) setInterval(() => handoff.checkIdle(host.probe().status === 'busy'), 60_000)
-ready = pollOrders(config, side, onOrders, log)?.ready ?? null
+ready = side.orders(onOrders)
 log('ready')
 // a resumed session writes its handoff first; a fresh one reads the latest
 if (resume) handoff!.askAfterResume()

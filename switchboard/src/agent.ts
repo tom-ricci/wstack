@@ -4,7 +4,6 @@
  * orders. What an agent is told and the tools it gets are in tools.ts.
  */
 
-import type { Config } from './config.ts'
 import type { CoreOptions, Switchboard } from './core.ts'
 import type { Handover, PassRequest, SelectRequest } from './router.ts'
 import { FILE_LIMITS, fileKind, unread, type AttachmentInfo, type FileIn } from './attachments.ts'
@@ -41,6 +40,10 @@ export type ManagerService = {
   report(report: { agent: string; event: 'failed'; error?: string }, signal?: AbortSignal): Promise<{ action?: string; reason?: string }>
   /** The messages passed to an agent since it last asked. */
   handovers(agent: string, signal?: AbortSignal): Handover[] | Promise<Handover[]>
+  /** A deploy's orders for an agent: one to get ready for, and when parked agents were last let go. Null from a manager that has none. */
+  orders(agent: string, signal?: AbortSignal): Orders | null | Promise<Orders | null>
+  /** An agent's harness says it has handed off and parked. */
+  ready(report: { agent: string; id: string; written: boolean }, signal?: AbortSignal): unknown
 }
 
 /** The manager at an address, asked over HTTP. */
@@ -56,6 +59,11 @@ export function httpManager(address: string, fetcher: typeof fetch = fetch): Man
     pass: (request, signal) => post('/pass', request, signal, false),
     report: (report, signal) => post('/report', report, signal, false),
     handovers: async (agent, signal) => (await fetcher(new URL(`/handovers?agent=${encodeURIComponent(agent)}`, address).href, { signal })).json(),
+    orders: async (agent, signal) => {
+      const response = await fetcher(new URL(`/orders?agent=${encodeURIComponent(agent)}`, address).href, { signal })
+      return response.ok ? response.json() : null
+    },
+    ready: (report, signal) => post('/ready', report, signal, true),
   }
 }
 
@@ -141,22 +149,29 @@ export function pollHandovers(core: Switchboard, manager: ManagerService, me: ()
 
 export type Orders = { prepare: { id: string; reason?: string; notes?: string; others: string[] } | null; releasedAt: number }
 
+/** Says what a deploy is waiting to hear until it is heard, for up to a minute. */
+export async function insist(say: () => Promise<unknown>, log: (line: string) => void): Promise<void> {
+  for (let i = 0; i < 30; i++) {
+    try {
+      await say()
+      return
+    } catch (e) {
+      log(`ready: ${e}`)
+    }
+    await new Promise(r => setTimeout(r, 2000))
+  }
+}
+
 /**
- * Deploys: the manager says when a deploy is coming for this agent, and when parked agents may go
- * on. onOrders gets each answer; ready tells the manager this agent has handed off and parked.
+ * Deploys, for a harness in an agent's own container: it asks the manager every two seconds
+ * whether a deploy is coming for this agent, and whether parked agents may go on. onOrders gets
+ * each answer. What comes back tells the manager this agent has handed off and parked. (Behind a
+ * post office the orders come over the link instead: linked.ts.)
  */
-export function pollOrders(
-  config: Config,
-  transport: { me(): { id: string } },
-  onOrders: (orders: Orders) => void,
-  log: (line: string) => void,
-): { ready: (id: string, written: boolean) => Promise<void> } | null {
-  if (!config.router) return null
-  const me = transport.me().id
+export function pollOrders(manager: ManagerService, me: () => string, onOrders: (orders: Orders) => void, log: (line: string) => void): (id: string, written: boolean) => Promise<void> {
   let failing = false
   setInterval(() => {
-    void fetch(new URL(`/orders?agent=${encodeURIComponent(me)}`, config.router).href, { signal: AbortSignal.timeout(5000) })
-      .then(r => (r.ok ? (r.json() as Promise<Orders>) : null))
+    void within(5000, async signal => manager.orders(me(), signal))
       .then(orders => {
         failing = false
         // an older manager has no orders: nothing to do
@@ -167,23 +182,5 @@ export function pollOrders(
         failing = true
       })
   }, 2000)
-  return {
-    async ready(id, written) {
-      // the deploy waits for this, so keep trying for a while
-      for (let i = 0; i < 30; i++) {
-        try {
-          const r = await fetch(new URL('/ready', config.router).href, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ agent: me, id, written }),
-            signal: AbortSignal.timeout(5000),
-          })
-          if (r.ok) return
-        } catch (e) {
-          log(`ready: ${e}`)
-        }
-        await new Promise(r => setTimeout(r, 2000))
-      }
-    },
-  }
+  return (id, written) => insist(() => within(5000, async signal => manager.ready({ agent: me(), id, written }, signal)), log)
 }

@@ -17,7 +17,7 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
-import { httpManager, pollHandovers, routing, type ManagerService } from './agent.ts'
+import { httpManager, pollHandovers, routing, type ManagerService, type Orders } from './agent.ts'
 import type { Config } from './config.ts'
 import { Switchboard } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from './link.ts'
@@ -147,11 +147,12 @@ export class Desk {
 
   private handle(): void {
     const { link, core, store, config } = this
-    link.handle('hello', (state?: SessionState) => {
+    // signing in says both ways what stands: the session's state here, a deploy's orders there
+    link.handle('hello', async (state?: SessionState) => {
       if (state) this.heard(state)
       this.signedIn = true
       this.look()
-      return hello()
+      return { ...hello(), orders: await this.orders() }
     })
     const hello = () => ({
       agent: this.id,
@@ -171,6 +172,8 @@ export class Desk {
     link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))
     link.handle('stop-gate', ({ alreadyBlocked }: { alreadyBlocked: boolean }) => stopGate(store, Date.now(), alreadyBlocked) ?? {})
     link.handle('fresh-start', ({ marker }: { marker: string }) => core.announceFreshStart(marker))
+    // the agent has handed off and parked for a deploy: the manager hears it from the desk, which knows who is speaking
+    link.handle('ready', ({ id, written }: { id: string; written: boolean }) => this.manager?.ready({ agent: this.transport.me().id, id, written }))
     // the session's state, whole: as an event whenever it changes, and as a call when the agent
     // parks, so that it knows the desk has heard before it ends its session
     link.on('session', (state: SessionState) => this.heard(state))
@@ -195,6 +198,21 @@ export class Desk {
     this.look()
   }
 
+  /** The deploy orders standing for this agent, as the manager has them. */
+  private async orders(): Promise<Orders | null> {
+    try {
+      return (await this.manager?.orders(this.transport.me().id)) ?? null
+    } catch (e) {
+      this.log(`orders: ${e}`)
+      return null
+    }
+  }
+
+  /** The manager's orders changed: the agent is told, if it is there. It is told again whenever it signs in. */
+  tellOrders(): void {
+    void this.orders().then(orders => orders && this.link.emit('orders', orders))
+  }
+
   /** Has the harness look again now, when what holds it back may have changed. */
   private look(): void {
     if (this.started) void this.core.tick().catch(e => this.log(`tick failed: ${e}`))
@@ -216,6 +234,7 @@ export class Desk {
     await this.core.start()
     this.started = true
     await this.core.tick()
+    this.tellOrders()
     this.ticker = setInterval(() => void this.core.tick().catch(e => this.log(`tick failed: ${e}`)), 1000)
     if (this.manager && this.config.features.pass) this.handovers = pollHandovers(this.core, this.manager, () => this.transport.me().id, this.log)
   }
@@ -281,6 +300,11 @@ export class PostOffice {
     }
     this.server = new LinkServer(this.links, token => tokens.get(token) ?? null, log, (agent, up) => this.desks.get(agent)?.linkChanged(up))
     for (const p of options.programs ?? []) this.programs.set(p.token, p.name)
+  }
+
+  /** A deploy was ordered or released: every desk tells its agent. */
+  ordersChanged(): void {
+    for (const desk of this.desks.values()) desk.tellOrders()
   }
 
   /** For programs (GET /agents, with a program token): each agent and what its session is doing. */
