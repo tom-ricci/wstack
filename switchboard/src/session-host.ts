@@ -71,9 +71,14 @@ export class SessionHost {
     return uuid
   }
 
+  /** How much of the plan is used, for every delivery's usage attribute (see usage.ts). */
+  usage: (() => string | null) | null = null
+
   /** A delivery from the harness, as the same <channel> tag Claude Code makes of a channel notification. */
   deliver(n: Notification): string {
-    const uuid = this.send(channelTag('discord', n.meta, n.content), `${n.meta.kind ?? 'message'} ${n.meta.message_id ?? ''}`.trim())
+    const usage = this.usage?.()
+    const meta = usage ? { ...n.meta, usage } : n.meta
+    const uuid = this.send(channelTag('discord', meta, n.content), `${n.meta.kind ?? 'message'} ${n.meta.message_id ?? ''}`.trim())
     if (n.meta.message_id && !n.meta.kind) {
       this.carried.set(uuid, n.meta.message_id)
       if (this.carried.size > 500) this.carried.delete(this.carried.keys().next().value!)

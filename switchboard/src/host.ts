@@ -34,6 +34,7 @@ import { linkedSide, type Side } from './linked.ts'
 import { LOCAL_NOTE } from './postoffice.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
+import { sdkUsage, UsageWatch } from './usage.ts'
 import { Store } from './store.ts'
 
 let connected = false
@@ -317,6 +318,14 @@ session = query({
     stderr: data => process.stderr.write(data),
   },
 })
+
+// how much of the plan is used, on every message (usage.ts): asked of the session every few minutes
+const askUsage = sdkUsage(session)
+if (askUsage) {
+  const usage = new UsageWatch(askUsage, log)
+  usage.start()
+  host.usage = () => usage.text()
+} else log('usage: the SDK has no usage call under the name usage.ts knows; messages go without it')
 
 if (fresh !== null) void side.announceFreshStart(`${Date.now()}:${fresh}`).catch(e => log(`fresh start notice: ${e}`))
 if (handoff) setInterval(() => handoff.checkIdle(host.probe().status === 'busy'), 60_000)
