@@ -136,6 +136,14 @@ export type Config = {
   paperCuts?: string
   /** Files and directories the agent must never upload: wherever the token was read from. */
   protectedPaths: string[]
+  /**
+   * The post office's link address (ws://manager:8765/link), when the manager holds this agent's
+   * Discord connection and record (postoffice.ts). The agent then holds no bot token: it signs in
+   * with SWITCHBOARD_LINK_TOKEN, and its session is all that runs here.
+   */
+  postOffice?: string
+  /** The token the agent's link signs in with (from SWITCHBOARD_LINK_TOKEN or linkTokenFile). */
+  linkToken?: string
 }
 
 /** A role in a server: role and server ids. */
@@ -186,7 +194,7 @@ function envFile(path: string): Record<string, string> {
 }
 
 /** The configuration, from a switchboard config file. */
-function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
+export function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
   const raw = readJson(path) as Record<string, unknown>
   const stateDir = (raw.stateDir as string | undefined) ?? join(homedir(), '.local', 'state', 'switchboard')
   const token = env.DISCORD_BOT_TOKEN ?? (raw.token as string | undefined) ?? ''
@@ -204,6 +212,8 @@ function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },
     router: typeof raw.router === 'string' ? raw.router : undefined,
     paperCuts: typeof raw.paperCuts === 'string' ? raw.paperCuts : undefined,
+    postOffice: typeof raw.postOffice === 'string' ? raw.postOffice : undefined,
+    linkToken: env.SWITCHBOARD_LINK_TOKEN ?? (typeof raw.linkTokenFile === 'string' && existsSync(raw.linkTokenFile) ? readFileSync(raw.linkTokenFile, 'utf8').trim() : undefined),
     intents: { members: false, presence: false, ...((raw.intents as Partial<Config['intents']> | undefined) ?? {}) },
     protectedPaths: [path],
   }
@@ -260,6 +270,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 /** What is wrong with a configuration, in words, or nothing. */
 export function configProblems(config: Config): string[] {
   const problems: string[] = []
+  if (config.postOffice) {
+    // behind a post office, the manager holds the bot and the rest; the agent only signs in
+    if (!config.linkToken) problems.push('no link token for the post office (SWITCHBOARD_LINK_TOKEN, or "linkTokenFile")')
+    return problems
+  }
   if (!config.token) problems.push('no bot token (DISCORD_BOT_TOKEN, or "token" in the config file)')
   if (config.admins.length === 0) problems.push('no admins: nobody could reach the agent or approve anything')
   if (config.channels.length === 0 && config.servers.length === 0) {

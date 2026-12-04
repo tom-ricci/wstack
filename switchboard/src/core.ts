@@ -143,6 +143,7 @@ export class Switchboard {
   private startedAt = 0
   /** Since when the agent is parked for a deploy: its session has ended, and messages wait. */
   private parkedAt: number | null = null
+  private parkedWhy = ''
   /** Messages being recorded right now. */
   private inFlight = new Map<string, Promise<void>>()
   /** Last pieces that stand for a piece said to this agent. */
@@ -1317,11 +1318,25 @@ export class Switchboard {
    * handed over any more. Messages for it wait in the record, marked 💤 so their senders know, and
    * the session that starts after the restart gets them.
    */
-  async park(): Promise<void> {
-    if (this.parkedAt !== null) return
-    this.parkedAt = this.now()
-    this.log('parked for a deploy')
+  /**
+   * Stops handing messages to the session: they wait in the record, marked with the parked
+   * reaction, and the presence says why. For a deploy, and, behind a post office, while the
+   * agent's link is down.
+   */
+  async park(why = 'Parked for a deploy: back soon'): Promise<void> {
+    if (this.parkedAt !== null && why === this.parkedWhy) return
+    this.parkedAt ??= this.now()
+    this.parkedWhy = why
+    this.log(`parked: ${why}`)
     await this.parkedTick(this.parkedAt)
+  }
+
+  /** Hands messages to the session again; those that waited go at the next tick. */
+  unpark(): void {
+    if (this.parkedAt === null) return
+    this.parkedAt = null
+    this.presence = { value: '', at: 0 }
+    this.log('no longer parked')
   }
 
   isParked(): boolean {
@@ -1344,11 +1359,11 @@ export class Switchboard {
       await this.signal(row, this.config.reactions.parked, true)
     }
     if (waiting.length > 0) this.store.setFact('parked_ids', JSON.stringify([...marked].slice(-500)))
-    const value = 'idle|Parked for a deploy: back soon'
+    const value = `idle|${this.parkedWhy}`
     if (value === this.presence.value) return
     this.presence = { value, at: now }
     try {
-      await this.transport.setPresence({ status: 'idle', text: 'Parked for a deploy: back soon' })
+      await this.transport.setPresence({ status: 'idle', text: this.parkedWhy })
     } catch (e) {
       this.log(`presence failed: ${e}`)
     }
@@ -1443,25 +1458,16 @@ export class Switchboard {
     return known?.state === 'working' ? known.at : null
   }
 
-  /** Refuses to upload the harness's own state or anything that holds the bot's token. */
   private sendable(file: string): void {
-    let real: string
-    try {
-      real = realpathSync(file)
-    } catch {
-      throw new Error(`no such file: ${file}`)
-    }
-    const within = (dir: string) => {
-      try {
-        const base = realpathSync(dir)
-        return real === base || real.startsWith(base + sep)
-      } catch {
-        return false
-      }
-    }
-    const inbox = within(join(this.config.stateDir, 'inbox'))
-    const guarded = [this.config.stateDir, join(homedir(), '.config', 'switchboard'), join(homedir(), '.claude', 'channels'), ...this.config.protectedPaths]
-    if (!inbox && guarded.some(within)) throw new Error(`refusing to send harness state or credentials: ${file}`)
+    checkSendable(file, this.config)
+  }
+
+  /** The files of a message, with fresh links to fetch them (Discord's links expire). */
+  async attachmentsOf(chatId: string, messageId: string): Promise<Msg['attachments']> {
+    await this.allowed(chatId)
+    const found = (await this.transport.history(chatId, { around: messageId, limit: 3 })).find(m => m.id === messageId)
+    if (!found) throw new Error(`no message ${messageId} in this chat`)
+    return found.attachments
   }
 
   private async settle(row: Row, outcome: Outcome): Promise<void> {
@@ -1868,3 +1874,25 @@ export class Switchboard {
 }
 
 export { clock, idAfter }
+
+/** Refuses to upload the harness's own state or anything that holds the bot's token. */
+export function checkSendable(file: string, config: Pick<Config, 'stateDir' | 'protectedPaths'>): void {
+  let real: string
+  try {
+    real = realpathSync(file)
+  } catch {
+    throw new Error(`no such file: ${file}`)
+  }
+  const within = (dir: string) => {
+    try {
+      const base = realpathSync(dir)
+      return real === base || real.startsWith(base + sep)
+    } catch {
+      return false
+    }
+  }
+  const inbox = within(join(config.stateDir, 'inbox'))
+  const guarded = [config.stateDir, join(homedir(), '.config', 'switchboard'), join(homedir(), '.claude', 'channels'), ...config.protectedPaths]
+  if (!inbox && guarded.some(within)) throw new Error(`refusing to send harness state or credentials: ${file}`)
+}
+

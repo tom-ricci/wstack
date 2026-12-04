@@ -416,10 +416,41 @@ Measured with Opus agents and a Sonnet router, with no burst wait: 31 of 32 on t
 of 50 on round 2 headless, against 32 of 32 and 46 of 50 in a terminal, where edits sent a second or
 two after a question were answered in their first form.
 
-## Planned: one post office for every message
+## The post office
 
-Not built yet. Today each harness holds its agent's Discord connection, and programs on the same
-machine reach a headless agent through a local socket (`say.ts`). The plan replaces both.
+Built as far as the first bullet list below; the rest of this section is the plan it is part of.
+Thomas set the rule for it (2026-12-04): an agent cares about answering whoever needs an answer,
+not about where they are or how the answer gets there; and nothing the agents can do today may be
+lost on the way, even if that takes a leaky abstraction or two.
+
+What runs today, with `postOffice` set (off unless set, so nothing changes until a team turns it on):
+
+- **The manager holds every agent's Discord connection, record and delivery rules** (`postoffice.ts`).
+  Each agent has a desk there: the harness (`core.ts`) exactly as it runs in an agent's own
+  container, with that agent's bot, record and config. So the rules for what reaches whom did not
+  change; only where they run did. The manager's `postOffice.desks` names each agent's harness
+  config and the files holding its bot token and its link token.
+- **The agent's process keeps only the session** (`linked.ts`, used by `host.ts` when the agent's
+  config has `postOffice`). It signs in over one WebSocket, the link (`link.ts`), with a token of
+  its own, and holds no Discord token. Its tools and their instructions come from the post office
+  when it signs in, and every tool call goes back over the link, except for two leaks the files
+  need: a reply's files are read on the agent's side (that is where they are, and where its
+  secrets are checked) and travel as bytes, and a download is fetched on the agent's side from the
+  links the post office looks up. The session's state (working, idle, failed) is copied to the post
+  office as the session host writes it, because the delivery rules read it there.
+- **Nothing is lost on the link.** Deliveries are numbered and kept on the post office's disk until
+  the agent acknowledges them, and sent again in order after a reconnect. The agent remembers the
+  last number it handed its session and drops a repeat. A delivery the session cannot take (the
+  agent is parked) is not acknowledged, so it comes again after the restart.
+- **While a link is down the desk parks** (after 15 s, so a reconnect does not show): messages wait
+  in the record with the parked reaction, and the bot's status says it is restarting. A desk that
+  cannot start (Discord down, a bad token) is tried again every minute, and leaves the others alone.
+- Tested by `link.test.ts`, `postoffice.test.ts` (a fake Discord, and the agent's real side of the
+  link with a stand-in for the session), and `test/linked-e2e.ts`, which runs `host.ts` with a real
+  Claude Code session through a post office: the answer to a question came back out as the bot,
+  and a file the agent attached crossed the link.
+
+The rest of the plan:
 
 - **Every message is an envelope with a `from` and a `to`**, and the manager delivers every one.
   That covers Discord events, an agent's replies, a program's messages and the manager's own

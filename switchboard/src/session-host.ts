@@ -7,6 +7,9 @@
 import { randomUUID } from 'crypto'
 import { stopGate } from './stopgate.ts'
 import type { Store } from './store.ts'
+
+/** The facts the session host keeps: the record, or behind a post office, a copy that also tells it. */
+export type Facts = Pick<Store, 'getFact' | 'setFact'>
 import type { Notification, PermissionRequest } from './types.ts'
 
 /** A user message as the Agent SDK takes it (SDKUserMessage), kept to the fields used here. */
@@ -44,7 +47,7 @@ export class SessionHost {
   onRead: ((messageId: string) => void) | null = null
 
   constructor(
-    private readonly store: Store,
+    private readonly store: Facts,
     private readonly log: (line: string) => void,
     private readonly now: () => number = Date.now,
   ) {}
@@ -152,7 +155,7 @@ export class SessionHost {
 
   /** The Stop hook, as a callback: the same gate as the interactive hook script. */
   stop(alreadyBlocked: boolean): { decision: 'block'; reason: string } | Record<string, never> {
-    return stopGate(this.store, this.now(), alreadyBlocked) ?? {}
+    return stopGate(this.store as Store, this.now(), alreadyBlocked) ?? {}
   }
 
   /** Reads one message from the session's output and keeps the state up to date. */

@@ -10,6 +10,12 @@
  * after interrupt(), which stops exactly what was running at that moment: a message enqueued after
  * it is never stopped by it. See session-host.ts for the session side.
  *
+ * The harness (Discord, the record, the rules for what reaches the agent) runs in one of two places:
+ * - here, with the agent's own bot (the default), or
+ * - in the post office (postoffice.ts), with config.postOffice set: this process then holds no
+ *   Discord token. It signs in to the post office over its link, which hands it messages and runs
+ *   its tool calls, and it keeps only the session (see `linked` below).
+ *
  * Programs on the same machine (watchers, start scripts) reach the session through a local
  * socket, with say.ts, where an interactive session would have keys typed into its terminal.
  */
@@ -24,25 +30,27 @@ import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
 import { Handoff, type PrepareOrder } from './handoff.ts'
+import { linkedSide, type Side } from './linked.ts'
+import { LOCAL_NOTE } from './postoffice.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { Store } from './store.ts'
 
 let connected = false
 const log = (line: string) => {
-  if (line.startsWith('connected as')) connected = true
+  if (line.startsWith('connected as') || line.startsWith('signed in to the post office')) connected = true
   process.stderr.write(`switchboard host: ${line}\n`)
 }
 process.on('unhandledRejection', e => log(`unhandled rejection: ${e}`))
 process.on('uncaughtException', e => log(`uncaught exception: ${e}`))
 
 const config = loadConfig()
-for (const problem of configProblems(config)) log(problem)
-if (!config.token) process.exit(1)
+const problems = configProblems(config)
+for (const problem of problems) log(problem)
+if (config.postOffice ? !config.linkToken : !config.token) process.exit(1)
 
+// the session's own facts (its timers, Remote Control's session): kept here in both modes
 const store = new Store(join(config.stateDir, 'record.sqlite'))
-const transport = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
-const host = new SessionHost(store, log)
 let session: Query | null = null
 /** Since when this agent is parked for a deploy: its session has ended, and this process waits. */
 let parkedAt: number | null = null
@@ -56,27 +64,79 @@ function startAfresh(reason: string): void {
   setTimeout(() => process.exit(0), 4000)
 }
 
-const core = new Switchboard({
-  config,
-  store,
-  transport,
-  selector: makeSelector(config, log),
-  passer: makePasser(config, log),
-  // a message sent after interrupt() is never stopped by it, so the follow-up can go in at once
-  interrupter: () => host.interrupt(session),
-  // no probe: the host writes the session's state to the record as the CLI reports it, and the
-  // harness reads it there at once (a probe is cached for seconds, which is too slow here)
-  report: makeReport(config, transport, startAfresh, log),
-  permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
-  log,
-  emit: notification => {
-    if (parkedAt !== null) return log(`parked: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
-    const uuid = host.deliver(notification)
-    log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as ${uuid}`)
-  },
-})
-host.asker = request => core.askPermission(request)
-host.onRead = messageId => core.markRead(messageId)
+/** Hands a delivery to the session, unless parked (it then waits for the restart). */
+function deliver(notification: Parameters<SessionHost['deliver']>[0]): boolean {
+  if (parkedAt !== null) {
+    log(`parked: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
+    return false
+  }
+  const uuid = host.deliver(notification)
+  log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as ${uuid}`)
+  return true
+}
+
+/** A program's message, as a local one. */
+function say(from: string, text: string): string | null {
+  if (parkedAt !== null) return null
+  return host.send(channelTag('local', { from }, text), `local ${from}`.trim())
+}
+
+// behind a post office, the session's facts also go there, where the harness reads them
+let side: Side
+let host: SessionHost
+if (config.postOffice) {
+  side = linkedSide(config, store, log, {
+    deliver,
+    say: (from, text) => say(from, text) !== null,
+    interrupt: () => host.interrupt(session),
+    permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
+    startAfresh,
+  })
+  host = new SessionHost(side.facts, log)
+} else {
+  host = new SessionHost(store, log)
+  side = localSide()
+}
+host.asker = request => side.askPermission(request)
+host.onRead = messageId => side.markRead(messageId)
+
+/** The harness here, with this agent's own bot: the way switchboard has always run. */
+function localSide(): Side {
+  const transport = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
+  const core = new Switchboard({
+    config,
+    store,
+    transport,
+    selector: makeSelector(config, log),
+    passer: makePasser(config, log),
+    // a message sent after interrupt() is never stopped by it, so the follow-up can go in at once
+    interrupter: () => host.interrupt(session),
+    // no probe: the host writes the session's state to the record as the CLI reports it, and the
+    // harness reads it there at once (a probe is cached for seconds, which is too slow here)
+    report: makeReport(config, transport, startAfresh, log),
+    permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
+    log,
+    emit: notification => void deliver(notification),
+  })
+  return {
+    facts: store,
+    me: () => transport.me(),
+    instructions: () => instructions(config) + LOCAL_NOTE,
+    tools: () => toolList(config),
+    call: (name, args) => callTool(core, name, args),
+    markRead: messageId => core.markRead(messageId),
+    askPermission: request => core.askPermission(request),
+    stopGate: async alreadyBlocked => host.stop(alreadyBlocked),
+    announceFreshStart: marker => core.announceFreshStart(marker),
+    park: () => core.park(),
+    async start() {
+      await core.start()
+      setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
+      pollHandovers(core, config, transport, log)
+    },
+    stop: () => core.stop(),
+  }
+}
 
 // Remote Control, as an interactive session has with --remote-control: the CLI inside the session
 // runs its own bridge, under this name (see remote-control.ts)
@@ -86,15 +146,6 @@ async function remoteControl(): Promise<void> {
   const on = await enableRemoteControl(session, store, remoteName, log, config.features.handoff)
   if (on === false) setTimeout(() => void remoteControl(), 60_000)
 }
-
-// the tools run in this process, next to the harness
-const LOCAL_NOTE =
-  '\n\nA <channel source="local"> message comes from a program on your own machine (a watcher or start script), not from Discord: act on it as its text says; it needs no outcome on Discord.'
-const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: instructions(config) + LOCAL_NOTE })
-tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: toolList(config) }))
-tools.server.setRequestHandler(CallToolRequestSchema, async request =>
-  callTool(core, request.params.name, request.params.arguments as Record<string, unknown> | undefined),
-)
 
 // programs on this machine reach the session here (see say.ts)
 const socketPath = join(config.stateDir, 'host.sock')
@@ -107,8 +158,7 @@ Bun.serve({
       if (parkedAt !== null) return Response.json({ error: 'parked for a deploy: the session has ended, and starts again after the restart' }, { status: 409 })
       const body = (await request.json().catch(() => ({}))) as { text?: string; from?: string }
       if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
-      const uuid = host.send(channelTag('local', { from: body.from ?? 'local' }, body.text), `local ${body.from ?? ''}`.trim())
-      return Response.json({ uuid })
+      return Response.json({ uuid: say(body.from ?? 'local', body.text) })
     }
     if (url.pathname === '/status') return Response.json(host.status())
     return new Response('not found', { status: 404 })
@@ -155,7 +205,7 @@ const handoff = config.features.handoff
  */
 async function park(order: PrepareOrder, written: boolean): Promise<void> {
   parkedAt = Date.now()
-  await core.park()
+  await side.park().catch(e => log(`park: ${e}`))
   await host.interrupt(session).catch(e => log(`park: interrupt failed: ${e}`))
   session?.close()
   log(`parked for deploy ${order.id}`)
@@ -186,6 +236,39 @@ if (fresh !== null) rmSync(freshMarker, { force: true })
 // with handoffs, a restart that did not come from one resumes the conversation once, to have its
 // handoff written before anything is lost (see handoff.ts)
 const resume = handoff?.shouldResume(hasConversation(process.cwd()), fresh !== null) ?? false
+
+// not connected within two minutes (Discord or DNS down at start, found when the cluster's DNS
+// was restarting; or the post office not up): exit, so the container starts again, rather than
+// wait forever not listening. Only the connection counts: reading what was missed can take longer
+// on a big server.
+const deadline = setTimeout(() => {
+  if (connected) return
+  log('could not connect within two minutes; exiting so the container restarts')
+  process.exit(1)
+}, 120_000)
+if (!config.postOffice) {
+  // when many pods start at once the cluster's DNS can fail for a few seconds (seen with 24 test
+  // silos starting together): wait for it here, rather than exit and wait out the restart backoff
+  for (let i = 0; i < 12; i++) {
+    const ok = await import('dns/promises').then(d => d.lookup('discord.com')).then(() => true, () => false)
+    if (ok) break
+    log(`discord.com does not resolve yet; trying again in 5 s`)
+    await new Promise(r => setTimeout(r, 5000))
+  }
+}
+// started before the session: behind a post office, the tools and their instructions come from it
+await side.start().catch(e => {
+  log(`could not start: ${e}`)
+  process.exit(1)
+})
+clearTimeout(deadline)
+
+// the tools run in this process, next to the harness (or are passed on to the post office)
+const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: side.instructions() })
+tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: side.tools() }))
+tools.server.setRequestHandler(CallToolRequestSchema, async request =>
+  side.call(request.params.name, request.params.arguments as Record<string, unknown> | undefined),
+)
 
 session = query({
   prompt: host.input() as AsyncIterable<never>,
@@ -222,7 +305,10 @@ session = query({
             async input => {
               const i = input as { stop_hook_active?: boolean; session_crons?: unknown }
               host.rememberCrons(i.session_crons)
-              return host.stop(i.stop_hook_active === true)
+              return side.stopGate(i.stop_hook_active === true).catch(e => {
+                log(`stop gate: ${e}`)
+                return {}
+              })
             },
           ],
         },
@@ -232,32 +318,9 @@ session = query({
   },
 })
 
-// not connected to Discord within two minutes (Discord or DNS down at start, found when the
-// cluster's DNS was restarting): exit, so the container starts again, rather than wait forever not
-// listening. Only the connection counts: reading what was missed can take longer on a big server.
-const deadline = setTimeout(() => {
-  if (connected) return
-  log('could not connect within two minutes; exiting so the container restarts')
-  process.exit(1)
-}, 120_000)
-// when many pods start at once the cluster's DNS can fail for a few seconds (seen with 24 test silos
-// starting together): wait for it here, rather than exit and wait out the container's restart backoff
-for (let i = 0; i < 12; i++) {
-  const ok = await import('dns/promises').then(d => d.lookup('discord.com')).then(() => true, () => false)
-  if (ok) break
-  log(`discord.com does not resolve yet; trying again in 5 s`)
-  await new Promise(r => setTimeout(r, 5000))
-}
-await core.start().catch(e => {
-  log(`could not start: ${e}`)
-  process.exit(1)
-})
-clearTimeout(deadline)
-if (fresh !== null) void core.announceFreshStart(`${Date.now()}:${fresh}`)
-setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
+if (fresh !== null) void side.announceFreshStart(`${Date.now()}:${fresh}`).catch(e => log(`fresh start notice: ${e}`))
 if (handoff) setInterval(() => handoff.checkIdle(host.probe().status === 'busy'), 60_000)
-pollHandovers(core, config, transport, log)
-ready = pollOrders(config, transport, onOrders, log)?.ready ?? null
+ready = pollOrders(config, side, onOrders, log)?.ready ?? null
 log('ready')
 // a resumed session writes its handoff first; a fresh one reads the latest
 if (resume) handoff!.askAfterResume()
@@ -307,6 +370,6 @@ if (parkedAt !== null) {
   log('the session ended; parked until the deploy restarts this container')
 } else {
   log('the session ended')
-  await core.stop()
+  await side.stop()
   process.exit(0)
 }

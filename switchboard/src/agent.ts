@@ -351,7 +351,7 @@ export type Orders = { prepare: { id: string; reason?: string; notes?: string; o
  */
 export function pollOrders(
   config: Config,
-  transport: Transport,
+  transport: { me(): { id: string } },
   onOrders: (orders: Orders) => void,
   log: (line: string) => void,
 ): { ready: (id: string, written: boolean) => Promise<void> } | null {

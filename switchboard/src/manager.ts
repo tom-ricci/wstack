@@ -19,6 +19,9 @@
  */
 
 import { appendFileSync, chmodSync, readFileSync, rmSync } from 'fs'
+import { fromFile } from './config.ts'
+import { DiscordTransport } from './discord.ts'
+import { PostOffice } from './postoffice.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from './router.ts'
 
 export type ManagedAgent = RouterAgent & {
@@ -45,6 +48,15 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
   maxFreshStartsPerHour?: number
   /** A unix socket for admin orders without the secret: on a host, only root opens it. */
   adminSocket?: string
+  /**
+   * The post office (postoffice.ts): agents whose Discord connection, record and delivery rules run
+   * here, each reaching its session over a link at /link. Each desk names the agent's harness
+   * config (as the agent would have it), and the files holding its bot token and its link token.
+   */
+  postOffice?: {
+    dir: string
+    desks: { id: string; config: string; botTokenFile: string; linkTokenFile: string }[]
+  }
 }
 
 export type Report = { agent: string; event: 'failed' | 'waiting' | 'started'; error?: string }
@@ -376,13 +388,35 @@ if (import.meta.main) {
     return null
   }
   const ADMIN_PATHS = /^\/(restart|stop-all|start-all|prepare|release)(\/|$)/
+  // the post office: its desks ask the router and the supervisor here, as an agent's harness would
+  const self = `http://127.0.0.1:${config.port}`
+  const officeLog = (line: string) => console.error(`switchboard post office: ${line}`)
+  const office = config.postOffice
+    ? new PostOffice({
+        dir: config.postOffice.dir,
+        log: officeLog,
+        desks: config.postOffice.desks.map(d => {
+          const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
+          return {
+            id: d.id,
+            config: { ...harness, router: harness.router ?? self, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
+            linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
+          }
+        }),
+        transportFor: c =>
+          new DiscordTransport({ token: c.token, servers: c.servers, channels: c.channels, intents: c.intents, log: line => officeLog(line) }),
+      })
+    : null
   Bun.serve({
     port: config.port,
     hostname: config.host ?? '127.0.0.1',
     // a message's files, when a harness is asked for them: ten of 25 MB, base64
     maxRequestBodySize: 400 * 1024 * 1024,
-    async fetch(request) {
+    // the agents' links: a reply's files come along as bytes
+    websocket: { ...(office?.server.websocket ?? { message() {} }), maxPayloadLength: 400 * 1024 * 1024, idleTimeout: 120 },
+    async fetch(request, server) {
       const url = new URL(request.url)
+      if (url.pathname === '/link') return office ? office.server.upgrade(request, server) : new Response('no post office here', { status: 404 })
       try {
         if (request.method === 'POST' && url.pathname === '/select') return Response.json(await manager.select((await request.json()) as SelectRequest))
         if (request.method === 'POST' && url.pathname === '/pass') return Response.json(await manager.pass((await request.json()) as PassRequest))
@@ -421,5 +455,9 @@ if (import.meta.main) {
     chmodSync(config.adminSocket, 0o600)
   }
   console.error(`switchboard manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
+  if (office) {
+    await office.start()
+    officeLog(`${office.desks.size} desks open`)
+  }
   if (process.argv.includes('--start-all')) await manager.startAll()
 }

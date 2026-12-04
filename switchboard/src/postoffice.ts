@@ -1,0 +1,225 @@
+/**
+ * The post office: every agent's Discord connection, record and delivery rules, in one process
+ * (the manager's), with each agent's session reached over its link (link.ts).
+ *
+ * Each agent has a desk here: the harness (core.ts) exactly as it runs inside an agent's own
+ * container, with that agent's bot, record and config. What it hands to the session goes over the
+ * link instead of into a local session, and the agent's tools come back over the link as calls. So
+ * the rules for what reaches whom are unchanged; only where they run has moved. The agent's
+ * process keeps the session and everything about it (handoffs, Remote Control, permission prompts,
+ * its timers), and holds no Discord token.
+ *
+ * While an agent's link is down, its desk is parked: messages wait in the record with the parked
+ * reaction, and the bot says it is restarting. Anything handed over just before the link dropped
+ * is kept until the agent acknowledges it, and sent again when it comes back.
+ */
+
+import { Database } from 'bun:sqlite'
+import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { basename, join } from 'path'
+import { randomUUID } from 'crypto'
+import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
+import type { Config } from './config.ts'
+import { Switchboard } from './core.ts'
+import { AgentLink, LinkServer, type Outbox } from './link.ts'
+import { stopGate } from './stopgate.ts'
+import { Store } from './store.ts'
+import type { Notification, PermissionRequest, Transport } from './types.ts'
+
+/** What the post office hands to an agent's session. */
+export type Delivery = { notification: Notification } | { say: { from: string; text: string } }
+
+/** A file the agent sends with a reply: it lives on the agent's disk, so its bytes come along. */
+export type FileIn = { name: string; data: string }
+
+export type DeskSpec = {
+  /** The agent's short id (the one its link token signs in as). */
+  id: string
+  /** Its harness config, with its bot token. stateDir is set by the post office. */
+  config: Config
+  /** The token the agent's link signs in with. */
+  linkToken: string
+}
+
+export type PostOfficeOptions = {
+  desks: DeskSpec[]
+  /** Where each desk keeps its record and outbox: <dir>/<id>. */
+  dir: string
+  /** The agent's Discord connection; a fake in tests. */
+  transportFor: (config: Config) => Transport
+  /** How long a link may be down before the desk parks (a reconnect is usually quicker). */
+  awayAfterMs?: number
+  log?: (line: string) => void
+}
+
+/** The outbox kept on disk, so a restart of the post office loses nothing either. */
+export class SqliteOutbox implements Outbox {
+  private db: Database
+  constructor(path: string) {
+    this.db = new Database(path)
+    this.db.exec('PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, data TEXT NOT NULL)')
+  }
+  add(data: unknown): number {
+    return (this.db.query('INSERT INTO outbox (data) VALUES (?) RETURNING seq').get(JSON.stringify(data)) as { seq: number }).seq
+  }
+  pending(): { seq: number; data: unknown }[] {
+    return (this.db.query('SELECT seq, data FROM outbox ORDER BY seq').all() as { seq: number; data: string }[]).map(r => ({ seq: r.seq, data: JSON.parse(r.data) }))
+  }
+  ack(seq: number): void {
+    this.db.query('DELETE FROM outbox WHERE seq <= ?').run(seq)
+  }
+}
+
+/** The session-side facts the harness reads to know what the session is doing (session-host.ts writes them). */
+export const SESSION_FACTS = ['session', 'alive', 'hook_seen', 'failed_turn_start'] as const
+
+/** Told to the agent with its tools: messages from programs come in as their own kind. */
+export const LOCAL_NOTE =
+  '\n\nA <channel source="local"> message comes from a program on your own machine (a watcher or start script), not from Discord: act on it as its text says; it needs no outcome on Discord.'
+
+export class Desk {
+  readonly store: Store
+  readonly core: Switchboard
+  readonly link: AgentLink
+  readonly transport: Transport
+  private awayTimer: ReturnType<typeof setTimeout> | null = null
+  private ticker: ReturnType<typeof setInterval> | null = null
+  private started = false
+
+  constructor(
+    readonly id: string,
+    readonly config: Config,
+    transport: Transport,
+    private readonly awayAfterMs: number,
+    private readonly log: (line: string) => void,
+  ) {
+    mkdirSync(config.stateDir, { recursive: true, mode: 0o700 })
+    this.store = new Store(join(config.stateDir, 'record.sqlite'))
+    this.transport = transport
+    this.link = new AgentLink(id, new SqliteOutbox(join(config.stateDir, 'outbox.sqlite')), log)
+    const link = this.link
+    this.core = new Switchboard({
+      config,
+      store: this.store,
+      transport,
+      log,
+      selector: makeSelector(config, log),
+      passer: makePasser(config, log),
+      report: makeReport(config, transport, reason => void link.call('start-afresh', { reason }).catch(e => log(`start afresh: ${e}`)), log),
+      emit: notification => {
+        const seq = link.deliver({ notification } satisfies Delivery)
+        log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as #${seq}${link.connected ? '' : ' (kept until the agent is back)'}`)
+      },
+      permissionAnswer: (requestId, allow) => void link.emit('permission-answer', { requestId, allow }),
+      // a message sent after this returns is never stopped by it: the agent stops the turn, then
+      // answers, and the follow-up comes after the answer on the same connection
+      interrupter: () => link.call('interrupt', undefined, 30_000),
+    })
+    this.handle()
+  }
+
+  private handle(): void {
+    const { link, core, store, config } = this
+    link.handle('hello', () => ({
+      agent: this.id,
+      bot: this.transport.me(),
+      tools: toolList(config),
+      instructions: instructions(config) + LOCAL_NOTE,
+    }))
+    link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: FileIn[] }) => {
+      if (name !== 'reply' || !files?.length) return callTool(core, name, args)
+      // the files came from the agent's disk: written where the harness sends files from, and gone after
+      const dir = join(config.stateDir, 'inbox', `outgoing-${randomUUID()}`)
+      mkdirSync(dir, { recursive: true })
+      try {
+        const paths = files.map((f, i) => {
+          const path = join(dir, `${i}-${basename(f.name).replace(/[^\w.-]/g, '_') || 'file'}`)
+          writeFileSync(path, Buffer.from(f.data, 'base64'))
+          return path
+        })
+        return await callTool(core, name, { ...args, files: paths })
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+    link.handle('attachments', ({ chatId, messageId }: { chatId: string; messageId: string }) => core.attachmentsOf(chatId, messageId))
+    link.handle('read', ({ messageId }: { messageId: string }) => core.markRead(messageId))
+    link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))
+    link.handle('stop-gate', ({ alreadyBlocked }: { alreadyBlocked: boolean }) => stopGate(store, Date.now(), alreadyBlocked) ?? {})
+    link.handle('fresh-start', ({ marker }: { marker: string }) => core.announceFreshStart(marker))
+    link.handle('park', () => core.park())
+    link.on('fact', ({ key, value }: { key: string; value: string }) => {
+      if ((SESSION_FACTS as readonly string[]).includes(key)) store.setFact(key, value)
+    })
+  }
+
+  async start(): Promise<void> {
+    await this.core.start()
+    this.started = true
+    if (!this.link.connected) await this.core.park('Starting up: back soon')
+    this.ticker = setInterval(() => void this.core.tick().catch(e => this.log(`tick failed: ${e}`)), 1000)
+    pollHandovers(this.core, this.config, this.transport, this.log)
+  }
+
+  /** The agent's link came up or went down. */
+  linkChanged(up: boolean): void {
+    if (this.awayTimer) clearTimeout(this.awayTimer)
+    this.awayTimer = null
+    if (up) {
+      if (this.started) this.core.unpark()
+      return
+    }
+    this.awayTimer = setTimeout(() => {
+      if (!this.link.connected && this.started) void this.core.park('Restarting: back soon')
+    }, this.awayAfterMs)
+  }
+
+  async stop(): Promise<void> {
+    if (this.ticker) clearInterval(this.ticker)
+    if (this.awayTimer) clearTimeout(this.awayTimer)
+    await this.core.stop()
+  }
+}
+
+export class PostOffice {
+  readonly desks = new Map<string, Desk>()
+  readonly links = new Map<string, AgentLink>()
+  readonly server: LinkServer
+  private readonly log: (line: string) => void
+
+  constructor(options: PostOfficeOptions) {
+    const log = (this.log = options.log ?? (() => {}))
+    const tokens = new Map<string, string>()
+    for (const spec of options.desks) {
+      const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
+      const deskLog = (line: string) => log(`${spec.id}: ${line}`)
+      const desk = new Desk(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, deskLog)
+      this.desks.set(spec.id, desk)
+      this.links.set(spec.id, desk.link)
+      tokens.set(spec.linkToken, spec.id)
+    }
+    this.server = new LinkServer(this.links, token => tokens.get(token) ?? null, log, (agent, up) => this.desks.get(agent)?.linkChanged(up))
+  }
+
+  /**
+   * Starts every desk: its bot connects and reads what it missed. One that fails (Discord down, a
+   * bad token) is tried again a minute later, and leaves the others alone.
+   */
+  async start(): Promise<void> {
+    const attempt = (d: Desk): Promise<void> =>
+      d.start().catch(e => {
+        this.log(`${d.id}: could not start (${e}); trying again in a minute`)
+        if (!this.stopped) this.retries.push(setTimeout(() => void attempt(d), 60_000))
+      })
+    await Promise.all([...this.desks.values()].map(attempt))
+  }
+
+  private stopped = false
+  private retries: ReturnType<typeof setTimeout>[] = []
+
+  async stop(): Promise<void> {
+    this.stopped = true
+    for (const r of this.retries) clearTimeout(r)
+    await Promise.all([...this.desks.values()].map(d => d.stop()))
+  }
+}
