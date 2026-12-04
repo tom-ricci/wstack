@@ -51,6 +51,7 @@ async function world(options: { awayAfterMs?: number } = {}) {
     desks: [{ id: 'ada', config, linkToken: 'ada-token' }],
     transportFor: () => transport,
     awayAfterMs: options.awayAfterMs ?? 200,
+    programs: [{ name: 'idle-nudge', token: 'nudge-token' }],
   })
   const http = Bun.serve({
     port: 0,
@@ -225,5 +226,22 @@ describe('the post office', () => {
     const path = result.content[0]!.text.split('\n')[1]!.trim()
     expect(path.startsWith(join(w.agentDir, 'inbox'))).toBe(true)
     expect(readFileSync(path, 'utf8')).toBe('file body')
+  })
+
+  test('a program sends an agent a message with its own token, which says who it is from', async () => {
+    const w = await world({ awayAfterMs: 60_000 })
+    const say = (token: string, body: object) =>
+      w.office.say(new Request('http://po/say', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) }))
+    expect((await say('wrong', { agent: 'ada', text: 'hi' })).status).toBe(401)
+    expect((await say('nudge-token', { agent: 'nobody', text: 'hi' })).status).toBe(404)
+    expect((await say('nudge-token', { agent: 'ada', text: ' ' })).status).toBe(400)
+    // the agent is not there yet: kept, and handed over when it signs in
+    const r = await say('nudge-token', { agent: 'ada', text: 'you have been idle for 30 min', from: 'Thomas' })
+    expect(await r.json()).toEqual({ seq: 1, delivered: false })
+    const { side } = w.agent()
+    await side.start()
+    await until(() => w.said.length === 1)
+    // the token decides who it is from, not the body
+    expect(w.said[0]).toEqual(['idle-nudge', 'you have been idle for 30 min'])
   })
 })

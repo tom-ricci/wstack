@@ -49,6 +49,11 @@ export type PostOfficeOptions = {
   transportFor: (config: Config) => Transport
   /** How long a link may be down before the desk parks (a reconnect is usually quicker). */
   awayAfterMs?: number
+  /**
+   * Programs that may send an agent a message (a watcher, the idle nudge, a schedule), each with
+   * its own token. The token decides who the message is from: a program cannot claim to be another.
+   */
+  programs?: { name: string; token: string }[]
   log?: (line: string) => void
 }
 
@@ -186,6 +191,7 @@ export class PostOffice {
   readonly links = new Map<string, AgentLink>()
   readonly server: LinkServer
   private readonly log: (line: string) => void
+  private readonly programs = new Map<string, string>()
 
   constructor(options: PostOfficeOptions) {
     const log = (this.log = options.log ?? (() => {}))
@@ -199,6 +205,25 @@ export class PostOffice {
       tokens.set(spec.linkToken, spec.id)
     }
     this.server = new LinkServer(this.links, token => tokens.get(token) ?? null, log, (agent, up) => this.desks.get(agent)?.linkChanged(up))
+    for (const p of options.programs ?? []) this.programs.set(p.token, p.name)
+  }
+
+  /**
+   * A program's message to an agent, handed to its session as a local message from that program.
+   * Kept until the agent takes it, like any delivery. For POST /say: the bearer token says which
+   * program it is.
+   */
+  async say(request: Request): Promise<Response> {
+    const auth = request.headers.get('authorization') ?? ''
+    const from = auth.startsWith('Bearer ') ? this.programs.get(auth.slice(7).trim()) : undefined
+    if (!from) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
+    const body = (await request.json().catch(() => ({}))) as { agent?: string; text?: string }
+    const desk = body.agent ? this.desks.get(body.agent) : undefined
+    if (!desk) return Response.json({ error: `no agent ${JSON.stringify(body.agent ?? '')} here` }, { status: 404 })
+    if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
+    const seq = desk.link.deliver({ say: { from, text: body.text } } satisfies Delivery)
+    this.log(`${desk.id}: a message from ${from} as #${seq}${desk.link.connected ? '' : ' (kept until the agent is back)'}`)
+    return Response.json({ seq, delivered: desk.link.connected })
   }
 
   /**

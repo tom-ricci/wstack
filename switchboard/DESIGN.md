@@ -445,6 +445,12 @@ What runs today, with `postOffice` set (off unless set, so nothing changes until
 - **While a link is down the desk parks** (after 15 s, so a reconnect does not show): messages wait
   in the record with the parked reaction, and the bot's status says it is restarting. A desk that
   cannot start (Discord down, a bad token) is tried again every minute, and leaves the others alone.
+- **Programs are senders too.** A program (a watcher, the idle nudge, later the schedule runner)
+  has a token of its own in `postOffice.programs`, and `POST /say {agent, text}` hands the agent's
+  session a local message from it. The token decides who it is from; a program cannot claim to be
+  another. The message is kept until the agent takes it, like any delivery. `say.ts` does this from
+  any machine with `SWITCHBOARD_POST_OFFICE` and `SWITCHBOARD_PROGRAM_TOKEN`, and still talks to
+  the host's own socket without them.
 - Tested by `link.test.ts`, `postoffice.test.ts` (a fake Discord, and the agent's real side of the
   link with a stand-in for the session), and `test/linked-e2e.ts`, which runs `host.ts` with a real
   Claude Code session through a post office: the answer to a question came back out as the bot,

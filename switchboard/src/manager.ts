@@ -56,6 +56,8 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
   postOffice?: {
     dir: string
     desks: { id: string; config: string; botTokenFile: string; linkTokenFile: string }[]
+    /** Programs that may send agents messages (POST /say), each with the file holding its token. */
+    programs?: { name: string; tokenFile: string }[]
   }
 }
 
@@ -403,6 +405,7 @@ if (import.meta.main) {
             linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
           }
         }),
+        programs: (config.postOffice.programs ?? []).map(p => ({ name: p.name, token: readFileSync(p.tokenFile, 'utf8').trim() })),
         transportFor: c =>
           new DiscordTransport({ token: c.token, servers: c.servers, channels: c.channels, intents: c.intents, log: line => officeLog(line) }),
       })
@@ -417,6 +420,7 @@ if (import.meta.main) {
     async fetch(request, server) {
       const url = new URL(request.url)
       if (url.pathname === '/link') return office ? office.server.upgrade(request, server) : new Response('no post office here', { status: 404 })
+      if (request.method === 'POST' && url.pathname === '/say' && office) return office.say(request)
       try {
         if (request.method === 'POST' && url.pathname === '/select') return Response.json(await manager.select((await request.json()) as SelectRequest))
         if (request.method === 'POST' && url.pathname === '/pass') return Response.json(await manager.pass((await request.json()) as PassRequest))
