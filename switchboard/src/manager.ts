@@ -401,7 +401,8 @@ if (import.meta.main) {
           const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
           return {
             id: d.id,
-            config: { ...harness, router: harness.router ?? self, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
+            // the desk runs in this process: it asks the router and the supervisor here, whatever the agent's own config says
+            config: { ...harness, router: self, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
             linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
           }
         }),

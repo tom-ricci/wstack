@@ -3,6 +3,7 @@
 {{- range .Values.agents -}}
 {{- $agents = append $agents (dict "id" .botId "name" .name "pod" (printf "agent-%s-0" .id) "statefulSet" (printf "agent-%s" .id)) -}}
 {{- end -}}
+{{- $office := eq (include "switchboard.postOffice" .) "true" -}}
 {{- $config := dict
   "port" 8765
   "host" "0.0.0.0"
@@ -13,6 +14,13 @@
   "log" "/tmp/decisions.jsonl"
   "agents" $agents
 -}}
+{{- if $office -}}
+{{- $desks := list -}}
+{{- range .Values.agents -}}
+{{- $desks = append $desks (dict "id" .id "config" (printf "/config/desk-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
+{{- end -}}
+{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "desks" $desks) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -21,6 +29,12 @@ metadata:
 data:
   # inside the manager's pod, its log is /tmp/decisions.jsonl; read it with kubectl exec
   manager.json: {{ toPrettyJson $config | quote }}
+  {{- if $office }}
+  {{- range .Values.agents }}
+  # the agent's desk in the post office: its harness config, as the agent would have had it
+  desk-{{ .id }}.json: {{ include "switchboard.harness" (dict "root" $ "agent" .) | fromJson | toPrettyJson | quote }}
+  {{- end }}
+  {{- end }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -110,6 +124,14 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
+            {{- if $office }}
+            # each agent's bot token and link token, and the desks' records
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+            - name: data
+              mountPath: /data
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /
@@ -119,6 +141,30 @@ spec:
         - name: config
           configMap:
             name: manager
+        {{- if $office }}
+        - name: secrets
+          projected:
+            defaultMode: 0400
+            sources:
+              {{- range .Values.agents }}
+              - secret:
+                  name: agent-{{ .id }}
+                  items:
+                    - key: DISCORD_BOT_TOKEN
+                      path: bots/{{ .id }}
+              {{- end }}
+              - secret:
+                  name: links
+                  items:
+                    {{- range .Values.agents }}
+                    - key: {{ .id }}
+                      path: links/{{ .id }}
+                    {{- else }} []
+                    {{- end }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: manager-data
+        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -130,3 +176,20 @@ spec:
     {{- include "switchboard.labels" (dict "role" "manager") | nindent 4 }}
   ports:
     - port: 8765
+{{- if $office }}
+---
+# the post office's records and outboxes: what each agent has been told, and what waits for it
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: manager-data
+  namespace: {{ $ns }}
+  annotations:
+    # kept when the release is uninstalled, like the agents' homes
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.managerStorage | default "1Gi" }}
+{{- end }}

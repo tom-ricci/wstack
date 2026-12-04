@@ -18,5 +18,10 @@ router:
   reading: true
 # sdk (headless, the default), or tmux / tui (Claude Code in tmux, with a terminal to attach to)
 mode: sdk
+# the post office: the manager holds every agent's Discord connection and record, and each agent
+# signs in to it with a link token (made by the chart, in the Secret links). false: each agent
+# holds its own bot token, as before
+postOffice: true
+managerStorage: 1Gi
 # each: { id, name, botId, instructions?, storage?, remoteControl? }
 agents: []

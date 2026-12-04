@@ -491,7 +491,7 @@ The rest of the plan:
 - **The team file is the values of a Helm chart**, and the chart is the one way to deploy:
   Kubernetes only, with k3s for a single machine. On NixOS, `services.k3s.autoDeployCharts` takes
   the chart and its values as Nix, so nexus needs only a few lines. Secrets are named in the
-  values, never put in them. `deploy/k8s.ts` is ported to the chart's templates, checked by
+  values, never put in them. `deploy/k8s.ts` was ported to the chart's templates, checked by
   rendering both and comparing them.
 - **What survives a restart.** Each agent keeps one volume for its home through restarts and
   fresh starts, and the manager can never delete one. An agent taken out of the team file is
@@ -508,7 +508,7 @@ The rest of the plan:
 ### Order of work
 
 1. A trial on one real agent with the code as it is, headless.
-2. The deploy foundation: `deploy/k8s.ts` ported to the Helm chart (checked by rendering both
+2. Done: the deploy foundation: `deploy/k8s.ts` ported to the Helm chart (checked by rendering both
    and comparing), Nix-built images, CI that builds and publishes them.
 3. The post office: Discord connections move into the manager; envelopes, a token per sender,
    the "program" kind of sender.

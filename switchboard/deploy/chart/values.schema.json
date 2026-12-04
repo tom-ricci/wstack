@@ -17,6 +17,8 @@
     "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in src/config.ts)" },
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in src/config.ts)" },
     "mode": { "enum": ["sdk", "tmux", "tui"] },
+    "postOffice": { "type": "boolean", "description": "the manager holds the agents' Discord connections and records (default true)" },
+    "managerStorage": { "type": "string", "description": "the size of the manager's volume for the post office (default 1Gi)" },
     "agents": {
       "type": "array",
       "items": {

@@ -2,44 +2,96 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { compare } from '../deploy/chart-check.ts'
 
-// the Helm chart must make what deploy/k8s.ts makes (deploy/chart-check.ts says where they differ
-// on purpose). Needs helm on PATH; skipped without it.
+// renders the Helm chart and checks what it makes. Needs helm on PATH; skipped without it.
 const helm = Bun.which('helm') !== null
+const chart = join(import.meta.dir, '../deploy/chart')
 
-const full = {
-  name: 'crew',
+type Obj = { kind: string; metadata: { name: string; namespace?: string }; data?: Record<string, string>; spec?: any; rules?: any[] }
+
+function render(values: object, namespace = 'crew'): Obj[] {
+  const file = join(mkdtempSync(join(tmpdir(), 'chart-')), 'values.json')
+  writeFileSync(file, JSON.stringify(values))
+  const result = Bun.spawnSync(['helm', 'template', namespace, chart, '-n', namespace, '-f', file], { stderr: 'pipe' })
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString())
+  const docs = Bun.YAML.parse(result.stdout.toString()) as Obj[] | Obj
+  return (Array.isArray(docs) ? docs : [docs]).filter(Boolean)
+}
+
+const find = (docs: Obj[], kind: string, name: string) => {
+  const found = docs.find(d => d.kind === kind && d.metadata.name === name)
+  if (!found) throw new Error(`no ${kind}/${name}`)
+  return found
+}
+const container = (d: Obj) => d.spec.template.spec.containers[0]
+
+const team = {
   image: 'registry.example/switchboard-agent:1.2.3',
-  admins: ['1', '2'],
-  members: ['3'],
+  admins: ['1'],
   servers: ['900'],
-  channels: ['901', '902'],
-  router: { model: 'haiku', reading: false },
-  timing: { burstMs: 1500, handoffAt: 0.8 },
-  features: { handoff: true, tables: false },
-  mode: 'tmux',
+  timing: { handoffAt: 0.8 },
+  features: { handoff: true },
   agents: [
-    { id: 'ada', name: 'Ada', botId: '101', instructions: 'Line one.\nLine "two": with: colons', remoteControl: 'Ada RC' },
+    { id: 'ada', name: 'Ada', botId: '101', instructions: 'You are Ada.', remoteControl: 'Ada RC' },
     { id: 'bo', name: 'Bo', botId: '102', storage: '20Gi' },
-    { id: 'cy', name: 'Cy', botId: '103', instructions: '' },
   ],
 }
 
-function teamFile(team: object): string {
-  const path = join(mkdtempSync(join(tmpdir(), 'chart-')), 'team.json')
-  writeFileSync(path, JSON.stringify(team))
-  return path
-}
-
 describe.skipIf(!helm)('the Helm chart', () => {
-  test('matches k8s.ts for the example team', () => {
-    expect(compare(join(import.meta.dir, '../deploy/team.example.json'), 'workshop')).toEqual([])
+  test('rules that hold either way: no credentials for agents, a manager that can act only on its agents by name', () => {
+    for (const postOffice of [true, false]) {
+      const docs = render({ ...team, postOffice })
+      const ada = find(docs, 'StatefulSet', 'agent-ada')
+      expect(ada.spec.template.spec.automountServiceAccountToken).toBe(false)
+      expect(container(ada).securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
+      const role = find(docs, 'Role', 'manager')
+      expect(role.rules![0].resourceNames).toEqual(['agent-ada-0', 'agent-bo-0'])
+      expect(role.rules![1].resourceNames).toEqual(['agent-ada', 'agent-bo'])
+      expect(find(docs, 'StatefulSet', 'agent-bo').spec.volumeClaimTemplates[0].spec.resources.requests.storage).toBe('20Gi')
+      const agents = find(docs, 'NetworkPolicy', 'agents')
+      expect(agents.spec.ingress).toEqual([])
+    }
   })
-  test('matches k8s.ts with every option set (tmux, Remote Control, timing, features, no reading)', () => {
-    expect(compare(teamFile(full), 'crew')).toEqual([])
+
+  test('with the post office (the default), the manager holds the bot tokens and the agents only a link token', () => {
+    const docs = render(team)
+    const manager = find(docs, 'Deployment', 'manager')
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config.postOffice.desks).toEqual([
+      { id: 'ada', config: '/config/desk-ada.json', botTokenFile: '/secrets/bots/ada', linkTokenFile: '/secrets/links/ada' },
+      { id: 'bo', config: '/config/desk-bo.json', botTokenFile: '/secrets/bots/bo', linkTokenFile: '/secrets/links/bo' },
+    ])
+    const desk = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['desk-ada.json']!)
+    expect(desk).toMatchObject({ admins: ['1'], agents: ['102'], servers: ['900'], features: { handoff: true } })
+    const sources = manager.spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
+    expect(sources.map((s: any) => s.secret.name)).toEqual(['agent-ada', 'agent-bo', 'links'])
+    expect(find(docs, 'PersistentVolumeClaim', 'manager-data').spec.resources.requests.storage).toBe('1Gi')
+
+    const ada = container(find(docs, 'StatefulSet', 'agent-ada'))
+    expect(ada.envFrom).toEqual([{ secretRef: { name: 'claude-login' } }])
+    expect(ada.env.find((e: any) => e.name === 'SWITCHBOARD_LINK_TOKEN').valueFrom).toEqual({ secretKeyRef: { name: 'links', key: 'ada' } })
+    const own = JSON.parse(find(docs, 'ConfigMap', 'agent-ada').data!['config.json']!)
+    expect(own.postOffice).toBe('ws://manager.crew.svc:8765/link')
+    // the session side still needs the timing and features (handoffs run there)
+    expect(own.features).toEqual({ handoff: true })
+
+    const links = find(docs, 'Secret', 'links')
+    expect(Object.keys(links.data!)).toEqual(['ada', 'bo'])
+    expect(Buffer.from(links.data!.ada!, 'base64').toString()).toMatch(/^[A-Za-z0-9]{40}$/)
   })
-  test('matches k8s.ts for a team with no agents yet', () => {
-    expect(compare(teamFile({ name: 'empty', image: 'x', admins: [], agents: [] }), 'empty')).toEqual([])
+
+  test('without the post office, each agent holds its own bot token, as before', () => {
+    const docs = render({ ...team, postOffice: false })
+    const ada = container(find(docs, 'StatefulSet', 'agent-ada'))
+    expect(ada.envFrom).toEqual([{ secretRef: { name: 'agent-ada' } }, { secretRef: { name: 'claude-login' } }])
+    expect(ada.env.some((e: any) => e.name === 'SWITCHBOARD_LINK_TOKEN')).toBe(false)
+    expect(JSON.parse(find(docs, 'ConfigMap', 'agent-ada').data!['config.json']!).postOffice).toBeUndefined()
+    expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!).postOffice).toBeUndefined()
+    expect(docs.some(d => d.kind === 'Secret' || d.kind === 'PersistentVolumeClaim')).toBe(false)
+  })
+
+  test('an empty team renders, and a bad agent id is refused by the schema', () => {
+    expect(() => render({ image: 'x', admins: [], agents: [] }, 'empty')).not.toThrow()
+    expect(() => render({ image: 'x', admins: [], agents: [{ id: 'Bad_Id', name: 'x', botId: '1' }] })).toThrow(/does not match pattern/)
   })
 })
