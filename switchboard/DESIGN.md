@@ -467,6 +467,11 @@ What runs today, with `postOffice` set (off unless set, so nothing changes until
   admins in code and logged in the ops channel. Notices go there too, with buttons: a turn that
   failed in a way a fresh start does not cure (Restart, Fresh start), and an agent whose link has
   been down five minutes (Restart). It does not chat.
+- **Every message with files gets their previews** (Thomas: "for everyone everywhere all the
+  time"), not only those the router reads. A message that names its agent, or a DM, is handed over
+  with the same previews the router makes (text from MarkItDown, a voice memo's transcript, an
+  image, a PDF's first page), from the manager's converter (`POST /preview`); `download_attachment`
+  still has the files themselves. A preview that fails leaves the message as it was.
 - Tested by `link.test.ts`, `postoffice.test.ts` (a fake Discord, and the agent's real side of the
   link with a stand-in for the session), and `test/linked-e2e.ts`, which runs `host.ts` with a real
   Claude Code session through a post office: the answer to a question came back out as the bot,

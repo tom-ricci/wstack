@@ -25,7 +25,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, pollOrders, toolList, type Orders } from './agent.ts'
+import { callTool, instructions, makePasser, makePreviewer, makeReport, makeSelector, pollHandovers, pollOrders, toolList, type Orders } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
@@ -110,6 +110,7 @@ function localSide(): Side {
     transport,
     selector: makeSelector(config, log),
     passer: makePasser(config, log),
+    previewer: makePreviewer(config, log),
     // a message sent after interrupt() is never stopped by it, so the follow-up can go in at once
     interrupter: () => host.interrupt(session),
     // no probe: the host writes the session's state to the record as the CLI reports it, and the

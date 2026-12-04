@@ -101,6 +101,8 @@ export type CoreOptions = {
   probe?: () => Promise<Probe | null>
   /** Tells the manager, if there is one, what has happened to this session. */
   report?: (event: 'failed' | 'waiting' | 'started', error?: string) => void
+  /** Previews of a message's files, for one the router did not read (it names this agent, a DM). */
+  previewer?: (attachments: { id?: string; name: string; type: string; size: number; url?: string }[]) => Promise<string | null>
   now?: () => number
   log?: (line: string) => void
 }
@@ -129,6 +131,7 @@ export class Switchboard {
   private selector: Selector | null
   private passer: Passer | null
   private interrupter: (() => Promise<void>) | null
+  private previewer: CoreOptions['previewer'] | null
   /** When the turn was last interrupted, so that a burst of follow-ups interrupts it once. */
   private interruptedAt = 0
   /** Person's messages waiting for the burst to end before the router is asked, by when to ask. */
@@ -199,6 +202,7 @@ export class Switchboard {
     this.selector = options.selector ?? null
     this.passer = options.passer ?? null
     this.interrupter = options.interrupter ?? null
+    this.previewer = options.previewer ?? null
     this.probe = options.probe ?? null
     this.report = options.report ?? null
   }
@@ -1031,7 +1035,15 @@ export class Switchboard {
     // the files, as the router was shown them; download_attachment has the files themselves
     const previews = this.previews.get(row.id)
     this.previews.delete(row.id)
-    const files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''
+    let files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''
+    // a message the router did not read gets the same previews of its files (every message, everywhere)
+    if (!previews && this.previewer) {
+      const attachments = JSON.parse(row.attachments) as Parameters<NonNullable<CoreOptions['previewer']>>[0]
+      if (attachments.length > 0) {
+        const made = await this.previewer(attachments).catch(() => null)
+        if (made) files = `\n\n[A preview of the files on ${row.authorName}'s message; download_attachment has the files themselves]\n${made}`
+      }
+    }
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, name, this.config.features.plainHistory) + files, meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)

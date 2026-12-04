@@ -292,6 +292,7 @@ export function createManager(
 
   return {
     select: (request: SelectRequest) => router.ask(request),
+    preview: (request: Parameters<typeof router.preview>[0]) => router.preview(request),
     pass: (request: PassRequest) => router.pass(request),
     handovers: (agent: string) => router.handovers(agent),
 
@@ -562,6 +563,7 @@ if (import.meta.main) {
       if (request.method === 'GET' && url.pathname === '/agents' && office) return office.agents(request)
       try {
         if (request.method === 'POST' && url.pathname === '/select') return Response.json(await manager.select((await request.json()) as SelectRequest))
+        if (request.method === 'POST' && url.pathname === '/preview') return Response.json(await manager.preview((await request.json()) as Parameters<typeof manager.preview>[0]))
         if (request.method === 'POST' && url.pathname === '/pass') return Response.json(await manager.pass((await request.json()) as PassRequest))
         if (url.pathname === '/handovers') return Response.json(manager.handovers(url.searchParams.get('agent') ?? ''))
         if (url.pathname === '/orders') return Response.json(manager.orders(url.searchParams.get('agent') ?? ''))

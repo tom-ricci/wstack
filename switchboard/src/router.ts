@@ -356,6 +356,20 @@ export function createRouter(
   }
 
   return {
+    /**
+     * A message's files as an agent is shown them, for a message the router is not asked about (one
+     * that names its agent, a DM): the same previews the router makes of the ones it reads.
+     */
+    async preview(request: { attachments: AttachmentInfo[]; files: FileIn[] }): Promise<{ attachments: string }> {
+      const attachments = request.attachments ?? []
+      if (attachments.length === 0) return { attachments: '' }
+      const sent = request.files ?? []
+      const previews: Preview[] | undefined = sent.length > 0
+        ? await convert(sent).catch(() => sent.map(f => ({ index: f.index, error: 'the converter could not be reached' })))
+        : undefined
+      return { attachments: attachmentBlock(attachments, previews, true).text }
+    },
+
     /** The decision for a message, with the files it was given, if any. */
     select: (request: SelectRequest) => select(request, false) as Promise<Decision>,
 

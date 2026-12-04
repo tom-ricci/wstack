@@ -287,6 +287,32 @@ export function makeSelector(config: Config, log: (line: string) => void, fetche
     : undefined
 }
 
+/**
+ * The previews of a message's files, for a message the router is not asked about: its files are
+ * fetched here and converted where the router's are (the manager's converter). null: none.
+ */
+export function makePreviewer(config: Config, log: (line: string) => void, fetcher: typeof fetch = fetch): ((attachments: AttachmentInfo[]) => Promise<string | null>) | undefined {
+  return config.router
+    ? async attachments => {
+        try {
+          const files = await fetchFiles(attachments, fetcher)
+          const response = await fetcher(new URL('/preview', config.router).href, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ attachments: attachments.map(({ url: _url, ...a }) => a), files }),
+            // a voice memo is transcribed first
+            signal: AbortSignal.timeout(120_000),
+          })
+          if (!response.ok) throw new Error(`the manager answered ${response.status}`)
+          return ((await response.json()) as { attachments?: string }).attachments || null
+        } catch (e) {
+          log(`previews: ${e}`)
+          return null
+        }
+      }
+    : undefined
+}
+
 /** Hands a passed message back to the router, and learns who it went to. */
 export function makePasser(config: Config, log: (line: string) => void): Passer | undefined {
   return config.router

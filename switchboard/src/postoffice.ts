@@ -18,7 +18,7 @@ import { Database } from 'bun:sqlite'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { randomUUID } from 'crypto'
-import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
+import { callTool, instructions, makePasser, makePreviewer, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
 import type { Config } from './config.ts'
 import { Switchboard } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from './link.ts'
@@ -130,6 +130,7 @@ export class Desk {
       log,
       selector: makeSelector(config, log),
       passer: makePasser(config, log),
+      previewer: makePreviewer(config, log),
       report: makeReport(config, transport, reason => void link.call('start-afresh', { reason }).catch(e => log(`start afresh: ${e}`)), log),
       emit: notification => {
         const seq = link.deliver({ notification } satisfies Delivery)
