@@ -25,7 +25,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { callTool, instructions, makePasser, makePreviewer, makeReport, makeSelector, pollHandovers, pollOrders, toolList, type Orders } from './agent.ts'
+import { callTool, httpManager, instructions, pollHandovers, pollOrders, routing, toolList, type Orders } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
@@ -104,18 +104,17 @@ host.onRead = messageId => side.markRead(messageId)
 /** The harness here, with this agent's own bot: the way switchboard has always run. */
 function localSide(): Side {
   const transport = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
+  const manager = config.router ? httpManager(config.router) : null
+  const routed = manager ? routing(manager, () => transport.me().id, startAfresh, log) : {}
   const core = new Switchboard({
     config,
     store,
     transport,
-    selector: makeSelector(config, log),
-    passer: makePasser(config, log),
-    previewer: makePreviewer(config, log),
+    ...routed,
     // a message sent after interrupt() is never stopped by it, so the follow-up can go in at once
     interrupter: () => host.interrupt(session),
     // no probe: the host writes the session's state to the record as the CLI reports it, and the
     // harness reads it there at once (a probe is cached for seconds, which is too slow here)
-    report: makeReport(config, transport, startAfresh, log),
     permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
     log,
     emit: notification => void deliver(notification),
@@ -134,7 +133,7 @@ function localSide(): Side {
     async start() {
       await core.start()
       setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
-      pollHandovers(core, config, transport, log)
+      if (manager && config.features.pass) pollHandovers(core, manager, () => transport.me().id, log)
     },
     stop: () => core.stop(),
   }

@@ -4,12 +4,13 @@
  */
 
 import type { Config } from './config.ts'
-import type { Passer, Selector, Switchboard } from './core.ts'
-import type { ToolDef, ToolResult, Transport } from './types.ts'
+import type { CoreOptions, Switchboard } from './core.ts'
+import type { Handover, PassRequest, SelectRequest } from './router.ts'
+import type { ToolDef, ToolResult } from './types.ts'
 import { FILE_LIMITS, fileKind, unread, type AttachmentInfo, type FileIn } from './attachments.ts'
 
 /** The standing instructions on how Discord messages arrive and what to do with them. */
-export function instructions(config: Config): string {
+export function instructions(config: Config, routed = Boolean(config.router)): string {
   return `
 People and fellow agents write to you from where they are: today a Discord channel, thread, forum post or DM, or a program on your own machine. They read what you send to them there, not this session: nothing you write here reaches them unless you send it with the reply tool, which answers them in the place they wrote from.
 
@@ -28,7 +29,7 @@ To get one person's or agent's attention, write @ and their name in your message
 
 If reply answers NOT SENT, other messages arrived in that chat while you were writing: read them, then either call reply again unchanged or revise what you were going to say. When the message asks each of you, the others' answers do not replace yours.
 
-${config.features.pass && config.router
+${config.features.pass && routed
   ? 'pass: a message with passable="yes" was given to you by a router that guessed who should take it. If you cannot answer it yourself, or a fellow agent is better placed (it holds what is asked for, it is already on that work, or it is its area), call pass with a short reason instead of replying, and name that agent in suggest if you know who. It then goes to another agent; if every agent passes, the sender is told. A message addressed to you can be passed only when it asks for someone else ("not you", "one of the others"). Answer what you can answer yourself, and do not pass a message addressed to everyone. passed_by and pass_reason on a message mean another agent passed it to you, and why.\n\n'
   : ''}Marking is how you stay quiet politely: the person sees a reaction instead of silence. Do not reply just to acknowledge, and do not answer a question a fellow agent has already answered well; mark it instead. Messages from fellow agents need an outcome only when addressed to you.
 
@@ -155,11 +156,11 @@ const PAPER_CUT_TOOL = {
 }
 
 /**
- * The tools this agent gets: pass only with passing switched on and a router to pass through,
- * paper_cut only with a paper-cuts forum.
+ * The tools this agent gets: pass only with passing switched on and a router to pass through
+ * (routed), paper_cut only with a paper-cuts forum.
  */
-export function toolList(config: Config): ToolDef[] {
-  return [...TOOLS, ...(config.features.pass && config.router ? [PASS_TOOL] : []), ...(config.paperCuts ? [PAPER_CUT_TOOL] : [])]
+export function toolList(config: Config, routed = Boolean(config.router)): ToolDef[] {
+  return [...TOOLS, ...(config.features.pass && routed ? [PASS_TOOL] : []), ...(config.paperCuts ? [PAPER_CUT_TOOL] : [])]
 }
 
 /** Runs one tool call against the harness. */
@@ -251,117 +252,108 @@ export async function fetchFiles(attachments: AttachmentInfo[], fetcher: typeof 
 }
 
 /**
- * Asks the shared router, if one is configured. No answer in time means no decision. A message
- * with files is asked about without them; the router asks the first harness to ask for them.
+ * What a harness asks of the manager: the router's decisions and passes, previews of a message's
+ * files, and the supervisor. A desk in the post office is in the manager's own process and is
+ * given the manager itself; a harness in an agent's container asks over HTTP (httpManager).
  */
-export function makeSelector(config: Config, log: (line: string) => void, fetcher: typeof fetch = fetch): Selector | undefined {
-  return config.router
-    ? async request => {
-        const attachments = request.message.attachments ?? []
-        // where the files are is for fetching them here, not for the router
-        const listed = attachments.length > 0 ? { attachments: attachments.map(({ url: _url, ...a }) => a) } : {}
-        const ask = async (files?: FileIn[]) => {
-          const response = await fetcher(new URL('/select', config.router).href, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ ...request, message: { ...request.message, ...listed, ...(files ? { files } : {}) } }),
-            // files are converted before the model is asked, or another harness is sending them
-            signal: AbortSignal.timeout(attachments.length > 0 ? 120_000 : 14_000),
-          })
-          if (!response.ok) throw new Error(`the router answered ${response.status}`)
-          return (await response.json()) as { wake?: string[]; reading?: string; loop?: string; attachments?: string; need?: string }
-        }
-        try {
-          let decision = await ask()
-          if (decision.need === 'files') decision = await ask(await fetchFiles(attachments, fetcher))
-          return Array.isArray(decision.wake)
-            ? { wake: decision.wake, reading: decision.reading, ...(typeof decision.loop === 'string' ? { loop: decision.loop } : {}), ...(typeof decision.attachments === 'string' ? { attachments: decision.attachments } : {}) }
-            : null
-        } catch (e) {
-          log(`router unreachable: ${e}`)
-          return null
-        }
-      }
-    : undefined
+export type ManagerService = {
+  select(request: SelectRequest, signal?: AbortSignal): Promise<{ wake?: string[]; reading?: string; loop?: string; attachments?: string; need?: string }>
+  preview(request: { attachments: AttachmentInfo[]; files: FileIn[] }, signal?: AbortSignal): Promise<{ attachments?: string }>
+  pass(request: PassRequest, signal?: AbortSignal): Promise<{ next: string | null; reasons: string[]; stillHeld?: boolean }>
+  report(report: { agent: string; event: 'failed'; error?: string }, signal?: AbortSignal): Promise<{ action?: string; reason?: string }>
+  /** The messages passed to an agent since it last asked. */
+  handovers(agent: string, signal?: AbortSignal): Handover[] | Promise<Handover[]>
 }
+
+/** The manager at an address, asked over HTTP. */
+export function httpManager(address: string, fetcher: typeof fetch = fetch): ManagerService {
+  const post = async (path: string, body: unknown, signal: AbortSignal | undefined, mustBeOk: boolean) => {
+    const response = await fetcher(new URL(path, address).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal })
+    if (mustBeOk && !response.ok) throw new Error(`the manager answered ${response.status}`)
+    return response.json()
+  }
+  return {
+    select: (request, signal) => post('/select', request, signal, true),
+    preview: (request, signal) => post('/preview', request, signal, true),
+    pass: (request, signal) => post('/pass', request, signal, false),
+    report: (report, signal) => post('/report', report, signal, false),
+    handovers: async (agent, signal) => (await fetcher(new URL(`/handovers?agent=${encodeURIComponent(agent)}`, address).href, { signal })).json(),
+  }
+}
+
+/** An answer within ms, or none: a manager that takes longer is treated as one that cannot be reached. */
+function within<T>(ms: number, ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const signal = AbortSignal.timeout(ms)
+  const late = new Promise<never>((_, reject) => signal.addEventListener('abort', () => reject(new Error(`no answer in ${ms / 1000} s`))))
+  return Promise.race([ask(signal), late])
+}
+
+/** What the harness (core.ts) is given to reach the router and the supervisor. */
+export type Routing = Required<Pick<CoreOptions, 'selector' | 'passer' | 'previewer' | 'report'>>
 
 /**
- * The previews of a message's files, for a message the router is not asked about: its files are
- * fetched here and converted where the router's are (the manager's converter). null: none.
+ * The harness's side of the manager, the same wherever the manager is. `me` is this agent's bot
+ * id, read when it is needed (it is known once the bot has connected); startAfresh is what the
+ * supervisor's answer to a refused turn sets off.
  */
-export function makePreviewer(config: Config, log: (line: string) => void, fetcher: typeof fetch = fetch): ((attachments: AttachmentInfo[]) => Promise<string | null>) | undefined {
-  return config.router
-    ? async attachments => {
-        try {
-          const files = await fetchFiles(attachments, fetcher)
-          const response = await fetcher(new URL('/preview', config.router).href, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ attachments: attachments.map(({ url: _url, ...a }) => a), files }),
-            // a voice memo is transcribed first
-            signal: AbortSignal.timeout(120_000),
-          })
-          if (!response.ok) throw new Error(`the manager answered ${response.status}`)
-          return ((await response.json()) as { attachments?: string }).attachments || null
-        } catch (e) {
-          log(`previews: ${e}`)
-          return null
-        }
+export function routing(manager: ManagerService, me: () => string, startAfresh: (reason: string) => void, log: (line: string) => void, fetcher: typeof fetch = fetch): Routing {
+  return {
+    // no answer in time means no decision. A message with files is asked about without them;
+    // the router asks the first harness to ask for them
+    async selector(request) {
+      const attachments = request.message.attachments ?? []
+      // where the files are is for fetching them here, not for the router
+      const listed = attachments.length > 0 ? { attachments: attachments.map(({ url: _url, ...a }) => a) } : {}
+      // files are converted before the model is asked, or another harness is sending them
+      const ask = (files?: FileIn[]) =>
+        within(attachments.length > 0 ? 120_000 : 14_000, signal => manager.select({ ...request, message: { ...request.message, ...listed, ...(files ? { files } : {}) } }, signal))
+      try {
+        let decision = await ask()
+        if (decision.need === 'files') decision = await ask(await fetchFiles(attachments, fetcher))
+        return Array.isArray(decision.wake)
+          ? { wake: decision.wake, reading: decision.reading, ...(typeof decision.loop === 'string' ? { loop: decision.loop } : {}), ...(typeof decision.attachments === 'string' ? { attachments: decision.attachments } : {}) }
+          : null
+      } catch (e) {
+        log(`router unreachable: ${e}`)
+        return null
       }
-    : undefined
-}
-
-/** Hands a passed message back to the router, and learns who it went to. */
-export function makePasser(config: Config, log: (line: string) => void): Passer | undefined {
-  return config.router
-    ? async request => {
-        try {
-          const response = await fetch(new URL('/pass', config.router).href, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(request),
-            signal: AbortSignal.timeout(20_000),
-          })
-          return (await response.json()) as { next: string | null; reasons: string[]; stillHeld?: boolean }
-        } catch (e) {
-          log(`router unreachable: ${e}`)
-          return null
-        }
+    },
+    // for a message the router is not asked about: its files are fetched here and converted
+    // where the router's are (the manager's converter). null: none
+    async previewer(attachments) {
+      try {
+        const files = await fetchFiles(attachments, fetcher)
+        // a voice memo is transcribed first
+        const answer = await within(120_000, signal => manager.preview({ attachments: attachments.map(({ url: _url, ...a }) => a), files }, signal))
+        return answer.attachments || null
+      } catch (e) {
+        log(`previews: ${e}`)
+        return null
       }
-    : undefined
-}
-
-/** Tells the manager, which also supervises, when this session stops; it may answer that the agent should start afresh. */
-export function makeReport(
-  config: Config,
-  transport: Transport,
-  startAfresh: (reason: string) => void,
-  log: (line: string) => void,
-): ((event: 'failed', error?: string) => void) | undefined {
-  return config.router
-    ? (event, error) => {
-        void fetch(new URL('/report', config.router).href, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ agent: transport.me().id, event, error }),
-          signal: AbortSignal.timeout(10_000),
+    },
+    async passer(request) {
+      try {
+        return await within(20_000, signal => manager.pass(request, signal))
+      } catch (e) {
+        log(`router unreachable: ${e}`)
+        return null
+      }
+    },
+    // the manager also supervises: told when this session stops, it may answer that the agent should start afresh
+    report(event, error) {
+      void within(10_000, signal => manager.report({ agent: me(), event, error }, signal))
+        .then(answer => {
+          if (answer.action === 'fresh start') startAfresh(answer.reason ?? 'a message was refused by the model')
         })
-          .then(async response => {
-            const answer = (await response.json()) as { action?: string; reason?: string }
-            if (answer.action === 'fresh start') startAfresh(answer.reason ?? 'a message was refused by the model')
-          })
-          .catch(e => log(`manager unreachable: ${e}`))
-      }
-    : undefined
+        .catch(e => log(`manager unreachable: ${e}`))
+    },
+  }
 }
 
 /** Messages other agents passed to this one wait at the router until collected. */
-export function pollHandovers(core: Switchboard, config: Config, transport: Transport, log: (line: string) => void): void {
-  if (!config.features.pass || !config.router) return
-  const me = transport.me().id
-  setInterval(() => {
-    void fetch(new URL(`/handovers?agent=${encodeURIComponent(me)}`, config.router).href, { signal: AbortSignal.timeout(5000) })
-      .then(r => r.json() as Promise<{ message: string; from: string; reason: string }[]>)
+export function pollHandovers(core: Switchboard, manager: ManagerService, me: () => string, log: (line: string) => void): ReturnType<typeof setInterval> {
+  return setInterval(() => {
+    void within(5000, async signal => manager.handovers(me(), signal))
       .then(async list => {
         for (const h of list) await core.onHandover(h.message, h.from, h.reason)
       })

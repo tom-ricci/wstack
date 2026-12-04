@@ -10,7 +10,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
-import { callTool, instructions, makePasser, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
+import { callTool, httpManager, instructions, pollHandovers, routing, toolList } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
@@ -66,8 +66,10 @@ function startAfresh(reason: string): void {
   setTimeout(() => void Bun.spawn(['tmux', 'kill-session', '-t', 'agent']).exited, 4000)
 }
 
-const selector = makeSelector(config, log)
-const passer = makePasser(config, log)
+// the manager, if there is one: its router decides who is woken, and it supervises (it is told
+// when this session stops)
+const manager = config.router ? httpManager(config.router) : null
+const routed = manager ? routing(manager, () => transport.me().id, startAfresh, log) : null
 
 /** Stops the turn this agent's Claude Code is taking, when it runs in a tmux session the harness can reach. */
 const tmuxSession = process.env.SWITCHBOARD_TMUX
@@ -82,13 +84,12 @@ const core = new Switchboard({
   config,
   store,
   transport,
-  selector,
-  passer,
+  selector: routed?.selector,
+  passer: routed?.passer,
   interrupter,
   // in a scenario there is no need; everywhere else Claude Code is asked what the session is doing
   probe: scenario || process.env.SWITCHBOARD_NO_PROBE ? undefined : probeSession,
-  // the same service that routes also supervises: it is told when this session stops
-  report: makeReport(config, transport, startAfresh, log),
+  report: routed?.report,
   log,
   emit: notification => {
     mcp
@@ -154,7 +155,7 @@ core
     // started afresh by the manager in place of a session that could not go on
     if (process.env.SWITCHBOARD_FRESH_START) void core.announceFreshStart(process.env.SWITCHBOARD_FRESH_START)
     setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
-    pollHandovers(core, config, transport, log)
+    if (manager && config.features.pass) pollHandovers(core, manager, () => transport.me().id, log)
   })
   .catch(e => {
     log(`could not start: ${e}`)

@@ -505,8 +505,6 @@ if (import.meta.main) {
     return null
   }
   const ADMIN_PATHS = /^\/(restart|stop-all|start-all|prepare|release)(\/|$)/
-  // the post office: its desks ask the router and the supervisor here, as an agent's harness would
-  const self = `http://127.0.0.1:${config.port}`
   const officeLog = (line: string) => console.error(`switchboard post office: ${line}`)
   // the front door: its own listener, so a tunnel to it reaches nothing else of the manager's
   const door = config.frontDoor
@@ -535,12 +533,14 @@ if (import.meta.main) {
         answer: door ? (askId, author, text) => door.answer(askId, author, text) : undefined,
         dir: config.postOffice.dir,
         log: officeLog,
+        // the desks run in this process: they ask the router and the supervisor by calling them,
+        // whatever address the agent's own config names
+        manager,
         desks: config.postOffice.desks.map(d => {
           const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
           return {
             id: d.id,
-            // the desk runs in this process: it asks the router and the supervisor here, whatever the agent's own config says
-            config: { ...harness, router: self, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
+            config: { ...harness, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
             linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
           }
         }),

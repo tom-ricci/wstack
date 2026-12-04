@@ -2,7 +2,8 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { Config } from './config.ts'
+import type { ManagerService } from './agent.ts'
+import type { Config, Features } from './config.ts'
 import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { PostOffice } from './postoffice.ts'
@@ -35,13 +36,13 @@ class FilesTransport extends FakeTransport {
   }
 }
 
-async function world(options: { awayAfterMs?: number } = {}) {
+async function world(options: { awayAfterMs?: number; manager?: ManagerService; features?: Partial<Features> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'po-'))
   const server = new FakeServer()
   server.addUser(ADMIN, 'Sam')
   server.addUser('botA', 'Ada', true)
   server.addChannel({ id: GENERAL, kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
-  const config = testConfig({ stateDir: '', admins: [ADMIN], channels: [GENERAL], features: ALL_OFF })
+  const config = testConfig({ stateDir: '', admins: [ADMIN], channels: [GENERAL], features: { ...ALL_OFF, ...options.features } })
   const transport = new FilesTransport(server, server.users.get('botA')!)
   const office = new PostOffice({
     dir: join(dir, 'office'),
@@ -49,6 +50,7 @@ async function world(options: { awayAfterMs?: number } = {}) {
     transportFor: () => transport,
     awayAfterMs: options.awayAfterMs ?? 200,
     programs: [{ name: 'idle-nudge', token: 'nudge-token' }],
+    manager: options.manager,
   })
   const http = Bun.serve({
     port: 0,
@@ -95,6 +97,27 @@ describe('the post office', () => {
     expect(side.me()).toEqual({ id: 'botA', name: 'Ada' })
     expect(side.tools().map(t => t.name)).toContain('reply')
     expect(side.instructions()).toContain('source="local"')
+  })
+
+  test('a desk given the manager asks its router by calling it, with no address to ask at', async () => {
+    const asked: string[] = []
+    const manager: ManagerService = {
+      select: async request => (asked.push(request.message.text), { wake: ['botA'], reading: 'a hello to the room' }),
+      preview: async () => ({}),
+      pass: async () => ({ next: null, reasons: [] }),
+      report: async () => ({}),
+      handovers: () => [],
+    }
+    const w = await world({ manager, features: { pass: true } })
+    const { side } = w.agent()
+    await side.start()
+    await until(() => w.desk.link.connected)
+    // the pass tool comes with a router to pass through, though the desk's config names none
+    expect(side.tools().map(t => t.name)).toContain('pass')
+    w.server.post(ADMIN, GENERAL, 'hello all')
+    await until(() => w.got.length === 1)
+    expect(asked).toEqual(['hello all'])
+    expect(w.got[0]!.meta).toMatchObject({ passable: 'yes', router_reading: 'a hello to the room' })
   })
 
   test('a DM to the agent goes over the link, and its reply comes back out as the bot', async () => {

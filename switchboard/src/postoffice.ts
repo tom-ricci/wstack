@@ -18,7 +18,7 @@ import { Database } from 'bun:sqlite'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { randomUUID } from 'crypto'
-import { callTool, instructions, makePasser, makePreviewer, makeReport, makeSelector, pollHandovers, toolList } from './agent.ts'
+import { callTool, httpManager, instructions, pollHandovers, routing, toolList, type ManagerService } from './agent.ts'
 import type { Config } from './config.ts'
 import { Switchboard } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from './link.ts'
@@ -56,6 +56,12 @@ export type PostOfficeOptions = {
    * agent gets the answer tool.
    */
   answer?: (askId: string, author: string, text: string) => string
+  /**
+   * The manager this post office runs in: the desks ask its router and its supervisor by calling
+   * it. Without it, a desk asks the manager its config names (`router`) over HTTP, as a harness in
+   * an agent's own container does.
+   */
+  manager?: ManagerService
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
   onLongAway?: (desk: Desk, downForMs: number) => void
   longAwayMs?: number
@@ -105,7 +111,9 @@ export class Desk {
   onLongAway: ((downForMs: number) => void) | null = null
   longAwayMs = 5 * 60_000
   private ticker: ReturnType<typeof setInterval> | null = null
+  private handovers: ReturnType<typeof setInterval> | null = null
   private started = false
+  private readonly manager: ManagerService | null
 
   constructor(
     readonly id: string,
@@ -114,21 +122,21 @@ export class Desk {
     private readonly awayAfterMs: number,
     private readonly log: (line: string) => void,
     private readonly answer?: PostOfficeOptions['answer'],
+    manager?: ManagerService,
   ) {
     mkdirSync(config.stateDir, { recursive: true, mode: 0o700 })
     this.store = new Store(join(config.stateDir, 'record.sqlite'))
     this.transport = transport
     this.link = new AgentLink(id, new SqliteOutbox(join(config.stateDir, 'outbox.sqlite')), log)
     const link = this.link
+    this.manager = manager ?? (config.router ? httpManager(config.router) : null)
+    const startAfresh = (reason: string) => void link.call('start-afresh', { reason }).catch(e => log(`start afresh: ${e}`))
     this.core = new Switchboard({
       config,
       store: this.store,
       transport,
       log,
-      selector: makeSelector(config, log),
-      passer: makePasser(config, log),
-      previewer: makePreviewer(config, log),
-      report: makeReport(config, transport, reason => void link.call('start-afresh', { reason }).catch(e => log(`start afresh: ${e}`)), log),
+      ...(this.manager ? routing(this.manager, () => transport.me().id, startAfresh, log) : {}),
       emit: notification => {
         const seq = link.deliver({ notification } satisfies Delivery)
         log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as #${seq}${link.connected ? '' : ' (kept until the agent is back)'}`)
@@ -146,8 +154,8 @@ export class Desk {
     link.handle('hello', () => ({
       agent: this.id,
       bot: this.transport.me(),
-      tools: [...toolList(config), ...(this.answer ? [ANSWER_TOOL] : [])],
-      instructions: instructions(config) + LOCAL_NOTE,
+      tools: [...toolList(config, this.manager !== null), ...(this.answer ? [ANSWER_TOOL] : [])],
+      instructions: instructions(config, this.manager !== null) + LOCAL_NOTE,
     }))
     link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) => {
       if (name === 'answer' && this.answer) {
@@ -185,7 +193,7 @@ export class Desk {
     this.started = true
     if (!this.link.connected) await this.core.park('Starting up: back soon')
     this.ticker = setInterval(() => void this.core.tick().catch(e => this.log(`tick failed: ${e}`)), 1000)
-    pollHandovers(this.core, this.config, this.transport, this.log)
+    if (this.manager && this.config.features.pass) this.handovers = pollHandovers(this.core, this.manager, () => this.transport.me().id, this.log)
   }
 
   /** The agent's link came up or went down. */
@@ -221,7 +229,7 @@ export class Desk {
   }
 
   async stop(): Promise<void> {
-    if (this.ticker) clearInterval(this.ticker)
+    for (const t of [this.ticker, this.handovers]) if (t) clearInterval(t)
     for (const t of [this.awayTimer, this.longTimer]) if (t) clearTimeout(t)
     await this.core.stop()
   }
@@ -240,7 +248,7 @@ export class PostOffice {
     for (const spec of options.desks) {
       const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
       const deskLog = (line: string) => log(`${spec.id}: ${line}`)
-      const desk = new Desk(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, deskLog, options.answer)
+      const desk = new Desk(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, deskLog, options.answer, options.manager)
       if (options.longAwayMs) desk.longAwayMs = options.longAwayMs
       if (options.onLongAway) desk.onLongAway = ms => options.onLongAway!(desk, ms)
       this.desks.set(spec.id, desk)

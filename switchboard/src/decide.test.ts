@@ -2,9 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import { rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { fetchFiles, makeSelector } from './agent.ts'
+import { fetchFiles, httpManager, routing } from './agent.ts'
 import { attachmentBlock, checkedFiles, checkedImages, FILE_LIMITS, fileKind, unread } from './attachments.ts'
-import type { Config } from './config.ts'
 import { convert, convertFile } from './convert.ts'
 import { decide } from './decide.ts'
 import { createRouter, remoteAsk, remoteConvert, type RouterConfig } from './router.ts'
@@ -172,6 +171,9 @@ describe('an agent asking the router about a message with files', () => {
     expect((await fetchFiles(attachments, (async (url: string) => cdn(url)) as unknown as typeof fetch)).map(f => [f.index, f.name])).toEqual([[0, 'memo.ogg'], [1, 'report.pdf']])
   })
 
+  // a harness in an agent's own container: it asks the manager over HTTP
+  const selectorOver = (fetcher: typeof fetch) => routing(httpManager('http://manager.test', fetcher), () => 'agentA', () => {}, () => {}, fetcher).selector
+
   test('sends them only when asked for them, and never where they are', async () => {
     const sent: { message: { attachments: Record<string, unknown>[]; files?: { name: string }[] } }[] = []
     let fetched = 0
@@ -180,7 +182,7 @@ describe('an agent asking the router about a message with files', () => {
       sent.push(JSON.parse(String(init!.body)))
       return Response.json(sent.length === 1 ? { need: 'files' } : { wake: ['agentA'], attachments: 'Attachments (5)…' })
     }) as unknown as typeof fetch
-    const select = makeSelector({ router: 'http://manager.test' } as Config, () => {}, fetcher)!
+    const select = selectorOver(fetcher)
     const answer = await select({ message: { id: 'm1', where: '#g', sender: 'Sam', senderRole: 'admin', addressed: 'nobody', text: '', attachments }, recent: [], agent: { id: 'agentA', state: 'idle', open: 0 } })
     expect(answer).toEqual({ wake: ['agentA'], reading: undefined, attachments: 'Attachments (5)…' })
     expect(sent[0]!.message.files).toBeUndefined()
@@ -190,7 +192,7 @@ describe('an agent asking the router about a message with files', () => {
 
     // a harness not asked for them fetches nothing
     fetched = 0
-    const other = makeSelector({ router: 'http://manager.test' } as Config, () => {}, (async (url: string) => (url.endsWith('/select') ? Response.json({ wake: ['agentB'] }) : (fetched++, cdn(url)))) as unknown as typeof fetch)!
+    const other = selectorOver((async (url: string) => (url.endsWith('/select') ? Response.json({ wake: ['agentB'] }) : (fetched++, cdn(url)))) as unknown as typeof fetch)
     await other({ message: { id: 'm1', where: '#g', sender: 'Sam', senderRole: 'admin', addressed: 'nobody', text: '', attachments }, recent: [], agent: { id: 'agentB', state: 'idle', open: 0 } })
     expect(fetched).toBe(0)
   })
