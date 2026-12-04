@@ -36,12 +36,45 @@ export type Row = {
   /** Shown to the session as context of another delivery. */
   shown: number
   deleted: number
+  /** What is kept about it for its hand-over (a Note, as JSON), or null. */
+  note: string | null
+}
+
+/**
+ * What the router said about a message, kept on the message between the decision and the
+ * hand-over, so that a restart in between loses none of it. Everything but `given` is for the
+ * hand-over and goes once it is made.
+ */
+export type Note = {
+  /** The router gave this agent the message, or another agent passed it on: this agent may pass it on. */
+  given?: true
+  /** The router picked this agent for a fellow agent's message. */
+  picked?: true
+  /** It names other agents, who have it, and the router woke this agent as well: whom it names. */
+  also?: string
+  /** What the router said to the agents about a loop it saw. */
+  loop?: string
+  /** How the router read a message that leans on what came before it. */
+  reading?: string
+  /** The message's files, as the router was shown them. */
+  previews?: string
+  /** Who passed it to this agent, and why. */
+  passedBy?: string
+  passReason?: string
+}
+
+export function noteOf(row: Pick<Row, 'note'>): Note {
+  try {
+    return row.note ? (JSON.parse(row.note) as Note) : {}
+  } catch {
+    return {}
+  }
 }
 
 const COLUMNS = `id, channel_id AS channelId, author_id AS authorId, author_name AS authorName, kind,
   addressed, content, created_at AS createdAt, edited_at AS editedAt, reply_to_id AS replyToId,
   mentions, attachments, state, due_at AS dueAt, delivered_at AS deliveredAt, outcome,
-  outcome_at AS outcomeAt, missed, nudges, nudged_at AS nudgedAt, shown, deleted`
+  outcome_at AS outcomeAt, missed, nudges, nudged_at AS nudgedAt, shown, deleted, note`
 
 /** Snowflake ids are numbers too long for a JS number: compare by length, then text. */
 export function idAfter(a: string, b: string): boolean {
@@ -62,7 +95,7 @@ export class Store {
         edited_at INTEGER, reply_to_id TEXT, mentions TEXT NOT NULL DEFAULT '[]',
         attachments TEXT NOT NULL DEFAULT '[]', state TEXT NOT NULL, due_at INTEGER, delivered_at INTEGER,
         outcome TEXT, outcome_at INTEGER, missed INTEGER NOT NULL DEFAULT 0, nudges INTEGER NOT NULL DEFAULT 0,
-        deleted INTEGER NOT NULL DEFAULT 0, nudged_at INTEGER, shown INTEGER NOT NULL DEFAULT 0
+        deleted INTEGER NOT NULL DEFAULT 0, nudged_at INTEGER, shown INTEGER NOT NULL DEFAULT 0, note TEXT
       );
       CREATE INDEX IF NOT EXISTS messages_channel ON messages (channel_id, created_at);
       CREATE INDEX IF NOT EXISTS messages_state ON messages (state);
@@ -72,7 +105,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `)
     // records made before these columns existed
-    for (const column of ['nudged_at INTEGER', 'shown INTEGER NOT NULL DEFAULT 0']) {
+    for (const column of ['nudged_at INTEGER', 'shown INTEGER NOT NULL DEFAULT 0', 'note TEXT']) {
       try {
         this.db.exec(`ALTER TABLE messages ADD COLUMN ${column}`)
       } catch {}
@@ -125,6 +158,11 @@ export class Store {
 
   markDeleted(id: string): void {
     this.db.query('UPDATE messages SET deleted = 1 WHERE id = ?').run(id)
+  }
+
+  /** Keeps a note with a message for its hand-over; an empty one keeps nothing. */
+  setNote(id: string, note: Note): void {
+    this.db.query('UPDATE messages SET note = ? WHERE id = ?').run(Object.keys(note).length > 0 ? JSON.stringify(note) : null, id)
   }
 
   countNudge(id: string, at: number): void {

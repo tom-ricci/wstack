@@ -604,6 +604,30 @@ describe('restarts', () => {
     expect(again.got).toHaveLength(0)
   })
 
+  test('what the router said about a message waits with it through a restart, and it can still be passed on', async () => {
+    const selector: Selector = async () => ({ wake: ['agentA'], reading: 'asks who can look at the build' })
+    const w = world(['agentA', 'agentB'], selector, undefined, { features: { pass: true }, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
+    await w.start()
+    let a = w.agents.agentA!
+    // parked, as for a deploy: the router still says whom a message is for, but nothing is handed over
+    await a.core.park()
+    const asked = w.server.post(ADMIN, GENERAL, 'can someone look at the build?')
+    await w.settle()
+    await w.tick()
+    expect(a.got).toHaveLength(0)
+    await a.transport.stop()
+
+    // the restart the deploy was for
+    a = w.make('agentA', a.store)
+    await a.core.start()
+    await a.core.tick()
+    await w.settle()
+    expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.meta).toMatchObject({ message_id: asked.id, passable: 'yes', router_reading: 'asks who can look at the build' })
+    expect(a.got[0]!.meta.likely_for).toBeUndefined()
+    expect(await a.core.pass(GENERAL, asked.id, 'the build is not mine')).toBe('passed to Bo')
+  })
+
   test('the first start records recent history without replaying it', async () => {
     const w = world(['agentA'])
     w.server.post(ADMIN, GENERAL, '<@agentA> an old request from before you existed')

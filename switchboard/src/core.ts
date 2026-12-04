@@ -19,7 +19,7 @@ import type { Probe } from './probe.ts'
 import type { SelectRequest } from './router.ts'
 import { attr, bodyText, clock, contextLine, deliveryText, excerpt, MESSAGE_LIMIT, neutral, place, roleWord } from './format.ts'
 import { compose } from './tables.ts'
-import { idAfter, textOf, type Row, type Store } from './store.ts'
+import { idAfter, noteOf, textOf, type Note, type Row, type Store } from './store.ts'
 import {
   isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type Notification, type Outcome, type PermissionRequest,
   type Presence, type Reaction, type SenderKind, type SendOptions, type Transport,
@@ -153,20 +153,6 @@ export class Switchboard {
   private inFlight = new Map<string, Promise<void>>()
   /** Last pieces that stand for a piece said to this agent. */
   private toMe = new Set<string>()
-  /** Messages the router gave this agent, or another agent passed to it, which it may pass on. */
-  private given = new Set<string>()
-  /** Messages the router picked this agent for, whoever sent them. */
-  private picked = new Set<string>()
-  /** Messages that name another agent, which the router woke this agent for as well: whom they name. */
-  private alsoWoken = new Map<string, string>()
-  /** What the router said to the agents about a loop it saw, for the messages it said it on. */
-  private loops = new Map<string, string>()
-  /** How the router read a message that leans on what came before it, for the agents it woke. */
-  private readings = new Map<string, string>()
-  /** The files on messages the router gave this agent, as the router was shown them. */
-  private previews = new Map<string, string>()
-  /** Who passed a message to this agent, and why. */
-  private handedOver = new Map<string, { from: string; reason: string }>()
   private probe: (() => Promise<Probe | null>) | null
   /** What Claude Code last said about the session, when, and since when it has been waiting. */
   private probed: { value: Probe; at: number; waitingSince: number } | null = null
@@ -213,6 +199,12 @@ export class Switchboard {
 
   private get selfId(): string {
     return this.transport.me().id
+  }
+
+  /** Adds to what is kept with a message for its hand-over. */
+  private annotate(id: string, note: Note): void {
+    const row = this.store.get(id)
+    if (row) this.store.setNote(id, { ...noteOf(row), ...note })
   }
 
   /** A channel's name, for the mentions of channels in text the agent reads. */
@@ -720,27 +712,22 @@ export class Switchboard {
     const { wake: picked, reading, attachments: previews, loop } = answer
     const row = this.store.get(msg.id)
     if (!row) return
-    // kept only for a message this agent is about to be handed
-    const handOver = async () => {
-      if (loop) this.loops.set(msg.id, loop)
+    // what the router said is kept with the message (store.ts, Note), only for one this agent is
+    // about to be handed
+    const handOver = async (note: Note = {}) => {
+      this.annotate(msg.id, { ...note, ...(loop ? { loop } : {}) })
       this.store.setState(msg.id, 'queued', this.now())
       await this.tick()
     }
+    const read: Note = reading ? { reading } : {}
     // it names agents, which have it: the one it names gets it now that the router has answered
     if (holders.length > 0 && row.addressed === 'you') {
-      if (row.state === 'queued') {
-        if (reading) this.readings.set(msg.id, reading)
-        await handOver()
-      }
+      if (row.state === 'queued') await handOver(read)
       return
     }
     // a fellow agent's message that names no one: handed over only if the router picks this agent
     if (kind === 'agent' && row.addressed === 'nobody') {
-      if (picked.includes(this.selfId) && row.state === 'context' && row.deliveredAt === null && !row.deleted) {
-        this.picked.add(msg.id)
-        if (reading) this.readings.set(msg.id, reading)
-        await handOver()
-      }
+      if (picked.includes(this.selfId) && row.state === 'context' && row.deliveredAt === null && !row.deleted) await handOver({ picked: true, ...read })
       return
     }
     // it names another agent, which has it: this one reads it too only if the router says so,
@@ -748,10 +735,7 @@ export class Switchboard {
     if (holders.length > 0) {
       if (!picked.includes(this.selfId) || row.addressed !== 'someone_else' || row.deliveredAt !== null || row.deleted) return
       const names = holders.map(id => msg.mentions.find(m => m.id === id)?.name ?? (msg.replyToAuthorId === id ? msg.replyToAuthorName : undefined) ?? this.roster.get(id) ?? id)
-      this.alsoWoken.set(msg.id, names.join(', '))
-      if (reading) this.readings.set(msg.id, reading)
-      if (previews) this.previews.set(msg.id, previews)
-      await handOver()
+      await handOver({ also: names.join(', '), ...read, ...(previews ? { previews } : {}) })
       return
     }
     // shown in the "since" block of another delivery while the router was asked: if the router
@@ -760,8 +744,7 @@ export class Switchboard {
     // when the others passed, nobody told the sender)
     const shownOnly = row.state === 'context' && row.shown === 1 && row.deliveredAt === null && ![...this.pieces.values()].some(ids => ids.includes(row.id))
     if (shownOnly && picked.includes(this.selfId) && row.addressed !== 'someone_else') {
-      this.given.add(msg.id)
-      await handOver()
+      await handOver({ given: true })
       return
     }
     if (row.state !== 'queued') return
@@ -777,11 +760,7 @@ export class Switchboard {
       return
     }
     if (picked.includes(this.selfId)) {
-      if (reading) this.readings.set(msg.id, reading)
-      if (previews) this.previews.set(msg.id, previews)
-      if (kind !== 'agent') this.given.add(msg.id)
-      else this.picked.add(msg.id)
-      await handOver()
+      await handOver({ ...(kind !== 'agent' ? { given: true } : { picked: true }), ...read, ...(previews ? { previews } : {}) })
     } else {
       this.store.setState(msg.id, 'context')
     }
@@ -1005,33 +984,19 @@ export class Switchboard {
     // who the conversation was with is a guess the router has already weighed when it picked this
     // agent; shown anyway, it overrode the router (found live: the agent holding the answer marked
     // the question not for it because likely_for named the agent the sender had just been talking to)
-    if ((row.addressed === 'nobody' || row.addressed === 'everyone') && !this.given.has(row.id) && !this.picked.has(row.id)) {
+    const note = noteOf(row)
+    if ((row.addressed === 'nobody' || row.addressed === 'everyone') && !note.given && !note.picked) {
       const likely = this.likelyForRow(row)
       if (likely) meta.likely_for = likely
     }
-    this.picked.delete(row.id)
-    const reading = this.readings.get(row.id)
-    if (reading) {
-      meta.router_reading = attr(reading, 300)
-      this.readings.delete(row.id)
-    }
-    const loopNote = this.loops.get(row.id)
-    if (loopNote) {
-      meta.loop = attr(loopNote, 300)
-      this.loops.delete(row.id)
-    }
-    const also = this.alsoWoken.get(row.id)
-    if (also) {
-      meta.also_for_you = attr(`the router woke you too; it is for ${also}, who has it`, 200)
-      this.alsoWoken.delete(row.id)
-    }
+    if (note.reading) meta.router_reading = attr(note.reading, 300)
+    if (note.loop) meta.loop = attr(note.loop, 300)
+    if (note.also) meta.also_for_you = attr(`the router woke you too; it is for ${note.also}, who has it`, 200)
     // a message the router gave this agent may be passed on: say so, since the tool for it is easy to miss
-    if (this.config.features.pass && this.passer && this.given.has(row.id)) meta.passable = 'yes'
-    const handed = this.handedOver.get(row.id)
-    if (handed) {
-      meta.passed_by = attr(handed.from, 80)
-      meta.pass_reason = attr(handed.reason, 300)
-      this.handedOver.delete(row.id)
+    if (this.config.features.pass && this.passer && note.given) meta.passable = 'yes'
+    if (note.passedBy) {
+      meta.passed_by = attr(note.passedBy, 80)
+      meta.pass_reason = attr(note.passReason ?? '', 300)
     }
     // a follow-up to a message the agent is still working on: stop that turn first, so the agent
     // starts again with both in front of it (Claude Code holds a channel message until the turn ends)
@@ -1043,8 +1008,7 @@ export class Switchboard {
     // can take it for a person telling it to stop and hold everything after (seen with Haiku)
     if (followUp && (await this.interruptTurn(row))) meta.interrupted = 'by switchboard, to hand you this follow-up'
     // the files, as the router was shown them; download_attachment has the files themselves
-    const previews = this.previews.get(row.id)
-    this.previews.delete(row.id)
+    const previews = note.previews
     let files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''
     // a message the router did not read gets the same previews of its files (every message, everywhere)
     if (!previews && this.previewer) {
@@ -1057,6 +1021,8 @@ export class Switchboard {
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, this.channelName, this.config.features.plainHistory) + files, meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
+    // the note was for this hand-over; that the message may be passed on outlasts it
+    this.store.setNote(row.id, note.given ? { given: true } : {})
     // the earlier pieces of it are handed over with it, and settled with it
     const parts = this.pieces.get(row.id) ?? []
     for (const id of parts) this.store.markDelivered(id, now)
@@ -1617,12 +1583,13 @@ export class Switchboard {
     if (!row || row.channelId !== chatId) throw new Error(`no message ${messageId} in that chat`)
     if (row.state !== 'delivered') return `message ${messageId} has no open outcome, so there is nothing to pass`
     // a message named for this agent can be passed too: "not you, one of the others please"
-    if (!this.given.has(row.id) && row.addressed !== 'you') return `message ${messageId} was not given to you by the router or addressed to you, so it cannot be passed: answer or mark it`
+    if (!noteOf(row).given && row.addressed !== 'you') return `message ${messageId} was not given to you by the router or addressed to you, so it cannot be passed: answer or mark it`
     return this.passOn(row, reason, suggest)
   }
 
   private async passOn(row: Row, reason: string, suggest?: string): Promise<string> {
-    this.given.delete(row.id)
+    // passed once: if the router cannot be reached, the message is this agent's to answer
+    this.store.setNote(row.id, {})
     const answer = await this.passer!({ message: row.id, agent: this.selfId, reason: reason.slice(0, 300), suggest, ...(row.addressed === 'you' ? { addressed: true } : {}) })
     if (!answer) return 'the router could not be reached, so the message is still yours: answer or mark it'
     this.store.resolve(row.id, 'passed', this.now())
@@ -1644,8 +1611,7 @@ export class Switchboard {
   async onHandover(messageId: string, from: string, reason: string): Promise<void> {
     const row = this.store.get(messageId)
     if (!row || row.state === 'delivered' || row.state === 'resolved') return
-    this.handedOver.set(row.id, { from, reason })
-    this.given.add(row.id)
+    this.annotate(row.id, { given: true, passedBy: from, passReason: reason })
     this.store.setState(row.id, 'queued', this.now())
     await this.tick()
   }
@@ -1654,13 +1620,8 @@ export class Switchboard {
   private async passSilent(now: number): Promise<void> {
     const wait = this.config.timing.passAfterMs
     if (!this.config.features.pass || !this.passer || wait <= 0) return
-    for (const id of [...this.given]) {
-      const row = this.store.get(id)
-      if (!row || row.state === 'resolved') {
-        this.given.delete(id)
-        continue
-      }
-      if (row.state !== 'delivered' || now - (row.deliveredAt ?? now) < wait) continue
+    for (const row of this.store.open()) {
+      if (!noteOf(row).given || now - (row.deliveredAt ?? now) < wait) continue
       if (this.session(now).state === 'working') continue
       await this.passOn(row, `${this.transport.me().name} gave no answer within ${Math.round(wait / 60_000)} minutes`)
     }
