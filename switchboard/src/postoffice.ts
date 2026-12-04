@@ -15,15 +15,15 @@
  */
 
 import { Database } from 'bun:sqlite'
-import { mkdirSync, rmSync, writeFileSync } from 'fs'
-import { basename, join } from 'path'
-import { randomUUID } from 'crypto'
-import { callTool, httpManager, instructions, pollHandovers, routing, toolList, type ManagerService } from './agent.ts'
+import { mkdirSync } from 'fs'
+import { join } from 'path'
+import { httpManager, pollHandovers, routing, type ManagerService } from './agent.ts'
 import type { Config } from './config.ts'
 import { Switchboard } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from './link.ts'
 import { stopGate } from './stopgate.ts'
 import { Store } from './store.ts'
+import { callTool, instructions, toolList } from './tools.ts'
 import type { Notification, PermissionRequest, Transport, Upload } from './types.ts'
 
 /** What the post office hands to an agent's session. */
@@ -66,14 +66,6 @@ export type PostOfficeOptions = {
   onLongAway?: (desk: Desk, downForMs: number) => void
   longAwayMs?: number
   log?: (line: string) => void
-}
-
-/** The tool an agent answers an outside agent's ask with: only its answer goes back to the asker. */
-export const ANSWER_TOOL = {
-  name: 'answer',
-  description:
-    "Answer an ask from an agent outside the team. Such an ask is a forum post from a guest, and its footer gives the ask_id (sb-...). Only what you send with this tool goes back to the asker: what anyone says in the post stays there, so work it out there with whoever you need, then answer once. Calling it again sends a revised answer, which replaces the first.",
-  inputSchema: { type: 'object', properties: { ask_id: { type: 'string' }, text: { type: 'string' } }, required: ['ask_id', 'text'] },
 }
 
 /** The outbox kept on disk, so a restart of the post office loses nothing either. */
@@ -154,29 +146,16 @@ export class Desk {
     link.handle('hello', () => ({
       agent: this.id,
       bot: this.transport.me(),
-      tools: [...toolList(config, this.manager !== null), ...(this.answer ? [ANSWER_TOOL] : [])],
+      tools: toolList(config, this.manager !== null, this.answer !== undefined),
       instructions: instructions(config, this.manager !== null) + LOCAL_NOTE,
     }))
-    link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) => {
-      if (name === 'answer' && this.answer) {
-        const text = this.answer(String(args?.ask_id ?? ''), this.transport.me().name || this.id, String(args?.text ?? ''))
-        return { content: [{ type: 'text', text }], ...(text.startsWith('answer sent') ? {} : { isError: true }) }
-      }
-      if (name !== 'reply' || !files?.length) return callTool(core, name, args)
-      // the files came from the agent's disk: written where the harness sends files from, and gone after
-      const dir = join(config.stateDir, 'inbox', `outgoing-${randomUUID()}`)
-      mkdirSync(dir, { recursive: true })
-      try {
-        const paths = files.map((f, i) => {
-          const path = join(dir, `${i}-${basename(f.name).replace(/[^\w.-]/g, '_') || 'file'}`)
-          writeFileSync(path, Buffer.from(f.data, 'base64'))
-          return path
-        })
-        return await callTool(core, name, { ...args, files: paths })
-      } finally {
-        rmSync(dir, { recursive: true, force: true })
-      }
-    })
+    link.handle('tool', ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) =>
+      callTool(core, name, args, {
+        uploads: files,
+        inbox: join(config.stateDir, 'inbox'),
+        ...(this.answer ? { answer: (askId, text) => this.answer!(askId, this.transport.me().name || this.id, text) } : {}),
+      }),
+    )
     link.handle('attachments', ({ chatId, messageId }: { chatId: string; messageId: string }) => core.attachmentsOf(chatId, messageId))
     link.handle('read', ({ messageId }: { messageId: string }) => core.markRead(messageId))
     link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))

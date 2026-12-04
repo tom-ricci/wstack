@@ -10,13 +10,14 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { z } from 'zod'
-import { callTool, httpManager, instructions, pollHandovers, routing, toolList } from './agent.ts'
+import { httpManager, pollHandovers, routing } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
 import { probeSession } from './probe.ts'
 import { loadScenario } from './scenario.ts'
 import { Store } from './store.ts'
+import { callTool, instructions, toolList } from './tools.ts'
 import type { Transport } from './types.ts'
 
 const log = (line: string) => process.stderr.write(`switchboard: ${line}\n`)

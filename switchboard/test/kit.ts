@@ -9,7 +9,7 @@
  * server.ts uses: the Switchboard constructor, the tools (callTool) and the router.
  */
 
-import { callTool } from '../src/agent.ts'
+import { callTool } from '../src/tools.ts'
 import type { Features, Timing } from '../src/config.ts'
 import { Switchboard, type Passer, type Selector } from '../src/core.ts'
 import { FakeServer, FakeTransport, testConfig } from '../src/fake.ts'

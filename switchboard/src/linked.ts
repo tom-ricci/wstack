@@ -22,6 +22,7 @@ import type { Delivery } from './postoffice.ts'
 import { SESSION_FACTS } from './postoffice.ts'
 import type { Facts } from './session-host.ts'
 import type { Store } from './store.ts'
+import { localPart } from './tools.ts'
 import type { Attachment, Notification, PermissionRequest, ToolDef, ToolResult, Upload } from './types.ts'
 
 /** Where the harness runs, as the host sees it: here (host.ts localSide) or in the post office. */
@@ -130,8 +131,9 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     tools: () => hello?.tools ?? [],
     async call(name, args) {
       try {
-        if (name === 'download_attachment') return text(await download(args))
-        const files = name === 'reply' ? filesOf(args) : []
+        const local = localPart(name)
+        if (local === 'download') return text(await download(args))
+        const files = local === 'upload' ? filesOf(args) : []
         return await link.call<ToolResult>('tool', { name, args, ...(files.length ? { files } : {}) })
       } catch (e) {
         return text(`${name} failed: ${e instanceof Error ? e.message : String(e)}`, true)

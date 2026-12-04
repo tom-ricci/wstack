@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_FEATURES, DEFAULT_TIMING, type Config, type Features, type Timing } from './config.ts'
-import { instructions, toolList } from './agent.ts'
+import { instructions, toolList } from './tools.ts'
 import { Switchboard, type Passer, type Selector } from './core.ts'
 import { createManager, curedByFreshStart, mayRestart, type ManagedAgent, type Runner } from './manager.ts'
 import { pick, type Probe } from './probe.ts'

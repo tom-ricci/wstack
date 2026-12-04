@@ -25,7 +25,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { callTool, httpManager, instructions, pollHandovers, pollOrders, routing, toolList, type Orders } from './agent.ts'
+import { httpManager, pollHandovers, pollOrders, routing, type Orders } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
 import { Switchboard } from './core.ts'
 import { DiscordTransport } from './discord.ts'
@@ -36,6 +36,7 @@ import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { sdkUsage, UsageWatch } from './usage.ts'
 import { Store } from './store.ts'
+import { callTool, instructions, toolList } from './tools.ts'
 
 let connected = false
 const log = (line: string) => {
