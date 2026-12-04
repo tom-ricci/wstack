@@ -51,3 +51,8 @@ spec:
               switchboard/role: agent
       ports:
         - port: 8765
+    {{- if and (eq (include "switchboard.postOffice" .) "true") (.Values.frontDoor | default dict).enabled }}
+    # the front door, from wherever the tunnel or ingress comes in: only its own port
+    - ports:
+        - port: 8780
+    {{- end }}

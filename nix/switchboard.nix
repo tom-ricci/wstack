@@ -55,6 +55,15 @@ runCommand "switchboard" { passthru = { inherit deps; }; } ''
   cp -r ${src} $out/lib/switchboard
   chmod -R u+w $out/lib/switchboard
   ln -s ${deps} $out/lib/switchboard/node_modules
+  # sb, the front door's client (src/sb/cli.ts), bundled for Node: the front door hands it out at
+  # /sb.mjs, and $out/bin/sb runs it
+  mkdir -p $out/lib/switchboard/dist
+  HOME=$TMPDIR ${bun}/bin/bun build $out/lib/switchboard/src/sb/bin.ts --target=node --outfile=$out/lib/switchboard/dist/sb.mjs
+  cat > $out/bin/sb <<EOF
+  #!${bash}/bin/bash
+  exec ${bun}/bin/bun $out/lib/switchboard/dist/sb.mjs "\$@"
+  EOF
+  chmod +x $out/bin/sb
   for tool in host say; do
     cat > $out/bin/switchboard-$tool <<EOF
   #!${bash}/bin/bash

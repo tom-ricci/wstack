@@ -23,5 +23,14 @@ mode: sdk
 # holds its own bot token, as before
 postOffice: true
 managerStorage: 1Gi
+# the front door (needs the post office): agents outside the team ask over HTTPS with an API key
+# and get one answer back (src/sb). Its port, 8780, is the Service front-door: point a tunnel or an
+# ingress there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to)
+# and keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])
+frontDoor:
+  enabled: false
+  publicUrl: https://sb.example.com
+  # the Discord server's id, for links to the asks' posts
+  guild: ""
 # each: { id, name, botId, instructions?, storage?, remoteControl? }
 agents: []

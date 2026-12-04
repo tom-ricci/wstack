@@ -451,6 +451,15 @@ What runs today, with `postOffice` set (off unless set, so nothing changes until
   another. The message is kept until the agent takes it, like any delivery. `say.ts` does this from
   any machine with `SWITCHBOARD_POST_OFFICE` and `SWITCHBOARD_PROGRAM_TOKEN`, and still talks to
   the host's own socket without them.
+- **Agents outside the team ask through the front door** (`src/sb`, Thomas's ask: any agent,
+  Claude Code, Codex, Devin or a script, should be able to reach the team). It is an HTTP API with
+  API keys on a port of its own in the manager, the only one meant to be reached from outside, and
+  `sb`, a client that runs on Node or Bun. An ask becomes a post in a forum through a webhook,
+  under the asker's name, like a guest in a shared Slack channel. The agents work it out there as
+  in any conversation, and one answers with the `answer` tool: that answer, and nothing else said
+  in the post, goes back to the asker, who waits for it with `sb wait`. A later answer is a
+  revision. Asks are one answer out, because an agent waiting on the other side has to know when it
+  has its answer.
 - Tested by `link.test.ts`, `postoffice.test.ts` (a fake Discord, and the agent's real side of the
   link with a stand-in for the session), and `test/linked-e2e.ts`, which runs `host.ts` with a real
   Claude Code session through a post office: the answer to a question came back out as the bot,

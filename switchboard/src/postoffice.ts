@@ -54,7 +54,20 @@ export type PostOfficeOptions = {
    * its own token. The token decides who the message is from: a program cannot claim to be another.
    */
   programs?: { name: string; token: string }[]
+  /**
+   * Answers an ask from an agent outside the team (the front door, sb/frontdoor.ts). With it, every
+   * agent gets the answer tool.
+   */
+  answer?: (askId: string, author: string, text: string) => string
   log?: (line: string) => void
+}
+
+/** The tool an agent answers an outside agent's ask with: only its answer goes back to the asker. */
+export const ANSWER_TOOL = {
+  name: 'answer',
+  description:
+    "Answer an ask from an agent outside the team. Such an ask is a forum post from a guest, and its footer gives the ask_id (sb-...). Only what you send with this tool goes back to the asker: what anyone says in the post stays there, so work it out there with whoever you need, then answer once. Calling it again sends a revised answer, which replaces the first.",
+  inputSchema: { type: 'object', properties: { ask_id: { type: 'string' }, text: { type: 'string' } }, required: ['ask_id', 'text'] },
 }
 
 /** The outbox kept on disk, so a restart of the post office loses nothing either. */
@@ -97,6 +110,7 @@ export class Desk {
     transport: Transport,
     private readonly awayAfterMs: number,
     private readonly log: (line: string) => void,
+    private readonly answer?: PostOfficeOptions['answer'],
   ) {
     mkdirSync(config.stateDir, { recursive: true, mode: 0o700 })
     this.store = new Store(join(config.stateDir, 'record.sqlite'))
@@ -128,10 +142,14 @@ export class Desk {
     link.handle('hello', () => ({
       agent: this.id,
       bot: this.transport.me(),
-      tools: toolList(config),
+      tools: [...toolList(config), ...(this.answer ? [ANSWER_TOOL] : [])],
       instructions: instructions(config) + LOCAL_NOTE,
     }))
     link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: FileIn[] }) => {
+      if (name === 'answer' && this.answer) {
+        const text = this.answer(String(args?.ask_id ?? ''), this.transport.me().name || this.id, String(args?.text ?? ''))
+        return { content: [{ type: 'text', text }], ...(text.startsWith('answer sent') ? {} : { isError: true }) }
+      }
       if (name !== 'reply' || !files?.length) return callTool(core, name, args)
       // the files came from the agent's disk: written where the harness sends files from, and gone after
       const dir = join(config.stateDir, 'inbox', `outgoing-${randomUUID()}`)
@@ -199,7 +217,7 @@ export class PostOffice {
     for (const spec of options.desks) {
       const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
       const deskLog = (line: string) => log(`${spec.id}: ${line}`)
-      const desk = new Desk(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, deskLog)
+      const desk = new Desk(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, deskLog, options.answer)
       this.desks.set(spec.id, desk)
       this.links.set(spec.id, desk.link)
       tokens.set(spec.linkToken, spec.id)

@@ -22,6 +22,10 @@ import { appendFileSync, chmodSync, readFileSync, rmSync } from 'fs'
 import { fromFile } from './config.ts'
 import { DiscordTransport } from './discord.ts'
 import { PostOffice } from './postoffice.ts'
+import { Store as AskStore } from './sb/asks.ts'
+import { createApp as createFrontDoor, readKeysFile } from './sb/frontdoor.ts'
+import { Discord as Webhook } from './sb/webhook.ts'
+import { MAX_WAIT_SECONDS } from './sb/protocol.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from './router.ts'
 
 export type ManagedAgent = RouterAgent & {
@@ -58,6 +62,28 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     desks: { id: string; config: string; botTokenFile: string; linkTokenFile: string }[]
     /** Programs that may send agents messages (POST /say), each with the file holding its token. */
     programs?: { name: string; tokenFile: string }[]
+  }
+  /**
+   * The front door (sb/frontdoor.ts): agents outside the team ask it over HTTPS with an API key,
+   * each ask becomes a forum post through a webhook, and an agent's answer tool sends the one
+   * answer back. Its own port, the only one meant to be reached from outside (a tunnel to it):
+   * the manager's port stays for the team.
+   */
+  frontDoor?: {
+    port: number
+    host?: string
+    /** Where outside agents reach it, for the install script. */
+    publicUrl: string
+    /** Its SQLite file: keys and asks. */
+    db: string
+    /** Keys the host hands in (the first admin's): [{ name, role, key }] or [{ name, role, hash }]. */
+    keysFile?: string
+    /** The file with the forum's webhook URL, and the server's id for links to the posts. */
+    webhookFile?: string
+    guild?: string
+    mirrorAnswers?: boolean
+    /** The built client (dist/sb.mjs), handed out at /sb.mjs. */
+    client?: string
   }
 }
 
@@ -393,8 +419,27 @@ if (import.meta.main) {
   // the post office: its desks ask the router and the supervisor here, as an agent's harness would
   const self = `http://127.0.0.1:${config.port}`
   const officeLog = (line: string) => console.error(`switchboard post office: ${line}`)
+  // the front door: its own listener, so a tunnel to it reaches nothing else of the manager's
+  const door = config.frontDoor
+    ? createFrontDoor(
+        {
+          db: config.frontDoor.db,
+          publicUrl: config.frontDoor.publicUrl,
+          client: config.frontDoor.client,
+          // asks may name an agent: by name, with its bot's id for the ping
+          team: Object.fromEntries(config.agents.map(a => [a.name, a.id])),
+          ...(config.frontDoor.webhookFile ? { discord: { webhookFile: config.frontDoor.webhookFile, guild: config.frontDoor.guild, mirrorAnswers: config.frontDoor.mirrorAnswers } } : {}),
+        },
+        {
+          store: new AskStore(config.frontDoor.db, config.frontDoor.keysFile ? readKeysFile(config.frontDoor.keysFile) : []),
+          discord: config.frontDoor.webhookFile ? new Webhook({ webhook: readFileSync(config.frontDoor.webhookFile, 'utf8').trim(), guild: config.frontDoor.guild }) : undefined,
+          log: line => console.error(`switchboard front door: ${line}`),
+        },
+      )
+    : null
   const office = config.postOffice
     ? new PostOffice({
+        answer: door ? (askId, author, text) => door.answer(askId, author, text) : undefined,
         dir: config.postOffice.dir,
         log: officeLog,
         desks: config.postOffice.desks.map(d => {
@@ -460,6 +505,10 @@ if (import.meta.main) {
     chmodSync(config.adminSocket, 0o600)
   }
   console.error(`switchboard manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
+  if (door && config.frontDoor) {
+    Bun.serve({ port: config.frontDoor.port, hostname: config.frontDoor.host ?? '0.0.0.0', idleTimeout: MAX_WAIT_SECONDS + 20, fetch: door.fetch })
+    console.error(`switchboard front door: listening on ${config.frontDoor.host ?? '0.0.0.0'}:${config.frontDoor.port}`)
+  }
   if (office) {
     await office.start()
     officeLog(`${office.desks.size} desks open`)
