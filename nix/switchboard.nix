@@ -1,6 +1,6 @@
 /**
   switchboard (switchboard/), packaged: its source with node_modules beside it, at
-  $out/lib/switchboard, and switchboard-host and switchboard-say in $out/bin.
+  $out/lib/switchboard, and switchboard-host, switchboard-say, sb and idle-nudge in $out/bin.
 
   The npm dependencies are a fixed-output derivation of bun.lock: when bun.lock changes, depsHash
   has to change with it. Build once with lib.fakeHash and take the hash nix prints.
@@ -71,4 +71,10 @@ runCommand "switchboard" { passthru = { inherit deps; }; } ''
   EOF
     chmod +x $out/bin/switchboard-$tool
   done
+  # the idle nudge (src/programs/idle-nudge.ts), for a host that runs it beside each session
+  cat > $out/bin/idle-nudge <<EOF
+  #!${bash}/bin/bash
+  exec ${bun}/bin/bun $out/lib/switchboard/src/programs/idle-nudge.ts "\$@"
+  EOF
+  chmod +x $out/bin/idle-nudge
 ''
