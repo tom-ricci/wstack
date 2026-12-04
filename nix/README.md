@@ -22,7 +22,7 @@ cloud-agent.lib.x86_64-linux.mkAgentImage { extraPackages = [ pkgs.ffmpeg ]; }
 ```
 
 Configuration is never in an image; it comes from the chart's values. Both images run as root,
-as the Dockerfile's did: the chart drops every capability and forbids privilege escalation, and
+as the old Dockerfile's did: the chart drops every capability and forbids privilege escalation, and
 `IS_SANDBOX=1` lets Claude Code skip permission prompts as root there.
 
 switchboard's npm dependencies are a fixed-output derivation of `switchboard/bun.lock`

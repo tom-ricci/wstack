@@ -8,7 +8,7 @@
   - manager: the manager (src/manager.ts), with Claude Code for the router's `claude -p` calls and
     nothing an agent needs.
 
-  Both run as root, as the Dockerfile did: the chart drops every capability and forbids privilege
+  Both run as root, as the old Dockerfile did: the chart drops every capability and forbids privilege
   escalation, and IS_SANDBOX=1 is what lets Claude Code skip permission prompts as root there.
   Configuration is never in an image; it comes from the chart's values.
 */

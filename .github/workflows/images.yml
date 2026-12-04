@@ -1,0 +1,65 @@
+# Tests switchboard and builds its images on every PR and push; on main, also publishes the images
+# to the GitHub Container Registry as ghcr.io/<owner>/switchboard-{agent,manager}, tagged with the
+# commit and "latest". A deploy only pulls them (see nix/README.md and switchboard/deploy/chart).
+name: images
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      # bun runs the tests, helm renders the chart for test/chart.test.ts
+      - name: switchboard
+        working-directory: switchboard
+        run: |
+          nix shell nixpkgs#bun nixpkgs#kubernetes-helm --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            bunx tsc --noEmit
+            bun test
+            helm lint deploy/chart -f deploy/team.example.json
+          '
+
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # only used on main, to publish
+      packages: write
+    strategy:
+      matrix:
+        image: [agent, manager]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: build
+        run: |
+          stream=$(nix build --print-out-paths .#${{ matrix.image }}-image)
+          "$stream" > image.tar
+          nix run nixpkgs#skopeo -- inspect docker-archive:image.tar | head -20
+      - name: publish
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          name=ghcr.io/$owner/switchboard-${{ matrix.image }}
+          for tag in "$GITHUB_SHA" latest; do
+            nix run nixpkgs#skopeo -- copy --dest-creds "$ACTOR:$TOKEN" docker-archive:image.tar "docker://$name:$tag"
+          done
