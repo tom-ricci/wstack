@@ -102,7 +102,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(find(docs, 'Service', 'front-door').spec.ports).toEqual([{ port: 8780 }])
     const ingress = find(docs, 'NetworkPolicy', 'manager').spec.ingress
     expect(ingress).toEqual([
-      { from: [{ podSelector: { matchLabels: { 'switchboard/role': 'agent' } } }], ports: [{ port: 8765 }] },
+      { from: [{ podSelector: { matchLabels: { 'switchboard/role': 'agent' } } }, { podSelector: { matchLabels: { 'switchboard/role': 'program' } } }], ports: [{ port: 8765 }] },
       { ports: [{ port: 8780 }] },
     ])
     // off by default, and never without the post office
@@ -121,5 +121,28 @@ describe.skipIf(!helm)('the Helm chart', () => {
       expect(sources.length).toBe(postOffice ? 4 : 1)
     }
     expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).bot).toBeUndefined()
+  })
+
+  test('programs: each its own Deployment with its own token, reaching only the manager', () => {
+    const schedule = [{ agent: 'ada', at: '07:00', tz: 'America/New_York', days: ['mon'], text: 'Run the morning brief.' }]
+    const docs = render({ ...team, programs: { idleNudge: { enabled: true, idle: 45 }, schedule } })
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config.postOffice.programs).toEqual([
+      { name: 'idle-nudge', tokenFile: '/secrets/programs/idle-nudge' },
+      { name: 'schedule', tokenFile: '/secrets/programs/schedule' },
+    ])
+    expect(Object.keys(find(docs, 'Secret', 'programs').data!)).toEqual(['idle-nudge', 'schedule'])
+    const nudge = container(find(docs, 'Deployment', 'idle-nudge'))
+    expect(nudge.command).toEqual(['bun', '/opt/switchboard/src/programs/idle-nudge.ts', '--idle', '45', '--max-gap', '240'])
+    expect(nudge.env).toEqual([
+      { name: 'SWITCHBOARD_POST_OFFICE', value: 'http://manager.crew.svc:8765' },
+      { name: 'SWITCHBOARD_PROGRAM_TOKEN', valueFrom: { secretKeyRef: { name: 'programs', key: 'idle-nudge' } } },
+    ])
+    expect(JSON.parse(find(docs, 'ConfigMap', 'schedule').data!['schedule.json']!)).toEqual(schedule)
+    expect(find(docs, 'NetworkPolicy', 'programs').spec.egress[0].to[0].podSelector.matchLabels).toEqual({ 'switchboard/role': 'manager' })
+    // none without the post office, and none unless asked for
+    expect(render({ ...team, postOffice: false, programs: { idleNudge: { enabled: true } } }).some(d => d.metadata.name === 'idle-nudge')).toBe(false)
+    expect(render(team).some(d => d.metadata.name === 'programs')).toBe(false)
+    expect(() => render({ ...team, programs: { schedule: [{ agent: 'a', at: '7am', text: 'x' }] } })).toThrow(/does not match pattern/)
   })
 })

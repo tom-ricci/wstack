@@ -244,4 +244,15 @@ describe('the post office', () => {
     // the token decides who it is from, not the body
     expect(w.said[0]).toEqual(['idle-nudge', 'you have been idle for 30 min'])
   })
+
+  test('programs can ask what each agent is doing; nobody else can', async () => {
+    const w = await world({ awayAfterMs: 60_000 })
+    const ask = (token: string) => w.office.agents(new Request('http://po/agents', { headers: { authorization: `Bearer ${token}` } }))
+    expect(ask('wrong').status).toBe(401)
+    const { side } = w.agent()
+    await side.start()
+    side.facts.setFact('session', JSON.stringify({ state: 'working', at: 1, hook: true }))
+    await until(() => w.desk.store.getFact('session') !== null)
+    expect(await ask('nudge-token').json()).toEqual([{ id: 'ada', name: 'Ada', linked: true, parked: false, open: 0, session: 'working' }])
+  })
 })

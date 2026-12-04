@@ -49,6 +49,9 @@ spec:
         - podSelector:
             matchLabels:
               switchboard/role: agent
+        - podSelector:
+            matchLabels:
+              switchboard/role: program
       ports:
         - port: 8765
     {{- if and (eq (include "switchboard.postOffice" .) "true") (.Values.frontDoor | default dict).enabled }}

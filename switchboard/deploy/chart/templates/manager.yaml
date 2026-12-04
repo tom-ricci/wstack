@@ -19,7 +19,11 @@
 {{- range .Values.agents -}}
 {{- $desks = append $desks (dict "id" .id "config" (printf "/config/desk-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
 {{- end -}}
-{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "desks" $desks) -}}
+{{- $programs := list -}}
+{{- $p := .Values.programs | default dict -}}
+{{- if ($p.idleNudge | default dict).enabled }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
+{{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
+{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "desks" $desks "programs" $programs) -}}
 {{- end -}}
 {{- $door := and $office (.Values.frontDoor | default dict).enabled -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
@@ -196,6 +200,16 @@ spec:
                       path: links/{{ .id }}
                     {{- else }} []
                     {{- end }}
+              {{- with ($config.postOffice).programs }}
+              # each program's token, to know who is sending
+              - secret:
+                  name: programs
+                  items:
+                    {{- range . }}
+                    - key: {{ .name }}
+                      path: programs/{{ .name }}
+                    {{- end }}
+              {{- end }}
               {{- if $door }}
               # the forum's webhook (WEBHOOK) and the first admin's key (keys.json)
               - secret:

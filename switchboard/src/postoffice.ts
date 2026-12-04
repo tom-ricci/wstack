@@ -251,6 +251,15 @@ export class PostOffice {
     for (const p of options.programs ?? []) this.programs.set(p.token, p.name)
   }
 
+  /** For programs (GET /agents, with a program token): each agent and what its session is doing. */
+  agents(request: Request): Response {
+    const auth = request.headers.get('authorization') ?? ''
+    if (!auth.startsWith('Bearer ') || !this.programs.has(auth.slice(7).trim())) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
+    return Response.json(
+      [...this.desks.values()].map(d => ({ id: d.id, name: d.transport.me().name || d.id, ...d.state() })),
+    )
+  }
+
   /**
    * A program's message to an agent, handed to its session as a local message from that program.
    * Kept until the agent takes it, like any delivery. For POST /say: the bearer token says which

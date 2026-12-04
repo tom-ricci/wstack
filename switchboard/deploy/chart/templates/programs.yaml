@@ -1,0 +1,144 @@
+{{- $ns := .Release.Namespace -}}
+{{- $office := eq (include "switchboard.postOffice" .) "true" -}}
+{{- $p := .Values.programs | default dict -}}
+{{- $nudge := and $office ($p.idleNudge | default dict).enabled -}}
+{{- $schedule := and $office (gt (len ($p.schedule | default list)) 0) -}}
+{{- if or $nudge $schedule }}
+{{- $existing := lookup "v1" "Secret" $ns "programs" -}}
+{{- $old := ($existing.data | default dict) -}}
+# each program's token: what it sends agents messages through the post office with. Made here, and
+# kept across upgrades
+apiVersion: v1
+kind: Secret
+metadata:
+  name: programs
+  namespace: {{ $ns }}
+type: Opaque
+data:
+  {{- if $nudge }}
+  idle-nudge: {{ get $old "idle-nudge" | default (randAlphaNum 40 | b64enc) }}
+  {{- end }}
+  {{- if $schedule }}
+  schedule: {{ get $old "schedule" | default (randAlphaNum 40 | b64enc) }}
+  {{- end }}
+---
+# programs reach the manager and nothing else
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: programs
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      switchboard/role: program
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              switchboard/role: manager
+      ports:
+        - port: 8765
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+{{- end }}
+{{- range $name, $on := dict "idle-nudge" $nudge "schedule" $schedule }}
+{{- if $on }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "switchboard.labels" (dict "role" "program" "id" $name) | nindent 4 }}
+spec:
+  replicas: 1
+  # one at a time: two would send everything twice
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "switchboard.labels" (dict "role" "program" "id" $name) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "switchboard.labels" (dict "role" "program" "id" $name) | nindent 8 }}
+      {{- if eq $name "schedule" }}
+      annotations:
+        checksum/config: {{ toJson $p.schedule | sha256sum }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: {{ $name }}
+          image: {{ $.Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          {{- if eq $name "idle-nudge" }}
+          command: [bun, /opt/switchboard/src/programs/idle-nudge.ts, --idle, {{ ($p.idleNudge.idle | default 30) | quote }}, --max-gap, {{ ($p.idleNudge.maxGap | default 240) | quote }}]
+          {{- else }}
+          command: [bun, /opt/switchboard/src/programs/schedule.ts, /config/schedule.json, --state, /data/schedule.state.json]
+          {{- end }}
+          env:
+            - name: SWITCHBOARD_POST_OFFICE
+              value: http://manager.{{ $ns }}.svc:8765
+            - name: SWITCHBOARD_PROGRAM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: programs
+                  key: {{ $name }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          {{- if eq $name "schedule" }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: data
+              mountPath: /data
+          {{- end }}
+      {{- if eq $name "schedule" }}
+      volumes:
+        - name: config
+          configMap:
+            name: schedule
+        - name: data
+          persistentVolumeClaim:
+            claimName: schedule-data
+      {{- end }}
+{{- end }}
+{{- end }}
+{{- if $schedule }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: schedule
+  namespace: {{ $ns }}
+data:
+  schedule.json: {{ toPrettyJson $p.schedule | quote }}
+---
+# which day each entry was last sent, so a restart sends nothing twice
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: schedule-data
+  namespace: {{ $ns }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 16Mi
+{{- end }}

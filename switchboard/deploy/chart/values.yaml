@@ -27,6 +27,17 @@ managerStorage: 1Gi
 # and get one answer back (src/sb). Its port, 8780, is the Service front-door: point a tunnel or an
 # ingress there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to)
 # and keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])
+# programs (they need the post office): each sends agents messages with a token of its own, which
+# the chart makes (the Secret programs)
+programs:
+  # reminds an agent idle this many minutes that it may owe something; the wait doubles up to maxGap
+  idleNudge:
+    enabled: false
+    idle: 30
+    maxGap: 240
+  # fixed messages at set times, each once a day in its own time zone, e.g.
+  # - { agent: a, at: "07:00", tz: America/New_York, days: [mon, tue, wed, thu, fri], text: "Run the morning brief." }
+  schedule: []
 # the manager's own bot: slash commands for the admins (/status, /restart, /fresh, /stop, /start)
 # and notices with buttons in the ops channel. Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a
 # bot of its own, invited to the servers with the applications.commands scope

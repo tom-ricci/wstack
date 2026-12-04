@@ -559,6 +559,7 @@ if (import.meta.main) {
       const url = new URL(request.url)
       if (url.pathname === '/link') return office ? office.server.upgrade(request, server) : new Response('no post office here', { status: 404 })
       if (request.method === 'POST' && url.pathname === '/say' && office) return office.say(request)
+      if (request.method === 'GET' && url.pathname === '/agents' && office) return office.agents(request)
       try {
         if (request.method === 'POST' && url.pathname === '/select') return Response.json(await manager.select((await request.json()) as SelectRequest))
         if (request.method === 'POST' && url.pathname === '/pass') return Response.json(await manager.pass((await request.json()) as PassRequest))
