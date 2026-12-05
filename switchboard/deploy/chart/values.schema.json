@@ -4,7 +4,9 @@
   "required": ["image", "admins", "agents"],
   "properties": {
     "name": { "type": "string", "description": "the team's name; the namespace is the release's (helm install -n <name>)" },
-    "image": { "type": "string", "minLength": 1 },
+    "image": { "type": "string", "minLength": 1, "description": "the agents' image" },
+    "managerImage": { "type": "string", "minLength": 1, "description": "the manager's image (nix .#manager-image)" },
+    "programImage": { "type": "string", "minLength": 1, "description": "the programs' image (nix .#program-image)" },
     "admins": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
     "members": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
     "servers": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },

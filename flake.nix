@@ -36,6 +36,7 @@
           # .#agent-image) | docker load`, or straight to a registry with skopeo
           agent-image = b.images.agent;
           manager-image = b.images.manager;
+          program-image = b.images.program;
           default = b.switchboard;
         }
       );

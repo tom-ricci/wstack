@@ -66,6 +66,8 @@ describe.skipIf(!helm)('the Helm chart', () => {
     const sources = manager.spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
     expect(sources.map((s: any) => s.secret.name)).toEqual(['agent-ada', 'agent-bo', 'links'])
     expect(find(docs, 'PersistentVolumeClaim', 'manager-data').spec.resources.requests.storage).toBe('1Gi')
+    // the manager holds every bot token: it runs the slim image, not the agents' one
+    expect(container(manager).image).toBe('switchboard-manager:latest')
 
     const ada = container(find(docs, 'StatefulSet', 'agent-ada'))
     expect(ada.envFrom).toEqual([{ secretRef: { name: 'claude-login' } }])
@@ -126,6 +128,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
   test('programs: each its own Deployment with its own token, reaching only the manager', () => {
     const schedule = [{ agent: 'ada', at: '07:00', tz: 'America/New_York', days: ['mon'], text: 'Run the morning brief.' }]
     const docs = render({ ...team, programs: { idleNudge: { enabled: true, idle: 45 }, schedule } })
+    for (const name of ['idle-nudge', 'schedule']) expect(container(find(docs, 'Deployment', name)).image).toBe('switchboard-program:latest')
     const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
     expect(config.postOffice.programs).toEqual([
       { name: 'idle-nudge', tokenFile: '/secrets/programs/idle-nudge' },

@@ -82,7 +82,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: {{ $name }}
-          image: {{ $.Values.image | quote }}
+          image: {{ $.Values.programImage | quote }}
           imagePullPolicy: IfNotPresent
           {{- if eq $name "idle-nudge" }}
           command: [bun, /opt/switchboard/src/programs/idle-nudge.ts, --idle, {{ ($p.idleNudge.idle | default 30) | quote }}, --max-gap, {{ ($p.idleNudge.maxGap | default 240) | quote }}]

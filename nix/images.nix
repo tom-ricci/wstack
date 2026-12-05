@@ -6,7 +6,8 @@
     at /opt/switchboard, and the tools an agent reaches for. It carries Nix and its database, so an
     agent can still `nix shell` whatever it lacks. mkAgentImage { extraPackages } bakes in more.
   - manager: the manager (src/manager.ts), with Claude Code for the router's `claude -p` calls and
-    nothing an agent needs.
+    nothing an agent needs. It holds every bot token, so it carries no git, ssh or nix.
+  - program: a program (src/programs/), with bun and switchboard and nothing else.
 
   Both run as root, as the old Dockerfile did: the chart drops every capability and forbids privilege
   escalation, and IS_SANDBOX=1 is what lets Claude Code skip permission prompts as root there.
@@ -148,8 +149,19 @@ let
       WorkingDir = home;
     };
   };
+
+  program = dockerTools.streamLayeredImage {
+    name = "switchboard-program";
+    tag = "latest";
+    contents = base ++ [ bun ];
+    extraCommands = layout;
+    config = {
+      Env = env;
+      WorkingDir = home;
+    };
+  };
 in
 {
-  inherit mkAgentImage manager;
+  inherit mkAgentImage manager program;
   agent = mkAgentImage { };
 }

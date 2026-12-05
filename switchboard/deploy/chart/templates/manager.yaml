@@ -126,7 +126,7 @@ spec:
       serviceAccountName: manager
       containers:
         - name: manager
-          image: {{ .Values.image | quote }}
+          image: {{ .Values.managerImage | quote }}
           imagePullPolicy: IfNotPresent
           command: [bun, /opt/switchboard/src/manager.ts]
           env:
