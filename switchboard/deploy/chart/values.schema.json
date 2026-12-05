@@ -17,6 +17,19 @@
       "additionalProperties": false
     },
     "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in src/config.ts)" },
+    "routerImage": { "type": "string", "minLength": 1, "description": "the router service's image (nix .#router-image)" },
+    "memberRoles": {
+      "type": "array",
+      "items": { "type": "object", "required": ["server", "role"], "properties": { "server": { "type": "string", "pattern": "^[0-9]+$" }, "role": { "type": "string", "pattern": "^[0-9]+$" } }, "additionalProperties": false }
+    },
+    "paperCuts": { "type": "string", "pattern": "^([0-9]+)?$", "description": "a forum's id for the paper_cut tool" },
+    "reactions": { "type": "object", "additionalProperties": { "type": "string" } },
+    "intents": { "type": "object", "properties": { "members": { "type": "boolean" }, "presence": { "type": "boolean" } }, "additionalProperties": false },
+    "convert": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean" }, "image": { "type": "string", "minLength": 1 } },
+      "additionalProperties": false
+    },
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in src/config.ts)" },
     "env": { "type": "object", "additionalProperties": { "type": "string" } },
     "policy": { "type": "string" },
@@ -27,7 +40,7 @@
       "properties": {
         "idleNudge": {
           "type": "object",
-          "properties": { "enabled": { "type": "boolean" }, "idle": { "type": "number" }, "maxGap": { "type": "number" } },
+          "properties": { "idle": { "type": "number" }, "maxGap": { "type": "number" } },
           "additionalProperties": false
         },
         "schedule": {

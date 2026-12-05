@@ -16,15 +16,18 @@ post office, and the agent's own config adds where the post office is.
 {{- $agent := .agent -}}
 {{- $others := list -}}
 {{- range $values.agents }}{{ if ne .id $agent.id }}{{ $others = append $others .botId }}{{ end }}{{ end -}}
+{{- $channels := $values.channels | default list -}}
+{{- with $values.paperCuts }}{{ $channels = append $channels . }}{{ end -}}
 {{- $config := dict
   "admins" ($values.admins | default list)
   "members" ($values.members | default list)
+  "memberRoles" ($values.memberRoles | default list)
   "agents" $others
   "servers" ($values.servers | default list)
-  "channels" ($values.channels | default list)
+  "channels" (ternary $channels list (gt (len ($values.channels | default list)) 0))
   "router" (printf "http://manager.%s.svc:8765" .root.Release.Namespace)
 -}}
-{{- with $values.timing }}{{ $_ := set $config "timing" . }}{{ end -}}
-{{- with $values.features }}{{ $_ := set $config "features" . }}{{ end -}}
+{{- with $values.paperCuts }}{{ $_ := set $config "paperCuts" . }}{{ end -}}
+{{- range $key := list "timing" "features" "reactions" "intents" }}{{ with index $values $key }}{{ $_ := set $config $key . }}{{ end }}{{ end -}}
 {{- toJson $config -}}
 {{- end }}

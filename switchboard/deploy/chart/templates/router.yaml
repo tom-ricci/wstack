@@ -1,0 +1,88 @@
+{{- $ns := .Release.Namespace -}}
+# the router service (src/decide.ts): the one part of switchboard that holds the Claude login. The
+# manager asks it which agents a message is for; it keeps nothing and answers nothing else
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: router
+  namespace: {{ $ns }}
+data:
+  decide.json: {{ dict "port" 8766 "host" "0.0.0.0" "model" ((.Values.router | default dict).model | default "sonnet") | toPrettyJson | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: router
+  namespace: {{ $ns }}
+  labels:
+    {{- include "switchboard.labels" (dict "role" "router") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "switchboard.labels" (dict "role" "router") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "switchboard.labels" (dict "role" "router") | nindent 8 }}
+      annotations:
+        checksum/config: {{ (.Values.router | default dict).model | default "sonnet" | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: router
+          image: {{ .Values.routerImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bun, /opt/switchboard/src/decide.ts]
+          env:
+            - name: SWITCHBOARD_DECIDE_CONFIG
+              value: /config/decide.json
+            - name: IS_SANDBOX
+              value: "1"
+          envFrom:
+            - secretRef:
+                name: claude-login
+          ports:
+            - containerPort: 8766
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: router
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: router
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "switchboard.labels" (dict "role" "router") | nindent 4 }}
+  ports:
+    - port: 8766
+---
+# only the manager asks the router
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: router
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      switchboard/role: router
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              switchboard/role: manager
+      ports:
+        - port: 8766

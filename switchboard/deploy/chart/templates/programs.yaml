@@ -1,6 +1,6 @@
 {{- $ns := .Release.Namespace -}}
 {{- $p := .Values.programs | default dict -}}
-{{- $nudge := ($p.idleNudge | default dict).enabled -}}
+{{- $nudge := gt (len (.Values.agents | default list)) 0 -}}
 {{- $schedule := gt (len ($p.schedule | default list)) 0 -}}
 {{- if or $nudge $schedule }}
 {{- $existing := lookup "v1" "Secret" $ns "programs" -}}

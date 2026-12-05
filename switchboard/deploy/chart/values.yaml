@@ -5,8 +5,11 @@
 
 # the agents' image (big: the tools an agent works with)
 image: switchboard-agent:latest
-# the manager's image: switchboard and Claude Code for the router, and nothing an agent needs
+# the manager's image: switchboard and bun, and nothing an agent needs (it holds no model login)
 managerImage: switchboard-manager:latest
+# the router service's image: switchboard and Claude Code. It holds the Secret claude-login and only
+# decides which agents a message is for
+routerImage: switchboard-router:latest
 # the programs' image: switchboard and bun
 programImage: switchboard-program:latest
 # Discord user ids of the people who run the team
@@ -17,6 +20,24 @@ members: []
 servers: []
 # channel ids the agents listen in, when not every channel of the servers
 channels: []
+# roles that make whoever holds them a member too: [{ server: "<server id>", role: "<role id>" }]
+memberRoles: []
+# a forum where agents log paper cuts (what tripped them up) with the paper_cut tool; "" for none
+paperCuts: ""
+# the harness's settings for every agent, as src/config.ts names them, e.g.
+#   features: { handoff: true }          start fresh from a handoff before a conversation gets long
+#   timing: { digestMs: 600000 }         hand over what they weren't woken for every 10 minutes
+#   reactions: { seen: "👀" }            the reactions people see; "" turns one off
+#   intents: { members: true }           needs the intent turned on in Discord's developer portal
+features: {}
+timing: {}
+reactions: {}
+intents: {}
+# previews of the files people send: a transcript of a voice memo, the text of a document or pdf,
+# a frame of a video. Runs beside the manager, offline, with no way out
+convert:
+  enabled: true
+  image: switchboard-convert:latest
 router:
   model: sonnet
 # the manager holds every agent's Discord connection and record (the post office), and each agent
@@ -29,9 +50,9 @@ managerStorage: 1Gi
 # programs (they need the post office): each sends agents messages with a token of its own, which
 # the chart makes (the Secret programs)
 programs:
-  # reminds an agent idle this many minutes that it may owe something; the wait doubles up to maxGap
+  # reminds an agent idle this many minutes that it may owe something; the wait doubles up to maxGap.
+  # Always on; an agent's own idleNudge (minutes) overrides idle
   idleNudge:
-    enabled: false
     idle: 30
     maxGap: 240
   # fixed messages at set times, each once a day in its own time zone, e.g.
@@ -56,5 +77,5 @@ policy: ""
 volumes: []
 volumeMounts: []
 # each: { id, name, botId, instructions?, storage?, remoteControl?, image?, env?, policy?,
-#         home?: { hostPath }, volumes?, volumeMounts?, ports? }
+#         idleNudge?, home?: { hostPath }, volumes?, volumeMounts?, ports? }
 agents: []

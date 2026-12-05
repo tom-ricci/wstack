@@ -11,14 +11,18 @@
   "namespace" $ns
   "log" "/tmp/decisions.jsonl"
   "agents" $agents
+  "decide" (printf "http://router.%s.svc:8766" $ns)
+  "adminSocket" "/run/admin/admin.sock"
 -}}
+{{- $convert := (.Values.convert | default dict).enabled -}}
+{{- if $convert }}{{ $_ := set $config "convert" "/run/convert/convert.sock" }}{{ end -}}
 {{- $desks := list -}}
 {{- range .Values.agents -}}
 {{- $desks = append $desks (dict "id" .id "config" (printf "/config/desk-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
 {{- end -}}
 {{- $programs := list -}}
 {{- $p := .Values.programs | default dict -}}
-{{- if ($p.idleNudge | default dict).enabled }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
+{{- if gt (len (.Values.agents | default list)) 0 }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
 {{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
 {{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "desks" $desks "programs" $programs) -}}
 {{- $door := (.Values.frontDoor | default dict).enabled -}}
@@ -49,6 +53,10 @@ metadata:
 data:
   # inside the manager's pod, its log is /tmp/decisions.jsonl; read it with kubectl exec
   manager.json: {{ toPrettyJson $config | quote }}
+  {{- if $convert }}
+  # the converter's tools are on its image's PATH, and the speech model is in the image
+  convert.json: {{ dict "socket" "/run/convert/convert.sock" "whisperModel" "/opt/whisper/model.bin" | toPrettyJson | quote }}
+  {{- end }}
   {{- range .Values.agents }}
   # the agent's desk in the post office: its harness config, as the agent would have had it
   desk-{{ .id }}.json: {{ include "switchboard.harness" (dict "root" $ "agent" .) | fromJson | toPrettyJson | quote }}
@@ -129,10 +137,9 @@ spec:
               value: /config/manager.json
             - name: IS_SANDBOX
               value: "1"
-          # manager-admin holds SWITCHBOARD_ADMIN_SECRET, without which nobody can order a stop or restart
+          # manager-admin holds SWITCHBOARD_ADMIN_SECRET, without which nobody can order a stop or restart.
+          # the manager holds no model login: the router service does (router.yaml)
           envFrom:
-            - secretRef:
-                name: claude-login
             - secretRef:
                 name: manager-admin
                 optional: true
@@ -152,12 +159,47 @@ spec:
             # the desks' records
             - name: data
               mountPath: /data
+            # the admin socket, for deploys: kubectl exec deploy/manager -- bun
+            # /opt/switchboard/src/prepare.ts --socket /run/admin/admin.sock prepare --all
+            - name: admin
+              mountPath: /run/admin
+            {{- if $convert }}
+            - name: convert
+              mountPath: /run/convert
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /
               port: 8765
             periodSeconds: 5
+        {{- if $convert }}
+        # the converter: previews of the files people send (voice memos, documents, pdfs, videos),
+        # made on this pod's own cpu, over a socket only the manager shares
+        - name: convert
+          image: {{ .Values.convert.image | default "switchboard-convert:latest" | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bun, /opt/switchboard/src/convert.ts]
+          env:
+            - name: SWITCHBOARD_CONVERT_CONFIG
+              value: /config/convert.json
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: convert
+              mountPath: /run/convert
+        {{- end }}
       volumes:
+        - name: admin
+          emptyDir: {}
+        {{- if $convert }}
+        - name: convert
+          emptyDir: {}
+        {{- end }}
         - name: config
           configMap:
             name: manager

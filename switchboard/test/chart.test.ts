@@ -64,7 +64,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
     const desk = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['desk-ada.json']!)
     expect(desk).toMatchObject({ admins: ['1'], agents: ['102'], servers: ['900'], features: { handoff: true } })
     const sources = manager.spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
-    expect(sources.map((s: any) => s.secret.name)).toEqual(['agent-ada', 'agent-bo', 'links'])
+    expect(sources.map((s: any) => s.secret.name)).toEqual(['agent-ada', 'agent-bo', 'links', 'programs'])
     expect(find(docs, 'PersistentVolumeClaim', 'manager-data').spec.resources.requests.storage).toBe('1Gi')
     // the manager holds every bot token: it runs the slim image, not the agents' one
     expect(container(manager).image).toBe('switchboard-manager:latest')
@@ -80,6 +80,36 @@ describe.skipIf(!helm)('the Helm chart', () => {
     const links = find(docs, 'Secret', 'links')
     expect(Object.keys(links.data!)).toEqual(['ada', 'bo'])
     expect(Buffer.from(links.data!.ada!, 'base64').toString()).toMatch(/^[A-Za-z0-9]{40}$/)
+  })
+
+  test('the router holds the Claude login, the manager none; the converter shares only a socket with the manager', () => {
+    const docs = render({ ...team, router: { model: 'haiku' } })
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config).toMatchObject({ decide: 'http://router.crew.svc:8766', convert: '/run/convert/convert.sock', adminSocket: '/run/admin/admin.sock' })
+    const manager = find(docs, 'Deployment', 'manager').spec.template.spec
+    expect(manager.containers[0].envFrom).toEqual([{ secretRef: { name: 'manager-admin', optional: true } }])
+    expect(manager.containers.map((c: any) => c.name)).toEqual(['manager', 'convert'])
+    expect(manager.containers[1].image).toBe('switchboard-convert:latest')
+    expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['convert.json']!)).toEqual({ socket: '/run/convert/convert.sock', whisperModel: '/opt/whisper/model.bin' })
+    const router = container(find(docs, 'Deployment', 'router'))
+    expect(router.envFrom).toEqual([{ secretRef: { name: 'claude-login' } }])
+    expect(router.image).toBe('switchboard-router:latest')
+    expect(JSON.parse(find(docs, 'ConfigMap', 'router').data!['decide.json']!)).toEqual({ port: 8766, host: '0.0.0.0', model: 'haiku' })
+    expect(find(docs, 'NetworkPolicy', 'router').spec.ingress[0].from).toEqual([{ podSelector: { matchLabels: { 'switchboard/role': 'manager' } } }])
+    // the converter can be left out
+    const off = render({ ...team, convert: { enabled: false } })
+    expect(JSON.parse(find(off, 'ConfigMap', 'manager').data!['manager.json']!).convert).toBeUndefined()
+    expect(find(off, 'Deployment', 'manager').spec.template.spec.containers.length).toBe(1)
+  })
+
+  test('every harness setting nexus uses: member roles, the paper-cuts forum, reactions, intents', () => {
+    const memberRoles = [{ server: '900', role: '55' }]
+    const docs = render({ ...team, channels: ['300'], memberRoles, paperCuts: '400', reactions: { seen: '' }, intents: { members: true } })
+    const desk = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['desk-ada.json']!)
+    expect(desk).toMatchObject({ memberRoles, paperCuts: '400', channels: ['300', '400'], reactions: { seen: '' }, intents: { members: true } })
+    // with no channel list the agents hear every channel of the servers, the forum among them
+    const all = JSON.parse(find(render({ ...team, paperCuts: '400' }), 'ConfigMap', 'manager').data!['desk-ada.json']!)
+    expect(all).toMatchObject({ channels: [], paperCuts: '400' })
   })
 
   test('an empty team renders, and a bad agent id is refused by the schema', () => {
@@ -109,14 +139,14 @@ describe.skipIf(!helm)('the Helm chart', () => {
       expect(config.bot).toEqual({ tokenFile: '/secrets/bot/token', admins: ['1'], servers: ['900'], opsChannel: '777' })
       const sources = find(docs, 'Deployment', 'manager').spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
       expect(sources[0].secret).toEqual({ name: 'manager-bot', items: [{ key: 'DISCORD_BOT_TOKEN', path: 'bot/token' }] })
-      expect(sources.length).toBe(4)
+      expect(sources.length).toBe(5)
     }
     expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).bot).toBeUndefined()
   })
 
   test('programs: each its own Deployment with its own token, reaching only the manager', () => {
     const schedule = [{ agent: 'ada', at: '07:00', tz: 'America/New_York', days: ['mon'], text: 'Run the morning brief.' }]
-    const docs = render({ ...team, agents: [{ ...team.agents[0], idleNudge: 20 }, team.agents[1]], programs: { idleNudge: { enabled: true, idle: 45 }, schedule } })
+    const docs = render({ ...team, agents: [{ ...team.agents[0], idleNudge: 20 }, team.agents[1]], programs: { idleNudge: { idle: 45 }, schedule } })
     // one nudger for the team; an agent's own idle time rides along
     expect(container(find(docs, 'Deployment', 'idle-nudge')).command.slice(2)).toEqual(['--idle', '45', '--max-gap', '240', '--idle-for', 'ada=20'])
     for (const name of ['idle-nudge', 'schedule']) expect(container(find(docs, 'Deployment', name)).image).toBe('switchboard-program:latest')
@@ -133,8 +163,9 @@ describe.skipIf(!helm)('the Helm chart', () => {
     ])
     expect(JSON.parse(find(docs, 'ConfigMap', 'schedule').data!['schedule.json']!)).toEqual(schedule)
     expect(find(docs, 'NetworkPolicy', 'programs').spec.egress[0].to[0].podSelector.matchLabels).toEqual({ 'switchboard/role': 'manager' })
-    // none unless asked for
-    expect(render(team).some(d => d.metadata.name === 'programs')).toBe(false)
+    // the idle nudge is always on; the schedule only when it has entries
+    expect(render(team).some(d => d.metadata.name === 'schedule')).toBe(false)
+    expect(render({ ...team, agents: [] }).some(d => d.metadata.name === 'programs')).toBe(false)
     expect(() => render({ ...team, programs: { schedule: [{ agent: 'a', at: '7am', text: 'x' }] } })).toThrow(/does not match pattern/)
   })
 
