@@ -11,7 +11,7 @@
     "channels": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
     "router": {
       "type": "object",
-      "properties": { "model": { "type": "string" }, "reading": { "type": "boolean" } },
+      "properties": { "model": { "type": "string" } },
       "additionalProperties": false
     },
     "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in src/config.ts)" },

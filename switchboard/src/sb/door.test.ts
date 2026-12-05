@@ -59,7 +59,7 @@ describe('the front door through the post office', () => {
       { store: asks, discord: new Webhook({ webhook: 'https://discord.com/api/webhooks/1/x', fetcher }), log: () => {} },
     )
 
-    const config = testConfig({ stateDir: '', admins: ['admin1'], channels: ['bridge'], features: { pass: false, interrupt: false } })
+    const config = testConfig({ stateDir: '', admins: ['admin1'], channels: ['bridge'], features: {} })
     const office = new PostOffice({
       dir: join(dir, 'office'),
       desks: [{ id: 'ada', config, linkToken: 't' }],

@@ -42,7 +42,7 @@ type Run = { seed: number; features: Features; timing: Partial<Timing>; problems
 
 async function run(seed: number): Promise<Run> {
   const r = rng(seed)
-  const features: Features = { plainHistory: r.chance(0.5), pass: r.chance(0.6), interrupt: r.chance(0.3), addressedOnly: false, handoff: false }
+  const features: Features = { handoff: false }
   const timing: Partial<Timing> = {
     passAfterMs: r.pick([0, 60_000, 240_000]),
     digestMs: r.pick([0, 180_000]),
@@ -197,7 +197,7 @@ async function run(seed: number): Promise<Run> {
     const choice = careful ? r.pick(['reply', 'mark', 'pass']) : r.pick(['reply', 'reply', 'mark', 'pass', 'ignore'])
     try {
       if (choice === 'ignore') return
-      if (choice === 'pass' && features.pass) {
+      if (choice === 'pass') {
         const said = await a.core.pass(chat, id, 'fuzz', r.chance(0.3) ? r.pick(AGENTS.map(x => NAMES[x]!)) : undefined)
         trace(`${a.id} passes ${id}: ${said}`)
         if (said.includes('every agent has passed')) stats.nobodyTook!++

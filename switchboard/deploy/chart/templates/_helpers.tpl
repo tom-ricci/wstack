@@ -7,12 +7,6 @@ switchboard/agent: {{ . }}
 {{- end }}
 {{- end }}
 
-{{/* router.reading defaults to true, so it can't go through `default` (false is empty to it). */}}
-{{- define "switchboard.reading" -}}
-{{- $router := .Values.router | default dict -}}
-{{- if hasKey $router "reading" }}{{ $router.reading }}{{ else }}true{{ end -}}
-{{- end }}
-
 {{/* Whether the post office holds Discord (on unless postOffice: false). */}}
 {{- define "switchboard.postOffice" -}}
 {{- if hasKey .Values "postOffice" }}{{ .Values.postOffice }}{{ else }}true{{ end -}}

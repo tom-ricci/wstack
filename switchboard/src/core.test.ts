@@ -9,9 +9,6 @@ import { chunk } from './format.ts'
 import { Store } from './store.ts'
 import type { Notification } from './types.ts'
 
-// the tests start from every switch off and turn on what they are about (the defaults are on)
-const ALL_OFF: Features = { ...DEFAULT_FEATURES, plainHistory: false, pass: false, interrupt: false, addressedOnly: false, handoff: false }
-
 const ADMIN = 'admin1'
 const MEMBER = 'member1'
 const GENERAL = 'general'
@@ -35,7 +32,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, e
   const make = (id: string, store = new Store(':memory:')): Agent => {
     const config = testConfig({
       admins: [ADMIN], members: [MEMBER], agents: agentIds.filter(a => a !== id), channels: [GENERAL],
-      timing: extra.timing, features: { ...ALL_OFF, ...extra.features },
+      timing: extra.timing, features: { ...DEFAULT_FEATURES, ...extra.features },
       ...extra.config,
     })
     const transport = new FakeTransport(server, server.users.get(id)!)
@@ -95,11 +92,11 @@ describe('delivery', () => {
     expect(a.got[0]!.content).toContain('[Earlier in #general')
     expect(a.got[0]!.content).toContain('Sam (admin) → Bo: @Bo deploy the fix')
     expect(a.got[0]!.content).toContain('[The message]\n@Ada and you watch the logs')
-    // shown once: the next delivery does not repeat it
+    // the next delivery shows the conversation again, seen or not, with the message last
     w.clock.advance(1000)
     w.server.post(ADMIN, GENERAL, '<@agentA> anything yet?')
     await w.settle()
-    expect(a.got[1]!.content).toBe('@Ada anything yet?')
+    expect(a.got[1]!.content).toEndWith('[The message]\n@Ada anything yet?')
   })
 
   test('a message that names nobody still reaches every agent', async () => {
@@ -610,7 +607,7 @@ describe('restarts', () => {
     const selector: Selector = async () => ({ wake: ['agentA'], reading: 'asks who can look at the build' })
     let parked = false
     const hold = (id: string) => (parked && id === 'agentA' ? 'Parked for a deploy: back soon' : null)
-    const w = world(['agentA', 'agentB'], selector, { hold, features: { pass: true }, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
+    const w = world(['agentA', 'agentB'], selector, { hold, features: {}, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
     await w.start()
     let a = w.agents.agentA!
     // parked, as for a deploy: the router still says whom a message is for, but nothing is handed over
@@ -676,7 +673,7 @@ describe('restarts', () => {
     expect(a.got).toHaveLength(10)
     expect(a.got[0]!.content).toContain('note 14')
     expect(a.got[0]!.content).toContain('[Earlier in #general')
-    expect(a.got[9]!.content).toBe('note 24')
+    expect(a.got[9]!.content).toEndWith('[The message]\nnote 24')
   })
 })
 
@@ -1122,10 +1119,10 @@ describe('digests', () => {
     w.clock.advance(DEFAULT_TIMING.digestMs)
     await w.tick()
     expect(a.got).toHaveLength(2)
-    // already shown, so it does not come again as context of the next delivery
+    // the next delivery shows the conversation it belongs to, the bundled message included
     w.server.post(ADMIN, GENERAL, '<@agentA> can you?')
     await w.settle()
-    expect(a.got[2]!.content).toBe('@Ada can you?')
+    expect(a.got[2]!.content).toEndWith('[The message]\n@Ada can you?')
   })
 })
 
@@ -1349,7 +1346,7 @@ describe('interrupting a turn for a follow-up', () => {
     const handedAtStop: number[] = []
     let a: { got: unknown[] } | undefined
     const w = world(['agentA'], undefined, {
-      features: { interrupt: true },
+      features: {},
       interrupter: id => async () => {
         stops.push(id)
         handedAtStop.push(a!.got.length)
@@ -1390,7 +1387,7 @@ describe('interrupting a turn for a follow-up', () => {
     const order: string[] = []
     let a: { got: unknown[] } | undefined
     const w = world(['agentA'], undefined, {
-      features: { interrupt: true },
+      features: {},
       interrupter: () => async () => void order.push(`stop with ${a!.got.length} handed over`),
     })
     await w.start()
@@ -1408,23 +1405,11 @@ describe('interrupting a turn for a follow-up', () => {
     await w.settle()
     expect(order).toHaveLength(1)
   })
-
-  test('without the switch nothing is interrupted', async () => {
-    const stops: string[] = []
-    const w = world(['agentA'], undefined, { interrupter: id => async () => void stops.push(id) })
-    await w.start()
-    w.server.post(ADMIN, GENERAL, '<@agentA> hey')
-    await w.settle()
-    w.clock.advance(3000)
-    w.server.post(ADMIN, GENERAL, '<@agentA> and another thing')
-    await w.settle()
-    expect(stops).toHaveLength(0)
-  })
 })
 
 describe('plain history', () => {
   test('a delivery shows the recent conversation, already seen or not, without the context-only label', async () => {
-    const w = world(undefined, undefined, { features: { plainHistory: true } })
+    const w = world(undefined, undefined, { features: {} })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentA> name a colour')
     await w.settle()
@@ -1440,7 +1425,7 @@ describe('plain history', () => {
   })
 
   test('older than the window is left out', async () => {
-    const w = world(undefined, undefined, { features: { plainHistory: true } })
+    const w = world(undefined, undefined, { features: {} })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentA> long ago')
     await w.settle()
@@ -1465,7 +1450,7 @@ describe('passing a message on', () => {
       for (const id of Object.keys(w.agents)) for (const h of router.handovers(id)) await w.agents[id]!.core.onHandover(h.message, h.from, h.reason)
       return result
     }
-    w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { features: { pass: true }, timing, passer })
+    w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { features: {}, timing, passer })
     return { w, router }
   }
 
@@ -1564,8 +1549,8 @@ describe('passing a message on', () => {
 })
 
 describe('the router\'s reading', () => {
-  test('reaches the agents it woke, as an attribute, and only when the router is set to give one', async () => {
-    const config: RouterConfig = { port: 0, model: 'test', reading: true, agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }] }
+  test('reaches the agents it woke, as an attribute', async () => {
+    const config: RouterConfig = { port: 0, model: 'test', agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }] }
     const router = createRouter(config, async () => '{"wake": ["agentA", "agentB"], "reason": "all", "reading": "each agent should say its favourite colour"}', 0)
     const w = world(undefined, async r => router.select(r))
     await w.start()
@@ -1573,12 +1558,6 @@ describe('the router\'s reading', () => {
     await w.settle()
     expect(w.agents.agentA!.got[0]!.meta.router_reading).toBe('each agent should say its favourite colour')
     expect(w.agents.agentC!.got).toHaveLength(0)
-    const off = createRouter({ ...config, reading: false }, async () => '{"wake": ["agentA"], "reading": "x"}', 0)
-    const v = world(undefined, async r => off.select(r))
-    await v.start()
-    v.server.post(ADMIN, GENERAL, 'Everyone')
-    await v.settle()
-    expect(v.agents.agentA!.got[0]!.meta.router_reading).toBeUndefined()
   })
 })
 
@@ -1668,27 +1647,7 @@ describe('files on a message', () => {
 })
 
 test('a new team gets the setup that tested best: plain history, passing and interrupts on', () => {
-  expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false })
-})
-
-test('addressedOnly: in a team of plugin agents, a message that names nobody stays context; a mention and "everyone" arrive', async () => {
-  const w = world(['agentA'], undefined, { features: { addressedOnly: true } })
-  await w.start()
-  w.server.post(ADMIN, GENERAL, 'anyone around?')
-  await w.settle()
-  w.clock.advance(60_000)
-  await w.settle()
-  expect(w.agents.agentA!.got).toHaveLength(0)
-  w.server.post(ADMIN, GENERAL, '<@agentA> you there?')
-  await w.settle()
-  expect(w.agents.agentA!.got).toHaveLength(1)
-  // what was said before comes with it, as context
-  expect((w.agents.agentA!.got[0] as { content: string }).content).toContain('anyone around?')
-  w.server.post(ADMIN, GENERAL, '@everyone heads up: rebuild in 5')
-  await w.settle()
-  w.clock.advance(60_000)
-  await w.settle()
-  expect(w.agents.agentA!.got).toHaveLength(2)
+  expect(DEFAULT_FEATURES).toEqual({ handoff: false })
 })
 
 describe('paper cuts', () => {
@@ -1751,7 +1710,7 @@ describe('paper cuts', () => {
 
   test('without a paper-cuts forum there is no tool and no line about it', async () => {
     await expect(world(['agentA']).agents.agentA!.core.paperCut(cut)).rejects.toThrow('no paper-cuts forum')
-    const config = { ...({} as Config), features: ALL_OFF, paperCuts: undefined } as Config
+    const config = { ...({} as Config), features: DEFAULT_FEATURES, paperCuts: undefined } as Config
     expect(toolList(config).map(t => t.name)).not.toContain('paper_cut')
     expect(instructions(config)).not.toContain('paper_cut')
     const withCuts = { ...config, paperCuts: CUTS }

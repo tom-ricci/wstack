@@ -246,7 +246,6 @@ export class Classifier {
       const forMe = addressed === 'everyone' || this.likelyFor(msg).includes(this.selfId)
       if (fromAgent && !forMe) state = 'context'
       // in a team where the others are not on switchboard, nobody would take turns on it
-      else if (!fromAgent && this.config.features.addressedOnly && addressed !== 'everyone') state = 'context'
       else {
         state = 'queued'
         // turns are taken on missed messages too: agents that come back together would otherwise all answer

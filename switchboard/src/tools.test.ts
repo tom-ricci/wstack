@@ -7,14 +7,14 @@ import { callTool, instructions, toolList } from './tools.ts'
 // whole: a change to any of it shows as a diff in the snapshot
 
 const full = testConfig({ router: 'http://manager.test', paperCuts: 'forum1' })
-const bare = testConfig({ features: { plainHistory: false, pass: false } })
+const bare = testConfig({})
 
 test('the tools an agent is offered, in order, with their descriptions and schemas', () => {
   expect(toolList(full, true, true)).toMatchSnapshot()
   expect(toolList(bare).map(t => t.name)).toMatchSnapshot()
 })
 
-test('the instructions, with everything on and with everything off', () => {
+test('the instructions, with everything on and with no router or forum', () => {
   expect(instructions(full)).toMatchSnapshot()
   expect(instructions(bare)).toMatchSnapshot()
 })

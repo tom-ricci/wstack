@@ -30,11 +30,6 @@ export type RouterAgent = {
 
 export type RouterConfig = {
   port: number
-  /**
-   * The dispatcher also says, for a message that only makes sense with what came before it
-   * ("Everyone", "and the other one?"), how it reads it; the agents it wakes are shown that.
-   */
-  reading?: boolean
   agents: RouterAgent[]
   /** The model that decides, as the `claude` command line knows it. */
   model: string
@@ -234,8 +229,8 @@ export function remoteConvert(address: string, fetcher: typeof fetch = fetch): C
 }
 
 /** What the model is told it is for. */
-export function system(config: Pick<RouterConfig, 'reading'>): string {
-  return DISPATCHER + (config.reading ? READING : '')
+export function system(): string {
+  return DISPATCHER + READING
 }
 
 export function createRouter(
@@ -288,7 +283,7 @@ export function createRouter(
       let wake = parsed.wake.filter(id => !holders.includes(id))
       // a person is never left with nobody; one who named an agent has that one
       if (wake.length === 0 && request.message.senderRole !== 'agent' && holders.length === 0) wake = [config.agents[0]!.id]
-      return { wake, reason: parsed.reason, ...(config.reading && parsed.reading ? { reading: parsed.reading } : {}), ...(parsed.loop ? { loop: parsed.loop } : {}), ...shown, ms: Date.now() - started, by: 'model' }
+      return { wake, reason: parsed.reason, ...(parsed.reading ? { reading: parsed.reading } : {}), ...(parsed.loop ? { loop: parsed.loop } : {}), ...shown, ms: Date.now() - started, by: 'model' }
     } catch (e) {
       // no decision is worse than a blunt one: everyone gets it, as without a router. a message
       // that names an agent already has the one it was for, and one from an agent that names no

@@ -136,7 +136,7 @@ function localSide(): Side {
     async start() {
       await core.start()
       setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
-      if (manager && config.features.pass) pollHandovers(core, manager, () => transport.me().id, log)
+      if (manager) pollHandovers(core, manager, () => transport.me().id, log)
     },
     stop: () => core.stop(),
   }

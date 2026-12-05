@@ -81,7 +81,7 @@ describe('the harness, out of usage', () => {
     server.addUser('admin1', 'Sam')
     server.addUser('botA', 'Ada', true)
     server.addChannel({ id: 'general1', kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
-    const config = testConfig({ stateDir: '/tmp/limit-test', admins: ['admin1'], channels: ['general1'], features: { pass: false, interrupt: false } })
+    const config = testConfig({ stateDir: '/tmp/limit-test', admins: ['admin1'], channels: ['general1'], features: {} })
     const store = new Store(':memory:')
     const got: Notification[] = []
     const core = new Switchboard({ config, store, transport: new FakeTransport(server, server.users.get('botA')!), now: () => t, emit: n => void got.push(n) })

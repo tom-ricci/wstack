@@ -130,7 +130,7 @@ describe('the post office', () => {
       orders: () => null,
       ready: () => {},
     }
-    const w = await world({ manager, features: { pass: true } })
+    const w = await world({ manager, features: {} })
     const { side } = w.agent()
     await side.start()
     await until(() => w.desk.link.connected)

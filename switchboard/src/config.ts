@@ -50,27 +50,8 @@ export type Timing = {
   handoffIdleTokens: number
 }
 
-/** Behaviours that can be switched, to compare with and without them. */
+/** Behaviours that can be switched. */
 export type Features = {
-  /**
-   * Earlier messages are shown as the conversation the message belongs to, including the ones
-   * already seen, and not labelled as "context only". Off: the older labelled form.
-   */
-  plainHistory: boolean
-  /** The agent may pass a message the router gave it, so the router hands it to another. Needs a router. */
-  pass: boolean
-  /**
-   * A person's follow-up interrupts the turn the agent is taking on that person's open message, so
-   * that the agent starts again with both in front of it, instead of finishing an answer to half
-   * of what was said. Needs an interrupter, which the headless host is.
-   */
-  interrupt: boolean
-  /**
-   * Only messages that name the agent (or everyone) reach it; one that names nobody stays context,
-   * as the stock Discord plugin does with requireMention. For an agent on switchboard among agents
-   * that are not, where nobody else would take turns on those messages. Off by default.
-   */
-  addressedOnly: boolean
   /**
    * Headless only: never compact. Before the context fills, the agent writes a handoff note and
    * the host starts a fresh session from it (handoff.ts). Off by default.
@@ -160,7 +141,7 @@ export const DEFAULT_TIMING: Timing = {
   handoffIdleTokens: 200_000,
 }
 
-export const DEFAULT_FEATURES: Features = { plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false }
+export const DEFAULT_FEATURES: Features = { handoff: false }
 
 export const DEFAULT_REACTIONS: Reactions = { seen: '👀', done: '✅', noted: '👍', parked: '💤' }
 

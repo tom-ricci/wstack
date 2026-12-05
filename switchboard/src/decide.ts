@@ -22,8 +22,6 @@ export type DecideConfig = {
   host?: string
   /** The model that decides, as the `claude` command line knows it. */
   model: string
-  /** Whether the model also says how it reads a message that leans on the ones before it. */
-  reading?: boolean
 }
 
 /**
@@ -59,7 +57,7 @@ export async function askModel(model: string, systemPrompt: string, text: string
 
 /** For a manager that asks the model itself (when no router service is set). */
 export function localAsk(config: RouterConfig): Ask {
-  return (text, images) => askModel(config.model, system(config), text, checkedImages(images))
+  return (text, images) => askModel(config.model, system(), text, checkedImages(images))
 }
 
 /** One decision: the message as router.ts wrote it out, the ids it may name, and its images. */
@@ -68,7 +66,7 @@ export type DecideRequest = { prompt: string; ids: string[]; images?: ImageIn[] 
 export async function decide(config: DecideConfig, request: DecideRequest, ask = askModel) {
   if (typeof request.prompt !== 'string' || !Array.isArray(request.ids)) throw new Error('a prompt and ids are needed')
   const ids = request.ids.filter((id): id is string => typeof id === 'string').slice(0, 50)
-  const answer = await ask(config.model, system(config), request.prompt.slice(0, 60_000), checkedImages(request.images))
+  const answer = await ask(config.model, system(), request.prompt.slice(0, 60_000), checkedImages(request.images))
   const parsed = parse({ agents: ids.map(id => ({ id, name: id })) } as RouterConfig, answer)
   if (!parsed) throw new Error('the answer was not the JSON asked for')
   return parsed
@@ -80,7 +78,7 @@ if (import.meta.main) {
     console.error('SWITCHBOARD_DECIDE_CONFIG is not set')
     process.exit(1)
   }
-  const config = { port: 8766, model: 'sonnet', reading: true, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<DecideConfig>) } as DecideConfig
+  const config = { port: 8766, model: 'sonnet', ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<DecideConfig>) } as DecideConfig
   Bun.serve({
     port: config.port,
     hostname: config.host ?? '127.0.0.1',

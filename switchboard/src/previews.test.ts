@@ -13,7 +13,7 @@ function world(previewer?: (a: { name: string }[]) => Promise<string | null>) {
   server.addUser('botA', 'Ada', true)
   server.addChannel({ id: 'general1', kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
   const dm = server.addChannel({ id: 'dm-admin1-botA', kind: 'dm', name: 'Sam', dmUserId: 'admin1' })
-  const config = testConfig({ stateDir: '/tmp/previews-test', admins: ['admin1'], channels: ['general1'], features: { pass: false, interrupt: false } })
+  const config = testConfig({ stateDir: '/tmp/previews-test', admins: ['admin1'], channels: ['general1'], features: {} })
   const got: Notification[] = []
   const asked: string[][] = []
   const core = new Switchboard({
@@ -69,7 +69,7 @@ describe('file previews', () => {
   test("the router's preview: the files converted as the agents are shown them", async () => {
     const converted: string[] = []
     const router = createRouter(
-      { agents: [{ id: 'botA', name: 'Ada' }], model: 'x', reading: false } as never,
+      { agents: [{ id: 'botA', name: 'Ada' }], model: 'x' } as never,
       async () => ({ text: '{}' }) as never,
       0,
       async files => (converted.push(...files.map(f => f.name)), files.map(f => ({ index: f.index, text: 'TEXT OF ' + f.name }))),

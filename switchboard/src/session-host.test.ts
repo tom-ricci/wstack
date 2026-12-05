@@ -144,7 +144,7 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
     const store = new Store(':memory:')
     const host = new SessionHost(store, () => {}, now)
     const s = fakeSession(host)
-    const config = testConfig({ admins: ['admin1'], channels: ['general'], features: { interrupt: true } })
+    const config = testConfig({ admins: ['admin1'], channels: ['general'], features: {} })
     const order: string[] = []
     const core = new Switchboard({
       config, store, transport: new FakeTransport(server, server.users.get('agentA')!), now,

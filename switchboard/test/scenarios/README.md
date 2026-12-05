@@ -30,7 +30,7 @@ people: { Sam: admin, Robin: member, Mallory: stranger }
 channels: [general]               # the default
 dms: [Sam]                        # Sam has a DM with every agent
 router: true                      # agents are woken by a router whose answers are scripted
-features: { pass: false }         # anything from config.ts; the defaults are the harness's own
+features: { handoff: true }        # anything from config.ts; the defaults are the harness's own
 timing: { digestMs: 60000 }               # likewise
 steps:
   - wake: [Ada]                   # the router's next answer

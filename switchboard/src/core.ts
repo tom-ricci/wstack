@@ -77,9 +77,9 @@ export type CoreOptions = {
   emit: (notification: Notification) => void
   permissionAnswer?: (requestId: string, allow: boolean) => void
   selector?: Selector
-  /** Passes a message on through the router; with features.pass. */
+  /** Passes a message on through the router. */
   passer?: Passer
-  /** Stops the turn the session is taking (Escape to Claude Code); with features.interrupt. */
+  /** Stops the turn the session is taking, for a person's follow-up. */
   interrupter?: () => Promise<void>
   /**
    * Why the session is away just now, in words for the bot's status, or null when it is there:
@@ -529,7 +529,7 @@ export class Switchboard {
     const fresh = this.store.get(msg.id)!
     let stopped = false
     if (
-      this.config.features.interrupt && this.interrupter && isPerson(fresh.kind) &&
+      this.interrupter && isPerson(fresh.kind) &&
       fresh.state === 'delivered' && this.session(this.now()).state === 'working'
     ) {
       stopped = await this.interruptTurn(fresh)
@@ -652,18 +652,15 @@ export class Switchboard {
     // what was said around it that the session has not seen. what fellow agents said since is
     // the reason a broadcast waits its turn
     const around = this.store.around(row, this.config.timing.contextLimit)
-    let before = around.before
     const after = around.after
-    if (this.config.features.plainHistory) {
-      // the conversation the message belongs to, seen or not, so that a message that leans on
-      // the one before it ("everyone", "and the other one?") can be read the way it was meant
-      const unseen = new Set(before.map(r => r.id))
-      const seen = this.store
-        .recent(row.channelId, this.config.timing.contextLimit + 1)
-        .filter(r => r.id !== row.id && !unseen.has(r.id) && r.kind !== 'stranger' && r.deleted === 0)
-        .filter(r => r.createdAt <= row.createdAt && row.createdAt - r.createdAt < HISTORY_WINDOW_MS)
-      before = [...seen, ...before].sort((a, b) => a.createdAt - b.createdAt).slice(-this.config.timing.contextLimit)
-    }
+    // the conversation the message belongs to, seen or not, so that a message that leans on
+    // the one before it ("everyone", "and the other one?") can be read the way it was meant
+    const unseen = new Set(around.before.map(r => r.id))
+    const seen = this.store
+      .recent(row.channelId, this.config.timing.contextLimit + 1)
+      .filter(r => r.id !== row.id && !unseen.has(r.id) && r.kind !== 'stranger' && r.deleted === 0)
+      .filter(r => r.createdAt <= row.createdAt && row.createdAt - r.createdAt < HISTORY_WINDOW_MS)
+    const before = [...seen, ...around.before].sort((a, b) => a.createdAt - b.createdAt).slice(-this.config.timing.contextLimit)
 
     const meta = this.metaOf(row, channel)
     // who the conversation was with is a guess the router has already weighed when it picked this
@@ -678,7 +675,7 @@ export class Switchboard {
     if (note.loop) meta.loop = attr(note.loop, 300)
     if (note.also) meta.also_for_you = attr(`the router woke you too; it is for ${note.also}, who has it`, 200)
     // a message the router gave this agent may be passed on: say so, since the tool for it is easy to miss
-    if (this.config.features.pass && this.passer && note.given) meta.passable = 'yes'
+    if (this.passer && note.given) meta.passable = 'yes'
     if (note.passedBy) {
       meta.passed_by = attr(note.passedBy, 80)
       meta.pass_reason = attr(note.passReason ?? '', 300)
@@ -686,7 +683,7 @@ export class Switchboard {
     // a follow-up to a message the agent is still working on: stop that turn first, so the agent
     // starts again with both in front of it (Claude Code holds a channel message until the turn ends)
     const followUp =
-      this.config.features.interrupt && this.interrupter && isPerson(row.kind) &&
+      this.interrupter && isPerson(row.kind) &&
       this.session(this.now()).state === 'working' &&
       this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
     // Claude Code marks the stopped turn "[Request interrupted by user]": say who it was, or an agent
@@ -703,7 +700,7 @@ export class Switchboard {
         if (made) files = `\n\n[A preview of the files on ${row.authorName}'s message; download_attachment has the files themselves]\n${made}`
       }
     }
-    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, this.channelName, this.config.features.plainHistory) + files, meta })
+    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, this.channelName) + files, meta })
     const now = this.now()
     this.store.markDelivered(row.id, now)
     // the note was for this hand-over; that the message may be passed on outlasts it
@@ -1152,7 +1149,7 @@ export class Switchboard {
    * nobody left, the sender is told nobody took it, with everyone's reasons.
    */
   async pass(chatId: string, messageId: string, reason: string, suggest?: string): Promise<string> {
-    if (!this.config.features.pass || !this.passer) throw new Error('passing is not switched on here')
+    if (!this.passer) throw new Error('passing is not switched on here')
     const row = this.store.get(messageId)
     if (!row || row.channelId !== chatId) throw new Error(`no message ${messageId} in that chat`)
     if (row.state !== 'delivered') return `message ${messageId} has no open outcome, so there is nothing to pass`
@@ -1192,7 +1189,7 @@ export class Switchboard {
   /** A message the router gave this agent, left without an outcome while the agent is not working on anything, is passed on. */
   private async passSilent(now: number): Promise<void> {
     const wait = this.config.timing.passAfterMs
-    if (!this.config.features.pass || !this.passer || wait <= 0) return
+    if (!this.passer || wait <= 0) return
     for (const row of this.store.open()) {
       if (!noteOf(row).given || now - (row.deliveredAt ?? now) < wait) continue
       if (this.session(now).state === 'working') continue

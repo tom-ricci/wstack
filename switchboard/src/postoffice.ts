@@ -236,7 +236,7 @@ export class Desk {
     await this.core.tick()
     this.tellOrders()
     this.ticker = setInterval(() => void this.core.tick().catch(e => this.log(`tick failed: ${e}`)), 1000)
-    if (this.manager && this.config.features.pass) this.handovers = pollHandovers(this.core, this.manager, () => this.transport.me().id, this.log)
+    if (this.manager) this.handovers = pollHandovers(this.core, this.manager, () => this.transport.me().id, this.log)
   }
 
   /** The agent's link came up or went down. */

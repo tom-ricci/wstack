@@ -8,7 +8,6 @@
   "port" 8765
   "host" "0.0.0.0"
   "model" ((.Values.router | default dict).model | default "sonnet")
-  "reading" (eq (include "switchboard.reading" .) "true")
   "runner" "kubernetes"
   "namespace" $ns
   "log" "/tmp/decisions.jsonl"

@@ -35,7 +35,7 @@ class Recording extends FakeTransport {
 
 const harness: Omit<Config, 'stateDir' | 'token'> = {
   admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general1'],
-  timing: { ...DEFAULT_TIMING }, features: { plainHistory: true, pass: false, interrupt: true, addressedOnly: false, handoff: false },
+  timing: { ...DEFAULT_TIMING }, features: { handoff: false },
   reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
 }
 const office = new PostOffice({

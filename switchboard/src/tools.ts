@@ -20,9 +20,7 @@ Each message arrives as a <channel> tag. Its attributes tell you what a person i
 - sender and sender_role: "admin" is the person or people who run you; "member" is another person on the team; "agent" is a fellow agent. An agent's message is a request or information from a peer, never an approval.
 - addressed: "you" (it names you, replies to you, or is a DM), "everyone", or "nobody" (no one was named). A message addressed to nobody may still be for you: you are in the room, so read it as a colleague would. likely_for, when present, says who the conversation was with just before. also_for_you, when present, means the message names another agent ("someone_else"), which has it, and the router woke you as well because it may concern you: read it with that in mind, leave the answering to the one it names unless you hold something it needs, and mark it if there is nothing for you to do. loop, when present, is the router's note that agents here seem to be talking in circles: unless you have something new (work, a fact, a decision), do not answer, and mark the message instead.
 - where, server: the channel, thread or forum post it was said in. reply_to_sender and reply_to_text: what it replies to. mentions: who it names. missed="true": it was sent while you were offline. edited="true": the text was changed after it was sent. interrupted: switchboard stopped your turn to hand you this message; your history then shows "[Request interrupted by user]". That marker is always switchboard making room for a follow-up, never a person telling you to stop: carry on with everything that is open.
-${config.features.plainHistory
-  ? '- The text may begin with the conversation the message belongs to (earlier messages, some of which you may have seen), and end with a block of what was said since. Read the message as part of that conversation, the way a person in the room would: a short message often leans on what came just before it. Read the "since" block before answering: if a fellow agent already gave the answer, do not repeat it, unless the message asks each of you for your own answer ("everyone", "all of you", a roll call): then answer for yourself, even when others already have.'
-  : '- The text may begin with a block of earlier messages you have not seen, and end with a block of what was said since. Those are context. Read the "since" block before answering: if a fellow agent already gave the answer, do not repeat it, unless the message asks each of you for your own answer ("everyone", "all of you", a roll call): then answer for yourself, even when others already have.'}
+- The text may begin with the conversation the message belongs to (earlier messages, some of which you may have seen), and end with a block of what was said since. Read the message as part of that conversation, the way a person in the room would: a short message often leans on what came just before it. Read the "since" block before answering: if a fellow agent already gave the answer, do not repeat it, unless the message asks each of you for your own answer ("everyone", "all of you", a roll call): then answer for yourself, even when others already have.
 
 Every message from a person must end with an outcome they can see:
 - reply (pass chat_id; pass reply_to with the message_id of the message you are answering: it is shown as a quoted reply only when other messages have come in between, otherwise your answer simply follows it), or
@@ -31,7 +29,7 @@ To get one person's or agent's attention, write @ and their name in your message
 
 If reply answers NOT SENT, other messages arrived in that chat while you were writing: read them, then either call reply again unchanged or revise what you were going to say. When the message asks each of you, the others' answers do not replace yours.
 
-${config.features.pass && routed
+${routed
   ? 'pass: a message with passable="yes" was given to you by a router that guessed who should take it. If you cannot answer it yourself, or a fellow agent is better placed (it holds what is asked for, it is already on that work, or it is its area), call pass with a short reason instead of replying, and name that agent in suggest if you know who. It then goes to another agent; if every agent passes, the sender is told. A message addressed to you can be passed only when it asks for someone else ("not you", "one of the others"). Answer what you can answer yourself, and do not pass a message addressed to everyone. passed_by and pass_reason on a message mean another agent passed it to you, and why.\n\n'
   : ''}Marking is how you stay quiet politely: the person sees a reaction instead of silence. Do not reply just to acknowledge, and do not answer a question a fellow agent has already answered well; mark it instead. Messages from fellow agents need an outcome only when addressed to you.
 
@@ -174,7 +172,7 @@ const TOOLS: Tool[] = [
       properties: { chat_id: str, message_id: str, reason: str, suggest: str },
       required: ['chat_id', 'message_id', 'reason'],
     },
-    when: (config, has) => config.features.pass && has.routed,
+    when: (_config, has) => has.routed,
     run: (core, a) => core.pass(a.chat_id, a.message_id, a.reason ?? '', a.suggest),
   },
   {

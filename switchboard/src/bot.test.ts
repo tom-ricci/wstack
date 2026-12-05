@@ -80,7 +80,7 @@ describe('the manager behind the bot', () => {
   test("an admin's fresh start asks the agent itself when it can be asked, else goes to the runner", async () => {
     const calls: string[] = []
     const asked: string[] = []
-    const m = createManager({ agents, port: 0, model: 'x', reading: false } as never, runner(calls), () => {}, {
+    const m = createManager({ agents, port: 0, model: 'x' } as never, runner(calls), () => {}, {
       askFresh: async (a, reason) => (asked.push(`${a.name}: ${reason}`), true),
     })
     expect(await m.fresh('ada', 'Sam asked')).toEqual({ action: 'started afresh' })
@@ -90,14 +90,14 @@ describe('the manager behind the bot', () => {
 
   test('a failed turn that a fresh start does not cure becomes a notice with buttons', async () => {
     const notices: unknown[] = []
-    const m = createManager({ agents, port: 0, model: 'x', reading: false } as never, runner([]), () => {}, { notice: n => void notices.push(n) })
+    const m = createManager({ agents, port: 0, model: 'x' } as never, runner([]), () => {}, { notice: n => void notices.push(n) })
     await m.report({ agent: '101', event: 'failed', error: 'tool crashed' })
     expect(notices).toEqual([{ agent: '101', name: 'Ada', text: "Ada's turn failed: tool crashed", actions: ['restart', 'fresh'] }])
   })
 
   test('stop and start one agent by name', async () => {
     const calls: string[] = []
-    const m = createManager({ agents, port: 0, model: 'x', reading: false } as never, runner(calls))
+    const m = createManager({ agents, port: 0, model: 'x' } as never, runner(calls))
     expect(await m.stop('Ada')).toEqual({ action: 'stopped' })
     expect(await m.start('Ada')).toEqual({ action: 'started' })
     expect(await m.stop('nobody')).toEqual({ action: 'unknown agent' })
