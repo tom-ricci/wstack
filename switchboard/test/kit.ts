@@ -6,14 +6,13 @@
  * does not change what people or agents see.
  *
  * A scenario is YAML (see test/scenarios/README.md). Of the harness, the kit uses only what
- * server.ts uses: the Switchboard constructor, the tools (callTool) and the router.
+ * host.ts uses: the Switchboard constructor, the tools (callTool) and the router.
  */
 
 import { callTool } from '../src/tools.ts'
 import type { Features, Timing } from '../src/config.ts'
 import { Switchboard, type Passer, type Selector } from '../src/core.ts'
 import { FakeServer, FakeTransport, testConfig } from '../src/fake.ts'
-import type { Probe } from '../src/probe.ts'
 import { createRouter, type RouterConfig } from '../src/router.ts'
 import { channelTag } from '../src/session-host.ts'
 import { Store } from '../src/store.ts'
@@ -56,7 +55,7 @@ export type Scenario = {
  */
 export type Step = Record<string, unknown>
 
-type Agent = { id: string; name: string; core: Switchboard; store: Store; transport: FakeTransport; probe: Probe; up: boolean }
+type Agent = { id: string; name: string; core: Switchboard; store: Store; transport: FakeTransport; up: boolean }
 
 const START = Date.UTC(2026, 0, 5, 9, 0, 0)
 
@@ -209,7 +208,15 @@ export async function run(scenario: Scenario): Promise<string> {
       router: router ? 'scenario' : undefined,
     })
     const transport = new FakeTransport(server, server.users.get(id)!)
-    const agent: Agent = { id, name: def.name, core: null as unknown as Switchboard, store, transport, probe: { status: 'idle' }, up: false }
+    // the session host reports the session: idle until a scenario says otherwise. Its word stands
+    // over the harness's own guess that a delivery or a tool call means work (hook: false)
+    if (!guarded.has(store)) {
+      guarded.add(store)
+      const setFact = store.setFact.bind(store)
+      store.setFact = (key, value) => (key === 'session' && value.includes('"hook":false') ? undefined : setFact(key, value))
+    }
+    if (store.getFact('session') === null) setSession(store, 'idle', clock.now())
+    const agent: Agent = { id, name: def.name, core: null as unknown as Switchboard, store, transport, up: false }
     agent.core = new Switchboard({
       config,
       store,
@@ -219,13 +226,14 @@ export async function run(scenario: Scenario): Promise<string> {
       passer,
       interrupter: async () => {
         handed.push(`${stamp()} ${def.name}'s turn is interrupted (Escape) to make room for a follow-up`)
-        // Escape ends the turn: Claude Code says idle from then on
-        agent.probe = { status: 'idle' }
+        // the interrupt ends the turn: the host records the session idle from then on
+        setSession(store, 'idle', clock.now())
         inFlight++
         setTimeout(() => inFlight--, 1500)
       },
-      probe: async () => agent.probe,
-      emit: n => handed.push(`${stamp()} → ${def.name} is handed:\n${indent(readable(channelTag('discord', n.meta, n.content)))}`),
+      emit: n => {
+        handed.push(`${stamp()} → ${def.name} is handed:\n${indent(readable(channelTag('discord', n.meta, n.content)))}`)
+      },
       permissionAnswer: (requestId, allow) => handed.push(`${stamp()} → ${def.name}'s permission ${requestId}: ${allow ? 'allowed' : 'denied'}`),
     })
     return agent
@@ -347,7 +355,10 @@ export async function run(scenario: Scenario): Promise<string> {
         else answers.push({ wake: (value.agents as string[]).map(String), loop: value.loop })
         break
       case 'state':
-        for (const [name, status] of Object.entries(value as Record<string, Probe['status']>)) byName(name).probe = { status }
+        // what the session host records as the CLI reports it: working or idle
+        for (const [name, state] of Object.entries(value as Record<string, 'working' | 'idle'>)) {
+          setSession(byName(name).store, state, clock.now())
+        }
         break
       case 'stop': {
         const a = byName(value)
@@ -392,4 +403,12 @@ function indent(text: string): string {
     .split('\n')
     .map(line => `    ${line}`)
     .join('\n')
+}
+
+/** The session's state in the record, as the session host writes it (session-host.ts). */
+const guarded = new WeakSet<Store>()
+
+function setSession(store: Store, state: 'working' | 'idle', at: number): void {
+  store.setFact('hook_seen', String(at))
+  store.setFact('session', JSON.stringify({ state, at, hook: true }))
 }

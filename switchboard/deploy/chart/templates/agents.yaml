@@ -60,11 +60,6 @@ spec:
               value: /config/CLAUDE.md
             - name: IS_SANDBOX
               value: "1"
-            {{- if not (has ($values.mode | default "sdk") (list "tmux" "tui")) }}
-            # headless sessions hosted through the Agent SDK, unless the team asks for tmux
-            - name: SWITCHBOARD_MODE
-              value: sdk
-            {{- end }}
             {{- with $agent.remoteControl }}
             - name: SWITCHBOARD_REMOTE_CONTROL
               value: {{ . | quote }}

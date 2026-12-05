@@ -14,7 +14,6 @@ import { join } from 'path'
 import { Classifier, ROUTER_WAIT_MS } from './classify.ts'
 import { checkSendable, type Config } from './config.ts'
 import { downloaded } from './download.ts'
-import type { Probe } from './probe.ts'
 import type { SelectRequest } from './router.ts'
 import { attr, bodyText, clock, contextLine, deliveryText, excerpt, MESSAGE_LIMIT, neutral, place, roleWord } from './format.ts'
 import { compose } from './tables.ts'
@@ -59,9 +58,8 @@ const CLOSED_CUT_TAGS = ["won't fix", 'wont fix', 'fixed']
 
 /**
  * `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing.
- * `waiting`: Claude Code is stopped at its terminal, waiting for an answer there.
  */
-export type Session = { state: 'working' | 'idle' | 'failed' | 'waiting'; at: number; hook: boolean; error?: string; waitingFor?: string }
+export type Session = { state: 'working' | 'idle' | 'failed'; at: number; hook: boolean; error?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
 export type Selector = (request: SelectRequest) => Promise<{ wake: string[]; reading?: string; loop?: string; attachments?: string } | null>
@@ -89,8 +87,6 @@ export type CoreOptions = {
    * handed over (see `holding`).
    */
   hold?: () => string | null
-  /** Asks Claude Code what state the session is in (see probe.ts). Without it, state is worked out from hooks and silence. */
-  probe?: () => Promise<Probe | null>
   /** Tells the manager, if there is one, what has happened to this session. */
   report?: (event: 'failed', error?: string) => void
   /** Previews of a message's files, for one the router did not read (it names this agent, a DM). */
@@ -132,10 +128,6 @@ export class Switchboard {
   private inFlight = new Map<string, Promise<void>>()
   /** Last pieces that stand for a piece said to this agent. */
   private toMe = new Set<string>()
-  private probe: (() => Promise<Probe | null>) | null
-  /** What Claude Code last said about the session, when, and since when it has been waiting. */
-  private probed: { value: Probe; at: number; waitingSince: number } | null = null
-  private probing = false
   private report: CoreOptions['report'] | null
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
@@ -173,7 +165,6 @@ export class Switchboard {
     this.interrupter = options.interrupter ?? null
     this.hold = options.hold ?? null
     this.previewer = options.previewer ?? null
-    this.probe = options.probe ?? null
     this.report = options.report ?? null
     this.who = new Classifier(this.config, this.store, this.transport, this.now, this.log)
   }
@@ -731,7 +722,6 @@ export class Switchboard {
       if (!current || current.state !== 'queued') continue
       await this.deliver(current)
     }
-    await this.refreshProbe(now)
     await this.reportFailure(now)
     await this.reportStuck(now)
     this.remind(now)
@@ -878,25 +868,6 @@ export class Switchboard {
     }
   }
 
-  /** Asks Claude Code for the session's state every few seconds; the answer is trusted while fresh. */
-  private async refreshProbe(now: number): Promise<void> {
-    if (!this.probe || this.probing || (this.probed && now - this.probed.at < 8000)) return
-    this.probing = true
-    try {
-      const value = await this.probe()
-      if (value) {
-        const was = this.probed?.value.status === 'waiting' ? this.probed.waitingSince : 0
-        this.probed = { value, at: now, waitingSince: value.status === 'waiting' ? was || now : 0 }
-      }
-    } finally {
-      this.probing = false
-    }
-  }
-
-  private freshProbe(now: number): Probe | null {
-    return this.probed && now - this.probed.at < 45_000 ? this.probed.value : null
-  }
-
   /** The last sign that the session is doing anything: a hook, a tool call, or something handed to it. */
   private lastSign(): number {
     const known = this.readSession()
@@ -906,8 +877,6 @@ export class Switchboard {
   /** How long a session that should be working has shown no activity, or 0 when that is not the case. */
   quietFor(now: number): number {
     const wait = this.config.timing.quietMs
-    // Claude Code's own word on the session is better than inferring from silence
-    if (this.freshProbe(now)) return 0
     if (wait <= 0 || this.store.getFact('hook_seen') === null) return 0
     const known = this.readSession()
     if (known?.state !== 'working') return 0
@@ -916,41 +885,18 @@ export class Switchboard {
   }
 
   /**
-   * Tells people when the agent may be stuck, in the two ways that no end-of-turn hook reports:
-   * Claude Code waiting at its terminal for an answer nobody is there to give, and a session that
-   * was handed something and has shown no activity since. Each is said once.
+   * Tells people when the agent may be stuck: a session that was handed something and has shown no
+   * activity since. It is said once.
    */
   private async reportStuck(now: number): Promise<void> {
     const raw = this.store.getFact('last_delivery')
     if (!raw) return
     const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
-    let text: string | null = null
-    let key = ''
-
-    const probe = this.freshProbe(now)
-    const attention = this.store.getFact('attention')
-    if (probe?.status === 'waiting' && this.probed && now - this.probed.waitingSince > 20_000) {
-      key = `waiting:${this.probed.waitingSince}`
-      let detail = ''
-      if (attention) {
-        const note = JSON.parse(attention) as { at: number; message: string }
-        if (note.at >= this.probed.waitingSince - 30_000) detail = `: "${excerpt(note.message, 200)}"`
-      }
-      text = `(automatic) I am stopped at my own terminal (${probe.waitingFor ?? 'waiting for input'})${detail}. I cannot continue until someone answers it there.`
-    } else if (!probe && attention) {
-      const note = JSON.parse(attention) as { at: number; message: string }
-      // only while it is still waiting: any activity after the notice means it was answered
-      if (note.at >= this.lastSign() - 1000 && now - note.at > 20_000 && now - note.at < 6 * 60 * 60_000) {
-        key = `attention:${note.at}`
-        text = `(automatic) I am stopped at my own terminal, waiting for an answer there: "${excerpt(note.message, 200)}". I cannot continue until someone answers it.`
-      }
-    }
     const quiet = this.quietFor(now)
-    if (!text && quiet > 0) {
-      key = `quiet:${this.lastSign()}`
-      text = `(automatic) I was handed a message ${Math.round(quiet / 60_000)} minutes ago and have shown no activity since. I may be stuck at a prompt in my own terminal, or my turn may have ended without my answering. Someone may need to look at my session.`
-    }
-    if (!text || this.store.getFact('stuck_reported') === key) return
+    if (quiet === 0) return
+    const key = `quiet:${this.lastSign()}`
+    const text = `(automatic) I was handed a message ${Math.round(quiet / 60_000)} minutes ago and have shown no activity since. My turn may have ended without my answering. Someone may need to look at my session.`
+    if (this.store.getFact('stuck_reported') === key) return
     this.store.setFact('stuck_reported', key)
     try {
       const row = this.store.get(last.messageId)
@@ -1014,9 +960,8 @@ export class Switchboard {
   private remind(now: number): void {
     const session = this.session(now)
     // a session that has gone quiet may have ended its turn unannounced: a reminder then wakes it
-    // never while it is stopped on a failure or at its terminal: a reminder would only set off
-    // the same failure again, or queue behind a dialog nobody is answering
-    if (session.state === 'failed' || session.state === 'waiting') return
+    // never while it is stopped on a failure: a reminder would only set off the same failure again
+    if (session.state === 'failed') return
     if (session.state !== 'idle' && this.quietFor(now) === 0) return
     for (const row of this.store.open()) {
       if (!isPerson(row.kind)) continue
@@ -1061,14 +1006,6 @@ export class Switchboard {
   session(now: number): Session {
     const hookSeen = this.store.getFact('hook_seen') !== null
     const known = this.readSession()
-    const probe = this.freshProbe(now)
-    if (probe) {
-      const at = known?.at ?? this.lastActivity
-      if (probe.status === 'waiting') return { state: 'waiting', at, hook: true, waitingFor: probe.waitingFor }
-      if (probe.status === 'busy') return { state: 'working', at, hook: true }
-      // idle. a turn that ended in an error stays "failed" until the next one starts
-      return known?.state === 'failed' ? known : { state: 'idle', at, hook: true }
-    }
     if (known && hookSeen) {
       const stale = known.state === 'working' && now - Math.max(known.at, this.lastActivity) > STALE_WORK_MS
       return stale ? { state: 'idle', at: known.at, hook: true } : known
@@ -1128,7 +1065,6 @@ export class Switchboard {
     let presence: Presence
     const quiet = this.quietFor(now)
     if (session.state === 'failed') presence = { status: 'idle', text: 'Stopped: last turn failed' }
-    else if (session.state === 'waiting') presence = { status: 'idle', text: `Stopped at its terminal: ${session.waitingFor ?? 'waiting for input'}` }
     else if (quiet > 0) presence = { status: 'idle', text: `No sign of life for ${Math.round(quiet / 60_000)} min` }
     else if (session.state === 'working') presence = { status: 'dnd', text: waiting > 1 ? `Working · ${waiting} messages open` : 'Working' }
     else if (waiting > 0) presence = { status: 'idle', text: `${waiting} message${waiting === 1 ? '' : 's'} open` }
@@ -1268,16 +1204,6 @@ export class Switchboard {
       this.log(`interrupt failed: ${e}`)
       return false
     }
-    if (!this.probe) return true
-    for (let i = 0; i < 12; i++) {
-      await pause(500)
-      const state = await this.probe().catch(() => null)
-      if (state && state.status !== 'busy') {
-        this.probed = null // what the session was doing before no longer holds
-        return true
-      }
-    }
-    this.log('the session still reports busy after the interrupt; handing the follow-up over anyway')
     return true
   }
 

@@ -1,11 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Switchboard as the host of a headless Claude Code session (the Agent SDK, which runs the CLI in
- * stream-json mode). The other way to run is server.ts, a channel inside an interactive Claude
- * Code in tmux.
+ * stream-json mode).
  *
- * Here the harness owns the session's input and reads its output, so what server.ts has to guess
- * is known: each message handed over has a uuid, and the CLI reports when it is queued, started,
+ * The harness owns the session's input and reads its output, so the session's state is known: each message handed over has a uuid, and the CLI reports when it is queued, started,
  * completed or cancelled; a turn ends with a result. A follow-up that should stop the turn is sent
  * after interrupt(), which stops exactly what was running at that moment: a message enqueued after
  * it is never stopped by it. See session-host.ts for the session side.
@@ -17,7 +15,7 @@
  *   its tool calls, and it keeps only the session (see `linked` below).
  *
  * Programs on the same machine (watchers, start scripts) reach the session through a local
- * socket, with say.ts, where an interactive session would have keys typed into its terminal.
+ * socket, with say.ts.
  */
 
 import { query, type Query } from '@anthropic-ai/claude-agent-sdk'

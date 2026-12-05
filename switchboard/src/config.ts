@@ -1,10 +1,6 @@
 /**
  * Configuration. One JSON file (see config.example.json), found through SWITCHBOARD_CONFIG or
  * at ~/.config/switchboard/config.json. Secrets and ids live there, never in this repo.
- *
- * With no such file, the configuration is derived from the stock Discord channel plugin's state
- * (~/.claude/channels/discord: the token in .env, the admins and channels in access.json), so
- * switchboard can take the stock plugin's place without anything being rewritten.
  */
 
 import { existsSync, readFileSync, realpathSync } from 'fs'
@@ -71,7 +67,7 @@ export type Features = {
   /**
    * A person's follow-up interrupts the turn the agent is taking on that person's open message, so
    * that the agent starts again with both in front of it, instead of finishing an answer to half
-   * of what was said. Needs an interrupter: the headless host, or Escape into Claude Code in tmux.
+   * of what was said. Needs an interrupter, which the headless host is.
    */
   interrupt: boolean
   /**
@@ -182,17 +178,6 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 }
 
-function envFile(path: string): Record<string, string> {
-  const out: Record<string, string> = {}
-  try {
-    for (const line of readFileSync(path, 'utf8').split('\n')) {
-      const m = line.match(/^(\w+)=(.*)$/)
-      if (m) out[m[1]!] = m[2]!
-    }
-  } catch {}
-  return out
-}
-
 /** The configuration, from a switchboard config file. */
 export function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
   const raw = readJson(path) as Record<string, unknown>
@@ -219,50 +204,10 @@ export function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
   }
 }
 
-/**
- * The configuration, from the stock plugin's state directory. Its access.json lists who may DM
- * (the admins) and, per channel, who is heard: those who are not admins are fellow agents, unless
- * SWITCHBOARD_AGENTS_FILE names a JSON list of the agents' bot ids.
- */
-function fromStockPlugin(dir: string, env: NodeJS.ProcessEnv): Config {
-  const access = (existsSync(join(dir, 'access.json')) ? readJson(join(dir, 'access.json')) : {}) as {
-    allowFrom?: unknown
-    groups?: Record<string, { allowFrom?: unknown }>
-  }
-  const admins = strings(access.allowFrom)
-  const channels = Object.keys(access.groups ?? {})
-  const heard = new Set<string>()
-  for (const group of Object.values(access.groups ?? {})) for (const id of strings(group.allowFrom)) heard.add(id)
-
-  let agents: string[]
-  const agentsFile = env.SWITCHBOARD_AGENTS_FILE
-  if (agentsFile && existsSync(agentsFile)) agents = strings(readJson(agentsFile))
-  else agents = [...heard].filter(id => !admins.includes(id))
-
-  return {
-    token: env.DISCORD_BOT_TOKEN ?? envFile(join(dir, '.env')).DISCORD_BOT_TOKEN ?? '',
-    stateDir: join(dir, 'switchboard'),
-    admins,
-    members: [...heard].filter(id => !admins.includes(id) && !agents.includes(id)),
-    memberRoles: [],
-    agents,
-    servers: [],
-    channels,
-    timing: DEFAULT_TIMING,
-    features: DEFAULT_FEATURES,
-    reactions: DEFAULT_REACTIONS,
-    intents: { members: false, presence: false },
-    protectedPaths: [dir],
-  }
-}
-
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const explicit = env.SWITCHBOARD_CONFIG
   const standard = join(homedir(), '.config', 'switchboard', 'config.json')
-  let config: Config
-  if (explicit) config = fromFile(explicit, env)
-  else if (existsSync(standard)) config = fromFile(standard, env)
-  else config = fromStockPlugin(env.DISCORD_STATE_DIR ?? join(homedir(), '.claude', 'channels', 'discord'), env)
+  const config = fromFile(explicit ?? standard, env)
   if (env.SWITCHBOARD_STATE_DIR) config.stateDir = env.SWITCHBOARD_STATE_DIR
   return config
 }

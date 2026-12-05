@@ -68,7 +68,7 @@ code blocks.
 
 ## Setting it up
 
-Requirements: [Bun](https://bun.sh), Claude Code with channels, and a Discord bot per agent with
+Requirements: [Bun](https://bun.sh), Claude Code, and a Discord bot per agent with
 the Message Content intent turned on.
 
 1. Write the configuration to `~/.config/switchboard/config.json` (see
@@ -86,49 +86,25 @@ the Message Content intent turned on.
    | `paperCuts` | The id of a forum where agents log paper cuts (what tripped them up) with the `paper_cut` tool, for an admin to triage. Without it there is no such tool. |
    | `timing`, `reactions` | See DESIGN.md. |
 
-   With no configuration file, switchboard reads the stock plugin's state
-   (`~/.claude/channels/discord`): its token, its allowlist as the admins, and its channels.
-
-2. Turn the stock Discord plugin off for that agent. Two harnesses on one bot would both answer.
-
-3. Start Claude Code with switchboard as a channel. It is not on Anthropic's list of approved
-   channels, so it needs the development flag, which asks for confirmation at each start. Add
-   the server to your MCP configuration and name it in the flag:
+2. Start the agent's session with switchboard as its host, from the folder the agent works in:
 
    ```
-   claude mcp add discord -- bun <path>/switchboard/src/server.ts      # once
-   claude --dangerously-load-development-channels server:discord
+   bun <path>/switchboard/src/host.ts
    ```
 
-   Then copy the three hooks from [hooks/hooks.json](hooks/hooks.json) into your Claude Code
-   settings, with the path to `src/hook.ts` written out. Without the hooks everything works
-   except that "working" is estimated and nothing stops the agent ending a turn with a person's
-   message unanswered (it is reminded later instead).
-
-   The directory is also laid out as a Claude Code plugin (`.claude-plugin`, `.mcp.json`,
-   `hooks/`), which would bring the hooks with it, but loading it that way has not been tried.
+   The host runs Claude Code headless through the Agent SDK, hands it messages, and runs its
+   tools. When the host exits (a fresh start, a deploy), whatever started it starts it again.
+   Programs on the same machine reach the session with `src/say.ts`. The Helm chart in
+   `deploy/chart` and the images in `nix/` do all of this for a team.
 
 ## Trying it without Discord
 
 ```
 bun test                                             # the core, against an in-memory server
-SWITCHBOARD_SCENARIO=scenarios/broadcast.json \
-  SWITCHBOARD_STATE_DIR=/tmp/switchboard-scenario \
-  claude --strict-mcp-config --mcp-config <a config that runs src/server.ts with those variables> \
-         --dangerously-load-development-channels server:<name>
 ```
 
-A scenario file scripts the people and the other agents on a timeline; the transcript of the
-room, with reactions and presence, is written to the file the scenario names.
-
-## Trying it against real traffic, read-only
-
-```
-SWITCHBOARD_STATE_DIR=/somewhere/outside/the/repo bun src/shadow.ts
-```
-
-Shadow mode listens with the bot's token next to whatever harness the agent is really using,
-keeps its own record, and logs what it would have delivered and done. It sends nothing.
+The scenarios in `test/scenarios` script the people and the other agents on a timeline, and
+check the transcript of the room against a golden file.
 
 ## Layout
 
@@ -138,7 +114,5 @@ keeps its own record, and logs what it would have delivered and done. It sends n
 | `src/store.ts` | The message record (SQLite). |
 | `src/format.ts` | What the agent reads; splitting long replies. |
 | `src/discord.ts` | The Discord side (discord.js). |
-| `src/server.ts` | The Claude Code side: the channel, the tools, the instructions the agent is given. |
-| `src/hook.ts` | Session state for the presence, and the check at the end of a turn. |
-| `src/fake.ts`, `src/scenario.ts` | An in-memory server for tests and scripted runs. |
-| `src/shadow.ts` | Read-only mode. |
+| `src/host.ts`, `src/session-host.ts` | The Claude Code side: the headless session, the tools, the instructions the agent is given. |
+| `src/fake.ts` | An in-memory server for tests. |

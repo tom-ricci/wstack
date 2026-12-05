@@ -3,7 +3,7 @@ agents: [Ada]
 people: { Sam: admin }
 steps:
   - post: { by: Sam, in: general, text: "@Ada refactor the parser" }
-  - state: { Ada: busy }
+  - state: { Ada: working }
   - wait: 10
   - post: { by: Sam, in: general, text: "@Ada wait, keep the old API" }
   - wait: 5

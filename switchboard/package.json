@@ -4,8 +4,6 @@
   "type": "module",
   "description": "A Discord harness for groups of Claude Code agents: nothing lost, full context, visible outcomes. See DESIGN.md.",
   "scripts": {
-    "start": "bun install --no-summary && bun src/server.ts",
-    "shadow": "bun src/shadow.ts",
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit",
     "build:sb": "bun build src/sb/bin.ts --target=node --outfile=dist/sb.mjs"

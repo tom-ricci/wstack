@@ -3,7 +3,6 @@ import { DEFAULT_FEATURES, DEFAULT_TIMING, type Config, type Features, type Timi
 import { instructions, toolList } from './tools.ts'
 import { Switchboard, type Passer, type Selector } from './core.ts'
 import { createManager, curedByFreshStart, mayRestart, type ManagedAgent, type Runner } from './manager.ts'
-import { pick, type Probe } from './probe.ts'
 import { createRouter, parse, type RouterConfig } from './router.ts'
 import { FakeServer, FakeTransport, testConfig } from './fake.ts'
 import { chunk } from './format.ts'
@@ -22,7 +21,7 @@ type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTrans
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
 type Extra = { hold?: (id: string) => string | null; config?: Partial<Config>; features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
 
-function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, probe?: () => Promise<Probe | null>, extra: Extra = {}) {
+function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, extra: Extra = {}) {
   let time = 1_700_000_000_000
   const clock = { now: () => time, advance: (ms: number) => (time += ms) }
   const server = new FakeServer(clock.now)
@@ -49,7 +48,6 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, p
       passer: extra.passer?.(id),
       interrupter: extra.interrupter?.(id),
       hold: () => extra.hold?.(id) ?? null,
-      probe,
       permissionAnswer: (requestId, allow) => permissions.push([requestId, allow]),
     })
     return { id, core, store, transport, got, permissions }
@@ -294,7 +292,7 @@ describe('webhooks', () => {
 describe('members by role', () => {
   const ROLE = { server: 's1', role: 'crew' }
   function setup(extra: Extra = {}) {
-    const w = world(['agentA'], undefined, undefined, { ...extra, config: { memberRoles: [ROLE], ...extra.config } })
+    const w = world(['agentA'], undefined, { ...extra, config: { memberRoles: [ROLE], ...extra.config } })
     w.server.addUser('newcomer', 'Jo')
     w.server.addUser('bot9', 'SomeBot', true)
     const give = (user: string, server: string, roles: string[]) => {
@@ -466,7 +464,7 @@ describe('outcomes', () => {
 
   test('parked for a deploy, messages wait with 💤, and the session after the restart gets them', async () => {
     let parked = false
-    const w = world(['agentA'], undefined, undefined, { hold: () => (parked ? 'Parked for a deploy: back soon' : null) })
+    const w = world(['agentA'], undefined, { hold: () => (parked ? 'Parked for a deploy: back soon' : null) })
     await w.start()
     let a = w.agents.agentA!
     parked = true
@@ -612,7 +610,7 @@ describe('restarts', () => {
     const selector: Selector = async () => ({ wake: ['agentA'], reading: 'asks who can look at the build' })
     let parked = false
     const hold = (id: string) => (parked && id === 'agentA' ? 'Parked for a deploy: back soon' : null)
-    const w = world(['agentA', 'agentB'], selector, undefined, { hold, features: { pass: true }, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
+    const w = world(['agentA', 'agentB'], selector, { hold, features: { pass: true }, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
     await w.start()
     let a = w.agents.agentA!
     // parked, as for a deploy: the router still says whom a message is for, but nothing is handed over
@@ -1229,61 +1227,10 @@ describe('a session that goes quiet', () => {
     await w.tick()
     expect(w.server.messages.length).toBe(count)
   })
-
-  test('Claude Code waiting at its terminal is passed on', async () => {
-    const w = world(['agentA'])
-    await w.start()
-    const a = w.agents.agentA!
-    a.store.setFact('hook_seen', '1')
-    w.server.post(ADMIN, GENERAL, '<@agentA> do the thing')
-    await w.settle()
-    w.clock.advance(2000)
-    a.store.setFact('attention', JSON.stringify({ at: w.clock.now(), message: 'Claude needs your input: Model switch' }))
-    w.clock.advance(30_000)
-    await w.tick()
-    expect(w.server.messages[w.server.messages.length - 1]!.content).toContain('waiting for an answer there: "Claude needs your input: Model switch"')
-  })
-})
-
-describe('asking Claude Code what the session is doing', () => {
-  test('a session stopped at a dialog is reported with what it waits for, once, and the status says so', async () => {
-    let state: Probe = { status: 'idle' }
-    const w = world(['agentA'], undefined, async () => state)
-    await w.start()
-    const asked = w.server.post(ADMIN, GENERAL, '<@agentA> do the risky thing')
-    await w.settle()
-    state = { status: 'waiting', waitingFor: 'dialog open' }
-    w.clock.advance(10_000)
-    await w.tick()
-    expect(w.server.reactionsOf('agentA', asked.id)).not.toContain('⚠️')
-    w.clock.advance(30_000)
-    await w.tick()
-    expect(w.server.reactionsOf('agentA', asked.id)).toContain('⚠️')
-    expect(w.server.messages[w.server.messages.length - 1]!.content).toContain('stopped at my own terminal (dialog open)')
-    expect(w.server.presences.get('agentA')).toEqual({ status: 'idle', text: 'Stopped at its terminal: dialog open' })
-    const count = w.server.messages.length
-    w.clock.advance(120_000)
-    await w.tick()
-    expect(w.server.messages.length).toBe(count)
-    // answered: it works again, and the status follows
-    state = { status: 'busy' }
-    w.clock.advance(30_000)
-    await w.tick()
-    expect(w.server.presences.get('agentA')!.text).toBe('Working')
-  })
-
-  test('this agent\'s session is the one that started this process', () => {
-    const listed = [
-      { pid: 10, status: 'busy' },
-      { pid: 20, status: 'waiting', waitingFor: 'dialog open' },
-    ]
-    expect(pick(listed, [33, 20, 1])).toEqual({ status: 'waiting', waitingFor: 'dialog open' })
-    expect(pick(listed, [33, 44])).toBeNull()
-  })
 })
 
 describe('the manager', () => {
-  const agent: ManagedAgent = { id: 'agentA', name: 'Ada', session: 'a', start: 'start', startFresh: 'fresh' }
+  const agent: ManagedAgent = { id: 'agentA', name: 'Ada' }
   const runner = (started: [string, boolean][]): Runner => ({
     running: async () => true,
     start: async (a, fresh) => {
@@ -1408,7 +1355,7 @@ describe('a message sent in pieces', () => {
       seen.push(text)
       return text.includes('Everyone') ? '{"wake": ["agentA", "agentB", "agentC"]}' : '{"wake": ["agentA"]}'
     }, 0)
-    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), undefined, { timing: { burstMs: 5000 }, features: { plainHistory: true } })
+    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { timing: { burstMs: 5000 }, features: { plainHistory: true } })
     await w.start()
     w.server.post(ADMIN, GENERAL, 'say your favourite colour')
     await w.settle()
@@ -1447,7 +1394,7 @@ describe('a message sent in pieces', () => {
   test('a piece that names the agent makes the whole of it the agent\'s, without asking the router', async () => {
     let asked = 0
     const router = createRouter(config, async () => (asked++, '{"wake": ["agentC"]}'), 0)
-    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), undefined, { timing: { burstMs: 5000 } })
+    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { timing: { burstMs: 5000 } })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentB> quick one')
     await w.settle()
@@ -1464,7 +1411,7 @@ describe('a message sent in pieces', () => {
   })
 
   test('different senders are not joined, and with no wait set nothing waits', async () => {
-    const w = world(undefined, undefined, undefined, { timing: { burstMs: 5000 } })
+    const w = world(undefined, undefined, { timing: { burstMs: 5000 } })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentA> one')
     await w.settle()
@@ -1486,7 +1433,7 @@ describe('interrupting a turn for a follow-up', () => {
     const stops: string[] = []
     const handedAtStop: number[] = []
     let a: { got: unknown[] } | undefined
-    const w = world(['agentA'], undefined, undefined, {
+    const w = world(['agentA'], undefined, {
       features: { interrupt: true },
       interrupter: id => async () => {
         stops.push(id)
@@ -1527,7 +1474,7 @@ describe('interrupting a turn for a follow-up', () => {
   test('an edit to a message the agent is still working on stops the turn before the edit goes in', async () => {
     const order: string[] = []
     let a: { got: unknown[] } | undefined
-    const w = world(['agentA'], undefined, undefined, {
+    const w = world(['agentA'], undefined, {
       features: { interrupt: true },
       interrupter: () => async () => void order.push(`stop with ${a!.got.length} handed over`),
     })
@@ -1549,7 +1496,7 @@ describe('interrupting a turn for a follow-up', () => {
 
   test('without the switch nothing is interrupted', async () => {
     const stops: string[] = []
-    const w = world(['agentA'], undefined, undefined, { interrupter: id => async () => void stops.push(id) })
+    const w = world(['agentA'], undefined, { interrupter: id => async () => void stops.push(id) })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentA> hey')
     await w.settle()
@@ -1562,7 +1509,7 @@ describe('interrupting a turn for a follow-up', () => {
 
 describe('plain history', () => {
   test('a delivery shows the recent conversation, already seen or not, without the context-only label', async () => {
-    const w = world(undefined, undefined, undefined, { features: { plainHistory: true } })
+    const w = world(undefined, undefined, { features: { plainHistory: true } })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentA> name a colour')
     await w.settle()
@@ -1578,7 +1525,7 @@ describe('plain history', () => {
   })
 
   test('older than the window is left out', async () => {
-    const w = world(undefined, undefined, undefined, { features: { plainHistory: true } })
+    const w = world(undefined, undefined, { features: { plainHistory: true } })
     await w.start()
     w.server.post(ADMIN, GENERAL, '<@agentA> long ago')
     await w.settle()
@@ -1603,7 +1550,7 @@ describe('passing a message on', () => {
       for (const id of Object.keys(w.agents)) for (const h of router.handovers(id)) await w.agents[id]!.core.onHandover(h.message, h.from, h.reason)
       return result
     }
-    w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), undefined, { features: { pass: true }, timing, passer })
+    w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { features: { pass: true }, timing, passer })
     return { w, router }
   }
 
@@ -1811,7 +1758,7 @@ test('a new team gets the setup that tested best: plain history, passing and int
 })
 
 test('addressedOnly: in a team of plugin agents, a message that names nobody stays context; a mention and "everyone" arrive', async () => {
-  const w = world(['agentA'], undefined, undefined, { features: { addressedOnly: true } })
+  const w = world(['agentA'], undefined, { features: { addressedOnly: true } })
   await w.start()
   w.server.post(ADMIN, GENERAL, 'anyone around?')
   await w.settle()
@@ -1834,7 +1781,7 @@ describe('paper cuts', () => {
   const CUTS = 'cuts'
   const cut = { title: 'gh cannot push to forks', what: 'git push to my fork is refused', howOften: 'every PR', cost: 'ten minutes and a workaround' }
   function setup() {
-    const w = world(['agentA', 'agentB'], undefined, undefined, { config: { paperCuts: CUTS } })
+    const w = world(['agentA', 'agentB'], undefined, { config: { paperCuts: CUTS } })
     w.server.addChannel({ id: CUTS, kind: 'forum', name: 'paper-cuts', serverId: 's1', serverName: 'Workshop', tags: ['tools', 'fix', "won't fix"] })
     const posts = () => [...w.server.channels.values()].filter(c => c.kind === 'forum_post' && c.parentId === CUTS)
     const said = (chat: string) => w.server.messages.filter(m => m.channelId === chat).map(m => m.content)

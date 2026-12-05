@@ -12,10 +12,10 @@
  *   A refused message stays in a session's history and every later turn is refused with it, so
  *   only a new session recovers; the agent's message record is kept, its conversation is not.
  *
- * How an agent is started and stopped is behind a small Runner, so the tmux sessions used today
- * can be exchanged for containers without touching the rest.
+ * How an agent is started and stopped is behind a small Runner: each agent restarting itself, or
+ * pods in Kubernetes.
  *
- *   SWITCHBOARD_MANAGER_CONFIG=/path/manager.json bun src/manager.ts [--start-all]
+ *   SWITCHBOARD_MANAGER_CONFIG=/path/manager.json bun src/manager.ts
  */
 
 import { appendFileSync, chmodSync, readFileSync, rmSync } from 'fs'
@@ -30,20 +30,14 @@ import { MAX_WAIT_SECONDS } from './sb/protocol.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from './router.ts'
 
 export type ManagedAgent = RouterAgent & {
-  /** The tmux session the agent runs in. */
-  session?: string
-  /** The shell command that starts the agent picking up its last conversation. */
-  start?: string
-  /** The shell command that starts it with a new conversation. */
-  startFresh?: string
   /** In Kubernetes: the agent's pod, and the StatefulSet that keeps it running. */
   pod?: string
   statefulSet?: string
 }
 
 export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
-  /** How agents are started and restarted: 'tmux' (sessions on this machine) or 'self' (each restarts itself). */
-  runner?: 'tmux' | 'self' | 'kubernetes'
+  /** How agents are started and restarted: 'self' (each restarts itself, the default) or 'kubernetes'. */
+  runner?: 'self' | 'kubernetes'
   /** The Kubernetes namespace the team lives in, for the kubernetes runner. */
   namespace?: string
   /** The address to listen on. 127.0.0.1 unless agents reach the manager over a network of their own. */
@@ -119,47 +113,12 @@ type Prepare = {
 /** An order a prepare older than this is dropped: a deploy that never released is long over. */
 const PREPARE_TTL_MS = 2 * 60 * 60_000
 
-/** Starts and stops agent sessions. Today in tmux; a container runtime would be another of these. */
+/** Starts and stops agent sessions. */
 export interface Runner {
   running(agent: ManagedAgent): Promise<boolean>
   start(agent: ManagedAgent, fresh: boolean, reason?: string): Promise<void>
   /** Stops an agent until someone starts it again: the stop switch. Not every runner can. */
   stop?(agent: ManagedAgent): Promise<void>
-}
-
-async function sh(...argv: string[]): Promise<{ code: number; out: string }> {
-  const proc = Bun.spawn(argv, { stdout: 'pipe', stderr: 'pipe' })
-  const out = await new Response(proc.stdout).text()
-  return { code: await proc.exited, out }
-}
-
-export const tmuxRunner: Runner = {
-  async running(agent) {
-    return (await sh('tmux', 'has-session', '-t', agent.session ?? agent.name)).code === 0
-  },
-  async start(agent, fresh, reason) {
-    const session = agent.session ?? agent.name
-    await sh('tmux', 'kill-session', '-t', session)
-    // a refused request ends the turn with an error instead of opening a dialog nobody would
-    // answer; and a fresh session is told why it is fresh, so it can say so
-    const env = ['CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1']
-    if (fresh) env.push(`SWITCHBOARD_FRESH_START=${Date.now()}:${(reason ?? 'restart').replace(/[^\w ,.-]/g, ' ')}`)
-    const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`
-    // the start command may be a line of shell (a cd, then the program), so it is given to a shell
-    const command = `env ${env.map(quote).join(' ')} sh -c ${quote((fresh ? agent.startFresh : agent.start) ?? '')}; sleep 120`
-    await sh('tmux', 'new-session', '-d', '-s', session, '-x', '170', '-y', '50', command)
-    // Claude Code asks for a confirmation before loading a channel that is not on its approved
-    // list. Nobody is at the terminal, so the manager gives it
-    for (let i = 0; i < 40; i++) {
-      await Bun.sleep(1000)
-      const pane = (await sh('tmux', 'capture-pane', '-p', '-t', session)).out
-      if (pane.includes('local development')) {
-        await sh('tmux', 'send-keys', '-t', session, 'Enter')
-        return
-      }
-      if (pane.includes('bypass permissions on') || pane.includes('? for shortcuts')) return
-    }
-  },
 }
 
 /**
@@ -238,7 +197,7 @@ export type ManagerHooks = {
 
 export function createManager(
   config: ManagerConfig,
-  runner: Runner = tmuxRunner,
+  runner: Runner = selfRunner,
   log: (entry: Record<string, unknown>) => void = () => {},
   hooks: ManagerHooks = {},
 ) {
@@ -382,14 +341,6 @@ export function createManager(
       return { action: 'noted' }
     },
 
-    async startAll(): Promise<void> {
-      for (const agent of config.agents) {
-        if (await runner.running(agent)) continue
-        log({ agent: agent.name, action: 'start' })
-        await runner.start(agent, false)
-      }
-    },
-
     /** Restarts one agent where it stands, keeping its conversation: for one that is stuck. */
     async restart(name: string): Promise<{ action: string }> {
       const agent = find(name)
@@ -469,7 +420,7 @@ if (import.meta.main) {
   }
   const config = { port: 8765, model: 'sonnet', reading: true, ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<ManagerConfig>) } as ManagerConfig
   const logFile = config.log?.replace(/decisions\.jsonl$/, 'manager.jsonl')
-  const runner = config.runner === 'kubernetes' ? kubernetesRunner(config.namespace ?? 'default') : config.runner === 'self' ? selfRunner : tmuxRunner
+  const runner = config.runner === 'kubernetes' ? kubernetesRunner(config.namespace ?? 'default') : selfRunner
   // the orders that stop and restart agents are only taken with this secret. agents never have it
   const adminSecret = process.env.SWITCHBOARD_ADMIN_SECRET
   // the manager's bot and the post office both come after the manager; the hooks reach them late
@@ -635,5 +586,4 @@ if (import.meta.main) {
       bot = null
     })
   }
-  if (process.argv.includes('--start-all')) await manager.startAll()
 }

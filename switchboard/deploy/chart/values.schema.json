@@ -16,7 +16,6 @@
     },
     "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in src/config.ts)" },
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in src/config.ts)" },
-    "mode": { "enum": ["sdk", "tmux", "tui"] },
     "env": { "type": "object", "additionalProperties": { "type": "string" } },
     "policy": { "type": "string" },
     "volumes": { "type": "array" },

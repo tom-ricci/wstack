@@ -1,7 +1,6 @@
 /**
- * What an agent is told and the tools it gets, the same wherever the harness runs: as a channel
- * inside Claude Code (server.ts), in the host of a headless session (host.ts), or at a desk in the
- * post office (postoffice.ts). Each tool is defined once, here: what the agent is shown of it, and
+ * What an agent is told and the tools it gets, the same wherever the harness runs: in the host of
+ * a headless session (host.ts), or at a desk in the post office (postoffice.ts). Each tool is defined once, here: what the agent is shown of it, and
  * what a call does.
  */
 

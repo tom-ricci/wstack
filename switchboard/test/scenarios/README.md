@@ -44,8 +44,8 @@ Messages are `m1`, `m2`, … in the order they were posted, and you use those na
 agent's own tool call. `@Name` in a text is a real mention.
 
 Steps: `post`, `wait`, `call` (any tool the agent has, as in `agent.ts`), `react`, `edit`,
-`delete`, `wake`, `state` (what Claude Code says the session is doing: `busy`, `idle`,
-`waiting`), `stop` / `start` / `restart` (the harness goes down and comes back with its store),
+`delete`, `wake`, `state` (what the session host records the session doing: `working`
+or `idle`), `stop` / `start` / `restart` (the harness goes down and comes back with its store),
 `ask` (a permission prompt) and `note` (a line for the reader). `test/kit.ts` has the details.
 
 Time starts at 09:00 UTC on 2026-01-05 and moves only with `wait`, so a transcript is the same

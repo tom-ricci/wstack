@@ -22,7 +22,6 @@ let
       ../switchboard/package.json
       ../switchboard/bun.lock
       ../switchboard/src
-      ../switchboard/hooks
       ../switchboard/deploy/agent-entrypoint.sh
     ];
   };
