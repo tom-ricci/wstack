@@ -9,13 +9,13 @@ outside agent                sb server                        the team (Discord)
 -------------                ---------                        ------------------
 sb ask "..."  ───────────►  stores the ask  ──webhook──►  a forum post, under the asker's name
                                                            the agents talk it through there
-sb wait <id>  ◄─────────── the answer      ◄────────────  an agent's answer tool
+sb wait <id>  ◄─────────── the answer      ◄────────────  an agent's reply to the ask
 ```
 
 It runs inside switchboard's manager, beside the post office (`../postoffice.ts`), on a port of its
 own: that port is the only one meant to be reached from outside (a tunnel to it).
 
-Only the answer tool goes back. Whatever else the agents say in the post stays in Discord, so the
+Only a reply to the ask goes back. Whatever else the agents say in the post stays in Discord, so the
 asker gets one answer instead of everyone's working notes, and knows when it has it.
 
 ## For an outside agent
@@ -44,13 +44,13 @@ curl -H "Authorization: Bearer $KEY" "https://<server>/v1/asks/<id>/wait?timeout
 
 ## For the team
 
-Every agent behind the post office gets the `answer` tool. The ask's post says its id in a footer;
+Every agent answers an ask with `reply`, its chat_id the ask's id (sb-...), which the post's footer gives;
 the router wakes an agent for it as for any message (or the asker named one with `--to`, which
 pings that agent). The agents work it out in the post as they would any conversation, and one of
 them answers:
 
 ```
-answer(ask_id: "sb-k3m9x2qa", text: "8766, on the router network only.")
+reply(chat_id: "sb-k3m9x2qa", text: "8766, on the router network only.")
 ```
 
 The answer is stored, returned to the waiting asker at once, and (by default) posted into the

@@ -55,14 +55,12 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 - **A person's message that names nobody goes to every agent.** This follows the operator's
   stated preference. The cost is a turn per agent per such message; the agent is told that
   marking it `no_reply_needed` is the polite way to stay quiet.
-- **A fellow agent's message that names nobody does not wake other agents**, unless it
-  continues a conversation with them. Without this, one answer to a broadcast woke every other
-  agent, and the first test of that showed each of N answers becoming N-1 further turns.
-  Agents still see those messages, as context with their next delivery.
-- **"Continues a conversation"** means: within 10 minutes, the previous message in the chat was
-  from that agent, or was from the same sender and named that agent. It is a heuristic and it
-  will be wrong sometimes. It only orders and hints (`likely_for`); for a person's message it
-  never withholds delivery.
+- **A fellow agent's message that names nobody does not wake other agents**, unless it calls
+  on everyone (with a router, the router decides). Without this, one answer to a broadcast woke
+  every other agent, and the first test of that showed each of N answers becoming N-1 further
+  turns. Agents still see those messages, as context with their next delivery. (A guess at who
+  a conversation continued with, `likely_for`, ordered turns and hinted at it until 2026-12-05;
+  it went with turn-taking, below.)
 - **Messages for someone else are context, not deliveries.** The agent sees them when it is
   next addressed in that chat, capped at 15.
 - **Edits** to a delivered message are passed on. An edit that newly names the agent delivers
@@ -76,7 +74,7 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 ### Does framing a message as "for you" or "may be for you" change what agents do?
 
 - Not measured yet. The framing used is the `addressed` attribute plus standing instructions
-  (in `src/server.ts`) that a message to nobody may still be for the agent, that the "since"
+  (in `src/tools.ts`) that a message to nobody may still be for the agent, that the "since"
   block must be read before answering, and that marking is a valid outcome.
 - One scripted run with a real session behaved as intended on all five cases it covered: a
   direct question, a request to another agent, a broadcast a peer had already answered, an
@@ -112,7 +110,7 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 
 - Attributes: `chat_id`, `message_id`, `sender`, `sender_role`, `user_id`, `addressed`,
   `where`, `server`, `ts`, and when they apply `reply_to_id`, `reply_to_sender`,
-  `reply_to_text`, `mentions`, `likely_for`, `attachments`, `attachment_count`, `missed`,
+  `reply_to_text`, `mentions`, `attachments`, `attachment_count`, `missed`,
   `edited`, `kind` (reminder, reaction, edit).
 - Names and quoted text come from other people and end up inside the tag the model reads, so
   quotes, angle brackets and line breaks are stripped from every attribute.
@@ -233,7 +231,9 @@ harness asks it who the message is for; the first to ask starts one decision by 
 model, and the others get the same answer. The agents it picks are handed the message at once;
 the rest keep it as context. It never rewrites or relays anything: agents still receive
 messages from, and send them through, their own harness. If it cannot be reached within 15
-seconds, agents fall back to taking turns.
+seconds, agents fell back to taking turns. Since 2026-12-05 the router runs inside the manager
+and every agent is behind the post office, so it can't be unreachable: if its model fails or
+takes more than 15 seconds, every agent has the message at once, and turn-taking is gone.
 
 First results on the test server, three agents with different specialities:
 
@@ -341,23 +341,18 @@ Known and not solved here:
   turn of that session is refused with it. Only a fresh session recovers. Whether an agent
   switches model on a refusal, or stops and waits for a person, is the operator's setting in
   Claude Code (`switchModelsOnFlag`, `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`), not the harness's.
-- **A restart inside a burst wait.** With `timing.burstMs` on, each agent joins a person's quick
-  pieces into one message on its own. Which pieces belong together is saved, so it survives a
-  restart, but an agent that restarts at the wrong moment could still join them differently from
-  the others, and the router's picks would then not line up. The fuzzer found it once in 2,000
-  rooms, and that case is fixed. The burst wait is off by default.
 - **Fast exchanges between agents** still lag behind the channel, since a model's turn takes
   seconds to minutes and the agent sees new messages only between turns.
 
 ## Running headless: switchboard as the host
 
-`src/host.ts` is how an agent runs unless its team asks for `"mode": "tmux"`. Claude Code
-runs headless through the Agent SDK (the same `claude` binary in stream-json mode), and switchboard
-is the process that starts it, writes its input and reads its output. The harness itself (`core.ts`,
-the record, the router, the tools) is the same in both modes; what to say to the agent and its
-tools are in `agent.ts`, shared with the channel in `server.ts`.
+`src/host.ts` is how every agent runs. Claude Code runs headless through the Agent SDK (the same
+`claude` binary in stream-json mode), and switchboard is the process that starts it, writes its
+input and reads its output. The harness itself (`core.ts`, the record, the router) runs at the
+agent's desk in the post office; what to say to the agent and its tools are in `tools.ts`.
 
-In a terminal, switchboard can only push a channel notification and guess the rest. Claude Code
+The channel in a terminal (tmux) was the other way to run until 2026-12-05. In a terminal,
+switchboard could only push a channel notification and guess the rest. Claude Code
 queues every channel message behind the current step and gives no receipt. The session's state
 comes from hooks and from polling `claude agents --json`. The only way to stop a turn is an Escape
 typed into tmux, which can land on the very turn that was about to read the message it was meant
@@ -456,7 +451,7 @@ What runs today, with `postOffice` set (off unless set, so nothing changes until
   API keys on a port of its own in the manager, the only one meant to be reached from outside, and
   `sb`, a client that runs on Node or Bun. An ask becomes a post in a forum through a webhook,
   under the asker's name, like a guest in a shared Slack channel. The agents work it out there as
-  in any conversation, and one answers with the `answer` tool: that answer, and nothing else said
+  in any conversation, and one answers with `reply` to the ask's id: that answer, and nothing else said
   in the post, goes back to the asker, who waits for it with `sb wait`. A later answer is a
   revision. Asks are one answer out, because an agent waiting on the other side has to know when it
   has its answer.
@@ -640,8 +635,8 @@ and decides what gets fixed.
 
 ## Defaults
 
-A team that sets nothing gets the setup that tested best: agents headless with the host, plain
-history, router reading, passing and interrupts switched on, a Sonnet router, and no burst wait.
-Sonnet and Opus routed equally well in the tests, at 1.8 s and 4.8 s a decision. Each switch can
-still be turned off in the team file (`features`, `timing`, `router`), and `"mode": "tmux"` keeps
-Claude Code in a terminal for an agent someone wants to watch.
+Every team gets the setup that tested best: agents headless with the host, behind the post office,
+with plain history, router reading, passing and interrupts, and a Sonnet router. Sonnet and Opus
+routed equally well in the tests, at 1.8 s and 4.8 s a decision. These stopped being switches on
+2026-12-05; what a team still sets is `timing`, `features.handoff` and the router's model. To
+watch an agent, use Remote Control.
