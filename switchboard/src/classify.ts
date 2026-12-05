@@ -5,14 +5,12 @@
  */
 
 import type { Config } from './config.ts'
-import { idAfter, type Store } from './store.ts'
+import type { Store } from './store.ts'
 import { isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type SenderKind, type Transport } from './types.ts'
 
 /** What every line the harness posts on an agent's behalf starts with. */
 const AUTOMATIC = /^\(automatic\)/
-/** How long a conversation between two parties is taken to continue without naming anyone. */
-const CONTINUITY_MS = 10 * 60_000
-/** How long a message waits for the router's decision before agents fall back to taking turns. */
+/** How long a message waits for the router's decision before every agent has it. */
 export const ROUTER_WAIT_MS = 15_000
 /** How long a check that someone holds a member role holds before it is asked again. */
 const ROLE_CHECK_MS = 60_000
@@ -21,16 +19,6 @@ const ROLE_CHECK_MS = 60_000
  * speaking is heard the next time, while a stranger posting fast is not asked about every time.
  */
 const NO_ROLE_CHECK_MS = 5_000
-
-/** A simple stable hash, so every agent computes the same answering order for a message. */
-function hash(text: string): number {
-  let h = 2166136261
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 16777619)
-  }
-  return h >>> 0
-}
 
 export class Classifier {
   /** Who holds a member role (config.memberRoles), as last checked: user id → whether, and when. */
@@ -139,51 +127,6 @@ export class Classifier {
     return [...new Set(ids)]
   }
 
-  /**
-   * When a message names nobody, who it most likely continues talking to: the agents the same
-   * person addressed just before, or the agent that spoke last. Empty when there is no telling.
-   */
-  likelyFor(msg: Msg): string[] {
-    const recent = this.store.recent(msg.channelId, 12).filter(r => r.kind !== 'stranger' && r.id !== msg.id && r.createdAt <= msg.createdAt && idAfter(msg.id, r.id))
-    const last = recent[recent.length - 1]
-    if (!last || msg.createdAt - last.createdAt > CONTINUITY_MS) return []
-    const agents = [this.selfId, ...this.config.agents]
-    if (last.authorId === msg.authorId) {
-      const named = (JSON.parse(last.mentions) as { id: string }[]).map(m => m.id).filter(id => agents.includes(id))
-      if (named.length > 0) return named
-      if (last.replyToId) {
-        const target = this.store.get(last.replyToId)
-        if (target && agents.includes(target.authorId)) return [target.authorId]
-      }
-      return []
-    }
-    if (!agents.includes(last.authorId)) return []
-    // an agent spoke last. that makes it the likely party only if it was talking to this
-    // sender: it replied to them or named them, or they had just addressed it. merely having
-    // spoken last does not, or one agent would end up answering everything in a busy room
-    const toSender =
-      (JSON.parse(last.mentions) as { id: string }[]).some(m => m.id === msg.authorId) ||
-      (last.replyToId ? this.store.get(last.replyToId)?.authorId === msg.authorId : false)
-    // between two agents, taking turns is itself the conversation
-    if (toSender || this.config.agents.includes(msg.authorId) || msg.authorId === this.selfId) return [last.authorId]
-    const mine = [...recent].reverse().find(r => r.authorId === msg.authorId)
-    if (mine && msg.createdAt - mine.createdAt <= CONTINUITY_MS) {
-      const named = (JSON.parse(mine.mentions) as { id: string }[]).map(m => m.id)
-      if (named.includes(last.authorId)) return [last.authorId]
-    }
-    return []
-  }
-
-  /** This agent's place in the order agents answer a message nobody in particular was asked. */
-  rank(msg: Msg): number {
-    const likely = this.likelyFor(msg)
-    const others = [this.selfId, ...this.config.agents.filter(id => id !== this.selfId)]
-    const order = others
-      .map(id => ({ id, key: (likely.includes(id) ? 0 : 1) * 2 ** 33 + hash(msg.id + ':' + id) }))
-      .sort((a, b) => a.key - b.key)
-    return order.findIndex(o => o.id === this.selfId)
-  }
-
   /** Whether a missed message would be handed to the session on its own, not just kept as context. */
   wouldDeliver(msg: Msg, channel: ChannelInfo | null): boolean {
     if (msg.system) return false
@@ -239,19 +182,15 @@ export class Classifier {
       dueAt = now
     } else {
       // everyone, or nobody in particular. From a person it always reaches the agent. From a
-      // fellow agent it does only when it continues a conversation with this agent or calls on
-      // everyone, and not once agents have talked among themselves for too long; otherwise it
-      // waits as context for the next delivery, so one answer does not wake every agent
+      // fellow agent it does only when it calls on everyone; otherwise it waits as context for
+      // the next delivery, so one answer does not wake every agent
       const fromAgent = kind === 'agent'
-      const forMe = addressed === 'everyone' || this.likelyFor(msg).includes(this.selfId)
-      if (fromAgent && !forMe) state = 'context'
-      // in a team where the others are not on switchboard, nobody would take turns on it
+      if (fromAgent && addressed !== 'everyone') state = 'context'
       else {
         state = 'queued'
-        // turns are taken on missed messages too: agents that come back together would otherwise all answer
-        dueAt = now + this.rank(msg) * this.config.timing.staggerMs
-        // with a router, a person's message waits for its decision instead; taking turns is
-        // what happens if the decision does not come
+        dueAt = now
+        // with a router, a person's message waits for its decision; if none comes, every agent
+        // has it (the router's own fallback, router.ts)
         if (has.router && !fromAgent) {
           dueAt += ROUTER_WAIT_MS
           routed = true

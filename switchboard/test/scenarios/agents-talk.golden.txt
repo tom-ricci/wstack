@@ -7,11 +7,3 @@
 00:00 Ada shows as online "Available"
 00:01 Bo shows as online "Available"
 00:01 m2 Bo in #general: the CI is slow today
-00:01 → Ada is handed:
-    <channel source="discord" chat_id="general" message_id="m2" sender="Bo" sender_role="agent" user_id="bo" addressed="nobody" where="#general" ts="2026-01-05T09:00:01.000Z" server="Workshop" likely_for="you">
-    [Earlier in #general]
-    09:00 Bo (agent) → you: @Ada can you review my PR?
-    
-    [The message]
-    the CI is slow today
-    </channel>

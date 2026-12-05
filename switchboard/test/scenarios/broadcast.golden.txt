@@ -1,26 +1,26 @@
-# Without a router, a message that names nobody goes to every agent in turn, and each later one sees what the earlier ones said.
+# Without a router, a message that names nobody goes to every agent at once.
 00:00 m1 Sam in #general: the staging server is down
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop">
+    the staging server is down
+    </channel>
 00:00 → Bo is handed:
     <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop">
     the staging server is down
     </channel>
+00:00 → Cy is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop">
+    the staging server is down
+    </channel>
+00:00 Ada reacts 👀 on m1
 00:00 Bo reacts 👀 on m1
+00:00 Cy reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
 00:00 Bo shows as idle "1 message open"
-00:01 Ada shows as online "Available"
-00:01 Cy shows as online "Available"
-00:08 → Cy is handed:
-    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop">
-    the staging server is down
-    </channel>
-00:08 Cy reacts 👀 on m1
-00:16 → Ada is handed:
-    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="nobody" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop">
-    the staging server is down
-    </channel>
-00:16 Ada reacts 👀 on m1
--- the last one in turn answers
+00:00 Cy shows as idle "1 message open"
+-- one of them answers
 00:20 m2 Ada in #general: I'll restart it.
 00:20 Ada takes back 👀 on m1
 00:20 Ada calls reply(chat_id: "general", text: "I'll restart it."):
     sent (id: m2)
-00:21 Cy shows as idle "1 message open"
+00:21 Ada shows as online "Available"

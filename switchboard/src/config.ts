@@ -8,8 +8,6 @@ import { homedir } from 'os'
 import { join, sep } from 'path'
 
 export type Timing = {
-  /** How long a broadcast waits per place in the answering order, so later agents see earlier answers. */
-  staggerMs: number
   /** How long a message from a person may sit without an outcome before the agent is reminded. */
   nudgeAfterMs: number
   /**
@@ -127,7 +125,6 @@ function memberRoles(value: unknown): MemberRole[] {
 }
 
 export const DEFAULT_TIMING: Timing = {
-  staggerMs: 8_000,
   nudgeAfterMs: 5 * 60_000,
   maxAgentRun: 100,
   catchUpLimit: 300,

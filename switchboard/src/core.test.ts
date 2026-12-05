@@ -112,31 +112,15 @@ describe('delivery', () => {
     }
   })
 
-  test('agents take turns on a broadcast, and later ones see what earlier ones answered', async () => {
+  test('a broadcast reaches every agent at once', async () => {
     const w = world()
     await w.start()
-    const asked = w.server.post(ADMIN, GENERAL, '@everyone who can take the release notes?')
+    w.server.post(ADMIN, GENERAL, '@everyone who can take the release notes?')
     await w.settle()
-    const order = Object.values(w.agents).sort((x, y) => x.core.who.rank(asked) - y.core.who.rank(asked))
-    const [first, second, third] = order as [Agent, Agent, Agent]
-    expect(first.got).toHaveLength(1)
-    expect(second.got).toHaveLength(0)
-    expect(third.got).toHaveLength(0)
-
-    w.clock.advance(3000)
-    await first.core.reply(GENERAL, 'I will take them.')
-    await w.settle()
-    w.clock.advance(DEFAULT_TIMING.staggerMs)
-    await w.tick()
-    expect(second.got).toHaveLength(1)
-    expect(second.got[0]!.meta.addressed).toBe('everyone')
-    expect(second.got[0]!.content).toContain('[Said in #general since that message')
-    expect(second.got[0]!.content).toContain('I will take them.')
-    // the answer was shown with the question, so it does not arrive again on its own
-    w.clock.advance(5 * DEFAULT_TIMING.staggerMs)
-    await w.tick()
-    expect(second.got).toHaveLength(1)
-    expect(third.got).toHaveLength(1)
+    for (const a of Object.values(w.agents)) {
+      expect(a.got).toHaveLength(1)
+      expect(a.got[0]!.meta.addressed).toBe('everyone')
+    }
   })
 
   test('a reply carries what it replies to', async () => {
@@ -151,26 +135,6 @@ describe('delivery', () => {
     w.server.post(ADMIN, GENERAL, 'ok', { replyTo: id })
     await w.settle()
     expect(a.got[1]!.meta).toMatchObject({ addressed: 'you', reply_to_id: id, reply_to_sender: 'you', reply_to_text: 'I would hold until the tests pass.' })
-  })
-
-  test('a continuing conversation is hinted to the agent it is with, who goes first', async () => {
-    const w = world()
-    await w.start()
-    w.server.post(ADMIN, GENERAL, '<@agentB> what is the status of the migration?')
-    await w.settle()
-    w.clock.advance(2000)
-    await w.agents.agentB!.core.reply(GENERAL, 'Half the tables are moved.')
-    await w.settle()
-    w.clock.advance(2000)
-    const next = w.server.post(ADMIN, GENERAL, 'and the rest?')
-    await w.settle()
-    expect(w.agents.agentB!.core.who.rank(next)).toBe(0)
-    const b = w.agents.agentB!.got
-    expect(b[b.length - 1]!.meta).toMatchObject({ addressed: 'nobody', likely_for: 'you' })
-    w.clock.advance(60_000)
-    await w.tick()
-    const a = w.agents.agentA!.got
-    expect(a[a.length - 1]!.meta).toMatchObject({ addressed: 'nobody', likely_for: 'Bo' })
   })
 
   test('a stranger is never delivered and never shown as context', async () => {
@@ -214,16 +178,16 @@ describe('delivery', () => {
     }
     for (let i = 0; i < DEFAULT_TIMING.maxAgentRun; i++) {
       w.clock.advance(1000)
-      await say(a, `a says ${i}`)
+      await say(a, `<@agentB> a says ${i}`)
       w.clock.advance(1000)
-      await say(b, `b says ${i}`)
+      await say(b, `<@agentA> b says ${i}`)
     }
-    // each heard the other for a while without anyone being named, then it stopped
+    // each heard the other for a while, then it stopped
     expect(a.got.length).toBeGreaterThan(10)
     expect(a.got.length).toBeLessThan(DEFAULT_TIMING.maxAgentRun)
     const heard = a.got.length
     w.clock.advance(1000)
-    await b.core.reply(GENERAL, 'b says more')
+    await b.core.reply(GENERAL, '<@agentA> b says more')
     await w.settle()
     expect(a.got.length).toBe(heard)
     // the backstop holds for a mention too (a loop of mentions would otherwise never stop)
@@ -840,22 +804,6 @@ describe('things a review found', () => {
     await a.core.reply(GENERAL, 'word '.repeat(900), one.id)
     await w.settle()
     expect(a.store.open().map(r => r.id)).toEqual([two.id])
-  })
-
-  test('what a person said to someone else after a broadcast is shown with it', async () => {
-    const w = world()
-    await w.start()
-    const asked = w.server.post(ADMIN, GENERAL, '@everyone status please')
-    await w.settle()
-    const last = Object.values(w.agents).sort((x, y) => y.core.who.rank(asked) - x.core.who.rank(asked))[0]!
-    const other = Object.keys(w.agents).find(id => id !== last.id)!
-    w.clock.advance(1000)
-    w.server.post(ADMIN, GENERAL, `<@${other}> and you, check the disk`)
-    await w.settle()
-    w.clock.advance(60_000)
-    await w.tick()
-    const got = last.got.find(n => n.meta.message_id === asked.id)!
-    expect(got.content).toContain('check the disk')
   })
 
   test('a stranger\'s words do not reach the agent through a reply or through history', async () => {

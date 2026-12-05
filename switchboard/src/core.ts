@@ -663,14 +663,7 @@ export class Switchboard {
     const before = [...seen, ...around.before].sort((a, b) => a.createdAt - b.createdAt).slice(-this.config.timing.contextLimit)
 
     const meta = this.metaOf(row, channel)
-    // who the conversation was with is a guess the router has already weighed when it picked this
-    // agent; shown anyway, it overrode the router (found live: the agent holding the answer marked
-    // the question not for it because likely_for named the agent the sender had just been talking to)
     const note = noteOf(row)
-    if ((row.addressed === 'nobody' || row.addressed === 'everyone') && !note.given && !note.picked) {
-      const likely = this.likelyForRow(row)
-      if (likely) meta.likely_for = likely
-    }
     if (note.reading) meta.router_reading = attr(note.reading, 300)
     if (note.loop) meta.loop = attr(note.loop, 300)
     if (note.also) meta.also_for_you = attr(`the router woke you too; it is for ${note.also}, who has it`, 200)
@@ -718,18 +711,6 @@ export class Switchboard {
       await this.signal(row, this.config.reactions.seen, true)
       void this.transport.typing(row.channelId).catch(() => {})
     }
-  }
-
-  private likelyForRow(row: Row): string | null {
-    const msg = { id: row.id, channelId: row.channelId, authorId: row.authorId, createdAt: row.createdAt } as Msg
-    const ids = this.who.likelyFor(msg)
-    if (ids.length === 0) return null
-    const names = ids.map(id => {
-      if (id === this.selfId) return 'you'
-      const known = this.store.recent(row.channelId, 40).find(r => r.authorId === id)
-      return known?.authorName ?? 'another agent'
-    })
-    return attr(names.join(', '), 120)
   }
 
   private async signal(row: Row, emoji: string, on: boolean): Promise<void> {
