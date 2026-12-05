@@ -5,8 +5,11 @@
   - agent: an agent, as the chart runs it (deploy/agent-entrypoint.sh). Claude Code, switchboard
     at /opt/switchboard, and the tools an agent reaches for. It carries Nix and its database, so an
     agent can still `nix shell` whatever it lacks. mkAgentImage { extraPackages } bakes in more.
-  - manager: the manager (src/manager.ts), with Claude Code for the router's `claude -p` calls and
-    nothing an agent needs. It holds every bot token, so it carries no git, ssh or nix.
+  - manager: the manager (src/manager.ts), with bun and nothing an agent needs. It holds every bot
+    token, so it carries no git, ssh, nix or model login.
+  - router: the router service (src/decide.ts), with Claude Code for its `claude -p` calls.
+  - convert: the converter (src/convert.ts), with whisper.cpp and its speech model, MarkItDown,
+    ffmpeg and poppler, for the previews of the files people send.
   - program: a program (src/programs/), with bun and switchboard and nothing else.
 
   Both run as root, as the old Dockerfile did: the chart drops every capability and forbids privilege
@@ -41,6 +44,11 @@
   jq,
   ripgrep,
   nix,
+  fetchurl,
+  whisper-cpp,
+  python3,
+  ffmpeg-headless,
+  poppler-utils,
 }:
 let
   home = "/home/agent";
@@ -130,38 +138,90 @@ let
       };
     };
 
-  manager = dockerTools.streamLayeredImage {
-    name = "switchboard-manager";
-    tag = "latest";
-    contents = base ++ [
-      bun
-      claude-code
-      bashInteractive
-      coreutils
-    ];
-    extraCommands = layout;
-    config = {
-      Cmd = [
-        "bun"
-        "/opt/switchboard/src/manager.ts"
-      ];
-      Env = env;
-      WorkingDir = home;
+  # an image for one of switchboard's services: bun, switchboard, and what the service needs
+  service =
+    {
+      name,
+      packages ? [ ],
+      cmd ? null,
+      extraCommands ? "",
+    }:
+    dockerTools.streamLayeredImage {
+      inherit name;
+      tag = "latest";
+      contents = base ++ [ bun ] ++ packages;
+      extraCommands = layout + extraCommands;
+      config = {
+        Env = env;
+        WorkingDir = home;
+      }
+      // lib.optionalAttrs (cmd != null) {
+        Cmd = [
+          "bun"
+          cmd
+        ];
+      };
     };
+
+  # whisper.cpp without its examples' sdl and its own ffmpeg (the converter hands it wav), which
+  # take its closure from 1.1 to 0.2 GiB
+  whisper = whisper-cpp.override {
+    withSDL = false;
+    withFFmpegSupport = false;
   };
 
-  program = dockerTools.streamLayeredImage {
-    name = "switchboard-program";
-    tag = "latest";
-    contents = base ++ [ bun ];
-    extraCommands = layout;
-    config = {
-      Env = env;
-      WorkingDir = home;
-    };
+  # whisper.cpp's base.en, pinned to a revision of its repository. It does a voice memo in a few
+  # seconds on a cpu
+  whisperModel = fetchurl {
+    url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.en.bin";
+    hash = "sha256-oDd5yG3zMjB19eeWyyzlAp8A7Ihp7uP9+4l6/jbG0AI=";
   };
+
+  # MarkItDown with the readers it is allowed and nothing else: not audio-transcription (it sends
+  # audio to an online speech api), the azure ones or youtube
+  markitdown = python3.withPackages (
+    ps:
+    [ ps.markitdown ]
+    ++ (with ps.markitdown.optional-dependencies; pdf ++ docx ++ pptx ++ xlsx ++ outlook)
+  );
+
+  manager = service {
+    name = "switchboard-manager";
+    packages = [ coreutils ];
+    cmd = "/opt/switchboard/src/manager.ts";
+  };
+
+  router = service {
+    name = "switchboard-router";
+    packages = [ claude-code ];
+    cmd = "/opt/switchboard/src/decide.ts";
+  };
+
+  convert = service {
+    name = "switchboard-convert";
+    packages = [
+      whisper
+      markitdown
+      ffmpeg-headless
+      poppler-utils
+    ];
+    cmd = "/opt/switchboard/src/convert.ts";
+    # where the chart's convert.json looks for the model
+    extraCommands = ''
+      mkdir -p opt/whisper
+      ln -s ${whisperModel} opt/whisper/model.bin
+    '';
+  };
+
+  program = service { name = "switchboard-program"; };
 in
 {
-  inherit mkAgentImage manager program;
+  inherit
+    mkAgentImage
+    manager
+    router
+    convert
+    program
+    ;
   agent = mkAgentImage { };
 }
