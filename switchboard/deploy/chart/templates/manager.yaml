@@ -3,7 +3,6 @@
 {{- range .Values.agents -}}
 {{- $agents = append $agents (dict "id" .botId "name" .name "pod" (printf "agent-%s-0" .id) "statefulSet" (printf "agent-%s" .id)) -}}
 {{- end -}}
-{{- $office := eq (include "switchboard.postOffice" .) "true" -}}
 {{- $config := dict
   "port" 8765
   "host" "0.0.0.0"
@@ -13,7 +12,6 @@
   "log" "/tmp/decisions.jsonl"
   "agents" $agents
 -}}
-{{- if $office -}}
 {{- $desks := list -}}
 {{- range .Values.agents -}}
 {{- $desks = append $desks (dict "id" .id "config" (printf "/config/desk-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
@@ -23,8 +21,7 @@
 {{- if ($p.idleNudge | default dict).enabled }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
 {{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
 {{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "desks" $desks "programs" $programs) -}}
-{{- end -}}
-{{- $door := and $office (.Values.frontDoor | default dict).enabled -}}
+{{- $door := (.Values.frontDoor | default dict).enabled -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
 {{- if $bot -}}
 {{- $_ := set $config "bot" (dict
@@ -52,11 +49,9 @@ metadata:
 data:
   # inside the manager's pod, its log is /tmp/decisions.jsonl; read it with kubectl exec
   manager.json: {{ toPrettyJson $config | quote }}
-  {{- if $office }}
   {{- range .Values.agents }}
   # the agent's desk in the post office: its harness config, as the agent would have had it
   desk-{{ .id }}.json: {{ include "switchboard.harness" (dict "root" $ "agent" .) | fromJson | toPrettyJson | quote }}
-  {{- end }}
   {{- end }}
 ---
 apiVersion: v1
@@ -150,17 +145,13 @@ spec:
             - name: config
               mountPath: /config
               readOnly: true
-            {{- if or $office $bot }}
             # each agent's bot token and link token, the manager's own bot token
             - name: secrets
               mountPath: /secrets
               readOnly: true
-            {{- end }}
-            {{- if $office }}
             # the desks' records
             - name: data
               mountPath: /data
-            {{- end }}
           readinessProbe:
             httpGet:
               path: /
@@ -170,7 +161,6 @@ spec:
         - name: config
           configMap:
             name: manager
-        {{- if or $office $bot }}
         - name: secrets
           projected:
             defaultMode: 0400
@@ -183,7 +173,6 @@ spec:
                     - key: DISCORD_BOT_TOKEN
                       path: bot/token
               {{- end }}
-              {{- if $office }}
               {{- range .Values.agents }}
               - secret:
                   name: agent-{{ .id }}
@@ -219,13 +208,9 @@ spec:
                     - key: keys.json
                       path: front-door/keys.json
               {{- end }}
-              {{- end }}
-        {{- end }}
-        {{- if $office }}
         - name: data
           persistentVolumeClaim:
             claimName: manager-data
-        {{- end }}
 ---
 apiVersion: v1
 kind: Service
@@ -237,7 +222,6 @@ spec:
     {{- include "switchboard.labels" (dict "role" "manager") | nindent 4 }}
   ports:
     - port: 8765
-{{- if $office }}
 ---
 # the post office's records and outboxes: what each agent has been told, and what waits for it
 apiVersion: v1
@@ -253,7 +237,6 @@ spec:
   resources:
     requests:
       storage: {{ .Values.managerStorage | default "1Gi" }}
-{{- end }}
 {{- if $door }}
 ---
 # the front door: the one port meant to be reached from outside (a tunnel or an ingress to it)

@@ -15,12 +15,13 @@ kubectl -n workshop create secret generic manager-admin --from-literal=SWITCHBOA
 helm install workshop . -n workshop -f team.json
 ```
 
-**The post office** (on unless `postOffice: false`): the manager holds every agent's Discord
+**The post office**: the manager holds every agent's Discord
 connection, record and delivery rules (`src/postoffice.ts`), so only the manager's pod reads the
 bot tokens. Each agent signs in to it with a link token of its own, which the chart makes (the
 Secret `links`, one key per agent) and keeps across upgrades. The manager keeps the records on a
-volume of its own (`manager-data`, `managerStorage`), which uninstalling leaves in place. With
-`postOffice: false`, each agent holds its own bot token and record, as before.
+volume of its own (`manager-data`, `managerStorage`), which uninstalling leaves in place. The
+manager has no route that takes a caller's word for which agent it is: agents reach it only over
+their links.
 
 **The manager's bot** (`bot.enabled`): slash commands for the admins and notices with buttons in
 `bot.opsChannel`. It is a bot of its own, from the Secret `manager-bot` (`DISCORD_BOT_TOKEN`),
@@ -51,6 +52,5 @@ A changed config or CLAUDE.md restarts the pods it belongs to (a checksum annota
 taken out of the values is stopped, and its volume is kept: Helm leaves a StatefulSet's volumes
 in place, so deleting one is done by hand.
 
-`test/chart.test.ts` renders the chart and checks what it makes, with and without the post office
-(it runs when helm is on PATH). The chart started as a port of the old `deploy/k8s.ts`, checked
+`test/chart.test.ts` renders the chart and checks what it makes (it runs when helm is on PATH). The chart started as a port of the old `deploy/k8s.ts`, checked
 object for object before that script was removed.

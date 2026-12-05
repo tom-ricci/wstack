@@ -24,7 +24,7 @@ import type { Store } from './store.ts'
 import { localPart } from './tools.ts'
 import type { Attachment, Notification, PermissionRequest, SessionState, ToolDef, ToolResult, Upload } from './types.ts'
 
-/** Where the harness runs, as the host sees it: here (host.ts localSide) or in the post office. */
+/** The harness, as the host sees it: in the post office, over the link. */
 export interface Side {
   /** Where the session host keeps its facts. */
   facts: Facts

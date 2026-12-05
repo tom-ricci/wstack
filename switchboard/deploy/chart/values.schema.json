@@ -22,7 +22,6 @@
     "policy": { "type": "string" },
     "volumes": { "type": "array" },
     "volumeMounts": { "type": "array" },
-    "postOffice": { "type": "boolean", "description": "the manager holds the agents' Discord connections and records (default true)" },
     "programs": {
       "type": "object",
       "properties": {

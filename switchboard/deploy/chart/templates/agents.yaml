@@ -6,10 +6,9 @@ metadata:
   name: agent
   namespace: {{ $ns }}
 automountServiceAccountToken: false
-{{- $office := eq (include "switchboard.postOffice" .) "true" -}}
 {{- range $agent := .Values.agents }}
 {{- $config := include "switchboard.harness" (dict "root" $ "agent" $agent) | fromJson -}}
-{{- if $office }}{{ $_ := set $config "postOffice" (printf "ws://manager.%s.svc:8765/link" $ns) }}{{ end }}
+{{- $_ := set $config "postOffice" (printf "ws://manager.%s.svc:8765/link" $ns) }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -69,20 +68,14 @@ spec:
             - name: {{ $k }}
               value: {{ $v | quote }}
             {{- end }}
-            {{- if $office }}
-            # behind the post office the agent holds no bot token, only its link token
+            # the agent holds no bot token, only its link token to the post office
             - name: SWITCHBOARD_LINK_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: links
                   key: {{ $agent.id }}
-            {{- end }}
           # the bot token and the Claude login come from Secrets, never from the values
           envFrom:
-            {{- if not $office }}
-            - secretRef:
-                name: agent-{{ $agent.id }}
-            {{- end }}
             - secretRef:
                 name: claude-login
           {{- with $agent.ports }}

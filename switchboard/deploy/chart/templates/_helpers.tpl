@@ -7,14 +7,9 @@ switchboard/agent: {{ . }}
 {{- end }}
 {{- end }}
 
-{{/* Whether the post office holds Discord (on unless postOffice: false). */}}
-{{- define "switchboard.postOffice" -}}
-{{- if hasKey .Values "postOffice" }}{{ .Values.postOffice }}{{ else }}true{{ end -}}
-{{- end }}
-
 {{/*
-One agent's harness config, as JSON: (dict "root" $ "agent" $agent). With the post office, the same
-config is the agent's desk in the manager, and the agent's own config adds where the post office is.
+One agent's harness config, as JSON: (dict "root" $ "agent" $agent). It is the agent's desk in the
+post office, and the agent's own config adds where the post office is.
 */}}
 {{- define "switchboard.harness" -}}
 {{- $values := .root.Values -}}

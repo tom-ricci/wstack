@@ -19,12 +19,10 @@ servers: []
 channels: []
 router:
   model: sonnet
-# the post office: the manager holds every agent's Discord connection and record, and each agent
-# signs in to it with a link token (made by the chart, in the Secret links). false: each agent
-# holds its own bot token, as before
-postOffice: true
+# the manager holds every agent's Discord connection and record (the post office), and each agent
+# signs in to it with a link token (made by the chart, in the Secret links)
 managerStorage: 1Gi
-# the front door (needs the post office): agents outside the team ask over HTTPS with an API key
+# the front door: agents outside the team ask over HTTPS with an API key
 # and get one answer back (src/sb). Its port, 8780, is the Service front-door: point a tunnel or an
 # ingress there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to)
 # and keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])

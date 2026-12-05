@@ -38,9 +38,9 @@ const team = {
 }
 
 describe.skipIf(!helm)('the Helm chart', () => {
-  test('rules that hold either way: no credentials for agents, a manager that can act only on its agents by name', () => {
-    for (const postOffice of [true, false]) {
-      const docs = render({ ...team, postOffice })
+  test('no credentials for agents, a manager that can act only on its agents by name', () => {
+    {
+      const docs = render(team)
       const ada = find(docs, 'StatefulSet', 'agent-ada')
       expect(ada.spec.template.spec.automountServiceAccountToken).toBe(false)
       expect(container(ada).securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
@@ -53,7 +53,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
     }
   })
 
-  test('with the post office (the default), the manager holds the bot tokens and the agents only a link token', () => {
+  test('the manager holds the bot tokens (the post office) and the agents only a link token', () => {
     const docs = render(team)
     const manager = find(docs, 'Deployment', 'manager')
     const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
@@ -82,16 +82,6 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(Buffer.from(links.data!.ada!, 'base64').toString()).toMatch(/^[A-Za-z0-9]{40}$/)
   })
 
-  test('without the post office, each agent holds its own bot token, as before', () => {
-    const docs = render({ ...team, postOffice: false })
-    const ada = container(find(docs, 'StatefulSet', 'agent-ada'))
-    expect(ada.envFrom).toEqual([{ secretRef: { name: 'agent-ada' } }, { secretRef: { name: 'claude-login' } }])
-    expect(ada.env.some((e: any) => e.name === 'SWITCHBOARD_LINK_TOKEN')).toBe(false)
-    expect(JSON.parse(find(docs, 'ConfigMap', 'agent-ada').data!['config.json']!).postOffice).toBeUndefined()
-    expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!).postOffice).toBeUndefined()
-    expect(docs.some(d => d.kind === 'Secret' || d.kind === 'PersistentVolumeClaim')).toBe(false)
-  })
-
   test('an empty team renders, and a bad agent id is refused by the schema', () => {
     expect(() => render({ image: 'x', admins: [], agents: [] }, 'empty')).not.toThrow()
     expect(() => render({ image: 'x', admins: [], agents: [{ id: 'Bad_Id', name: 'x', botId: '1' }] })).toThrow(/does not match pattern/)
@@ -107,20 +97,19 @@ describe.skipIf(!helm)('the Helm chart', () => {
       { from: [{ podSelector: { matchLabels: { 'switchboard/role': 'agent' } } }, { podSelector: { matchLabels: { 'switchboard/role': 'program' } } }], ports: [{ port: 8765 }] },
       { ports: [{ port: 8780 }] },
     ])
-    // off by default, and never without the post office
+    // off by default
     expect(docs.length).toBeGreaterThan(0)
     expect(render(team).some(d => d.metadata.name === 'front-door')).toBe(false)
-    expect(render({ ...team, postOffice: false, frontDoor: { enabled: true } }).some(d => d.metadata.name === 'front-door')).toBe(false)
   })
 
-  test("the manager's bot: its own token, the team's admins and servers, with or without the post office", () => {
-    for (const postOffice of [true, false]) {
-      const docs = render({ ...team, postOffice, bot: { enabled: true, opsChannel: '777' } })
+  test("the manager's bot: its own token, the team's admins and servers", () => {
+    {
+      const docs = render({ ...team, bot: { enabled: true, opsChannel: '777' } })
       const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
       expect(config.bot).toEqual({ tokenFile: '/secrets/bot/token', admins: ['1'], servers: ['900'], opsChannel: '777' })
       const sources = find(docs, 'Deployment', 'manager').spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
       expect(sources[0].secret).toEqual({ name: 'manager-bot', items: [{ key: 'DISCORD_BOT_TOKEN', path: 'bot/token' }] })
-      expect(sources.length).toBe(postOffice ? 4 : 1)
+      expect(sources.length).toBe(4)
     }
     expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).bot).toBeUndefined()
   })
@@ -143,8 +132,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
     ])
     expect(JSON.parse(find(docs, 'ConfigMap', 'schedule').data!['schedule.json']!)).toEqual(schedule)
     expect(find(docs, 'NetworkPolicy', 'programs').spec.egress[0].to[0].podSelector.matchLabels).toEqual({ 'switchboard/role': 'manager' })
-    // none without the post office, and none unless asked for
-    expect(render({ ...team, postOffice: false, programs: { idleNudge: { enabled: true } } }).some(d => d.metadata.name === 'idle-nudge')).toBe(false)
+    // none unless asked for
     expect(render(team).some(d => d.metadata.name === 'programs')).toBe(false)
     expect(() => render({ ...team, programs: { schedule: [{ agent: 'a', at: '7am', text: 'x' }] } })).toThrow(/does not match pattern/)
   })

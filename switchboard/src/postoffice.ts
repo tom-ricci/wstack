@@ -17,7 +17,7 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
-import { httpManager, pollHandovers, routing, type ManagerService, type Orders } from './agent.ts'
+import { pollHandovers, routing, type ManagerService, type Orders } from './agent.ts'
 import type { Config } from './config.ts'
 import { Switchboard } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from './link.ts'
@@ -124,7 +124,7 @@ export class Desk {
     this.transport = transport
     this.link = new AgentLink(id, new SqliteOutbox(join(config.stateDir, 'outbox.sqlite')), log)
     const link = this.link
-    this.manager = manager ?? (config.router ? httpManager(config.router) : null)
+    this.manager = manager ?? null
     const startAfresh = (reason: string) => void link.call('start-afresh', { reason }).catch(e => log(`start afresh: ${e}`))
     this.core = new Switchboard({
       config,

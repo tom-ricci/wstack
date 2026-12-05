@@ -512,8 +512,6 @@ if (import.meta.main) {
   Bun.serve({
     port: config.port,
     hostname: config.host ?? '127.0.0.1',
-    // a message's files, when a harness is asked for them: ten of 25 MB, base64
-    maxRequestBodySize: 400 * 1024 * 1024,
     // the agents' links: a reply's files come along as bytes
     websocket: { ...(office?.server.websocket ?? { message() {} }), maxPayloadLength: 400 * 1024 * 1024, idleTimeout: 120 },
     async fetch(request, server) {
@@ -522,13 +520,8 @@ if (import.meta.main) {
       if (request.method === 'POST' && url.pathname === '/say' && office) return office.say(request)
       if (request.method === 'GET' && url.pathname === '/agents' && office) return office.agents(request)
       try {
-        if (request.method === 'POST' && url.pathname === '/select') return Response.json(await manager.select((await request.json()) as SelectRequest))
-        if (request.method === 'POST' && url.pathname === '/preview') return Response.json(await manager.preview((await request.json()) as Parameters<typeof manager.preview>[0]))
-        if (request.method === 'POST' && url.pathname === '/pass') return Response.json(await manager.pass((await request.json()) as PassRequest))
-        if (url.pathname === '/handovers') return Response.json(manager.handovers(url.searchParams.get('agent') ?? ''))
-        if (url.pathname === '/orders') return Response.json(manager.orders(url.searchParams.get('agent') ?? ''))
-        if (request.method === 'POST' && url.pathname === '/ready') return Response.json(manager.ready((await request.json()) as { agent: string; id: string; written: boolean }))
-        if (request.method === 'POST' && url.pathname === '/report') return Response.json(await manager.report((await request.json()) as Report))
+        // agents reach the router and the supervisor only through their desks, signed in over the
+        // link: there is no route here that takes a caller's word for which agent it is
         if (url.pathname === '/status') return Response.json(await manager.status())
         if (ADMIN_PATHS.test(url.pathname)) {
           if (!adminSecret || request.headers.get('x-switchboard-admin') !== adminSecret) return new Response('forbidden', { status: 403 })

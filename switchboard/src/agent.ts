@@ -31,7 +31,7 @@ export async function fetchFiles(attachments: AttachmentInfo[], fetcher: typeof 
 /**
  * What a harness asks of the manager: the router's decisions and passes, previews of a message's
  * files, and the supervisor. A desk in the post office is in the manager's own process and is
- * given the manager itself; a harness in an agent's container asks over HTTP (httpManager).
+ * given the manager itself.
  */
 export type ManagerService = {
   select(request: SelectRequest, signal?: AbortSignal): Promise<{ wake?: string[]; reading?: string; loop?: string; attachments?: string; need?: string }>
@@ -44,27 +44,6 @@ export type ManagerService = {
   orders(agent: string, signal?: AbortSignal): Orders | null | Promise<Orders | null>
   /** An agent's harness says it has handed off and parked. */
   ready(report: { agent: string; id: string; written: boolean }, signal?: AbortSignal): unknown
-}
-
-/** The manager at an address, asked over HTTP. */
-export function httpManager(address: string, fetcher: typeof fetch = fetch): ManagerService {
-  const post = async (path: string, body: unknown, signal: AbortSignal | undefined, mustBeOk: boolean) => {
-    const response = await fetcher(new URL(path, address).href, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal })
-    if (mustBeOk && !response.ok) throw new Error(`the manager answered ${response.status}`)
-    return response.json()
-  }
-  return {
-    select: (request, signal) => post('/select', request, signal, true),
-    preview: (request, signal) => post('/preview', request, signal, true),
-    pass: (request, signal) => post('/pass', request, signal, false),
-    report: (report, signal) => post('/report', report, signal, false),
-    handovers: async (agent, signal) => (await fetcher(new URL(`/handovers?agent=${encodeURIComponent(agent)}`, address).href, { signal })).json(),
-    orders: async (agent, signal) => {
-      const response = await fetcher(new URL(`/orders?agent=${encodeURIComponent(agent)}`, address).href, { signal })
-      return response.ok ? response.json() : null
-    },
-    ready: (report, signal) => post('/ready', report, signal, true),
-  }
 }
 
 /** An answer within ms, or none: a manager that takes longer is treated as one that cannot be reached. */

@@ -1,8 +1,7 @@
 {{- $ns := .Release.Namespace -}}
-{{- $office := eq (include "switchboard.postOffice" .) "true" -}}
 {{- $p := .Values.programs | default dict -}}
-{{- $nudge := and $office ($p.idleNudge | default dict).enabled -}}
-{{- $schedule := and $office (gt (len ($p.schedule | default list)) 0) -}}
+{{- $nudge := ($p.idleNudge | default dict).enabled -}}
+{{- $schedule := gt (len ($p.schedule | default list)) 0 -}}
 {{- if or $nudge $schedule }}
 {{- $existing := lookup "v1" "Secret" $ns "programs" -}}
 {{- $old := ($existing.data | default dict) -}}

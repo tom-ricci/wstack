@@ -8,11 +8,10 @@
  * after interrupt(), which stops exactly what was running at that moment: a message enqueued after
  * it is never stopped by it. See session-host.ts for the session side.
  *
- * The harness (Discord, the record, the rules for what reaches the agent) runs in one of two places:
- * - here, with the agent's own bot (the default), or
- * - in the post office (postoffice.ts), with config.postOffice set: this process then holds no
- *   Discord token. It signs in to the post office over its link, which hands it messages and runs
- *   its tool calls, and it keeps only the session (see `linked` below).
+ * The harness (Discord, the record, the rules for what reaches the agent) runs in the post office
+ * (postoffice.ts), and this process holds no Discord token. It signs in to the post office over
+ * its link (config.postOffice), which hands it messages and runs its tool calls, and it keeps only
+ * the session (linked.ts).
  *
  * Programs on the same machine (watchers, start scripts) reach the session through a local
  * socket, with say.ts.
@@ -23,18 +22,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import { httpManager, pollHandovers, pollOrders, routing, type Orders } from './agent.ts'
+import type { Orders } from './agent.ts'
 import { configProblems, loadConfig } from './config.ts'
-import { Switchboard } from './core.ts'
-import { DiscordTransport } from './discord.ts'
 import { Handoff, type PrepareOrder } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
-import { LOCAL_NOTE } from './postoffice.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { sdkUsage, UsageWatch } from './usage.ts'
 import { Store } from './store.ts'
-import { callTool, instructions, toolList } from './tools.ts'
 
 let connected = false
 const log = (line: string) => {
@@ -47,9 +42,10 @@ process.on('uncaughtException', e => log(`uncaught exception: ${e}`))
 const config = loadConfig()
 const problems = configProblems(config)
 for (const problem of problems) log(problem)
-if (config.postOffice ? !config.linkToken : !config.token) process.exit(1)
+if (!config.postOffice) log('no post office: an agent signs in to one ("postOffice" in the config)')
+if (!config.postOffice || !config.linkToken) process.exit(1)
 
-// the session's own facts (its timers, Remote Control's session): kept here in both modes
+// the session's own facts (its timers, Remote Control's session)
 const store = new Store(join(config.stateDir, 'record.sqlite'))
 let session: Query | null = null
 /** Since when this agent is parked for a deploy: its session has ended, and this process waits. */
@@ -81,66 +77,17 @@ function say(from: string, text: string): string | null {
   return host.send(channelTag('local', { from }, text), `local ${from}`.trim())
 }
 
-// behind a post office, the session's facts also go there, where the harness reads them
-let side: Side
-let host: SessionHost
-if (config.postOffice) {
-  side = linkedSide(config, store, log, {
-    deliver,
-    say: (from, text) => say(from, text) !== null,
-    interrupt: () => host.interrupt(session),
-    permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
-    startAfresh,
-  })
-  host = new SessionHost(side.facts, log)
-} else {
-  host = new SessionHost(store, log)
-  side = localSide()
-}
+// the harness is in the post office: the session's facts go there, where the harness reads them
+const side: Side = linkedSide(config, store, log, {
+  deliver,
+  say: (from, text) => say(from, text) !== null,
+  interrupt: () => host.interrupt(session),
+  permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
+  startAfresh,
+})
+const host = new SessionHost(side.facts, log)
 host.asker = request => side.askPermission(request)
 host.onRead = messageId => side.markRead(messageId)
-
-/** The harness here, with this agent's own bot: the way switchboard has always run. */
-function localSide(): Side {
-  const transport = new DiscordTransport({ token: config.token, servers: config.servers, channels: config.channels, intents: config.intents, log })
-  const manager = config.router ? httpManager(config.router) : null
-  const routed = manager ? routing(manager, () => transport.me().id, startAfresh, log) : {}
-  const core = new Switchboard({
-    config,
-    store,
-    transport,
-    ...routed,
-    // a message sent after interrupt() is never stopped by it, so the follow-up can go in at once
-    interrupter: () => host.interrupt(session),
-    // parked for a deploy: the session has ended, and this process holds Discord until the restart
-    hold: () => (parkedAt !== null ? 'Parked for a deploy: back soon' : null),
-    // no probe: the host writes the session's state to the record as the CLI reports it, and the
-    // harness reads it there at once (a probe is cached for seconds, which is too slow here)
-    permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
-    log,
-    emit: notification => void deliver(notification),
-  })
-  return {
-    facts: store,
-    me: () => transport.me(),
-    instructions: () => instructions(config) + LOCAL_NOTE,
-    tools: () => toolList(config),
-    call: (name, args) => callTool(core, name, args),
-    markRead: messageId => core.markRead(messageId),
-    askPermission: request => core.askPermission(request),
-    stopGate: async alreadyBlocked => host.stop(alreadyBlocked),
-    announceFreshStart: marker => core.announceFreshStart(marker),
-    // the harness sees it at its next look (hold, above); have it look now
-    park: () => core.tick(),
-    orders: onOrders => (manager ? pollOrders(manager, () => transport.me().id, onOrders, log) : null),
-    async start() {
-      await core.start()
-      setInterval(() => void core.tick().catch(e => log(`tick failed: ${e}`)), 1000)
-      if (manager) pollHandovers(core, manager, () => transport.me().id, log)
-    },
-    stop: () => core.stop(),
-  }
-}
 
 // Remote Control, as an interactive session has with --remote-control: the CLI inside the session
 // runs its own bridge, under this name (see remote-control.ts)
@@ -241,8 +188,8 @@ if (fresh !== null) rmSync(freshMarker, { force: true })
 // handoff written before anything is lost (see handoff.ts)
 const resume = handoff?.shouldResume(hasConversation(process.cwd()), fresh !== null) ?? false
 
-// not connected within two minutes (Discord or DNS down at start, found when the cluster's DNS
-// was restarting; or the post office not up): exit, so the container starts again, rather than
+// not connected within two minutes (the post office not up, or DNS down at start, found when the
+// cluster's DNS was restarting): exit, so the container starts again, rather than
 // wait forever not listening. Only the connection counts: reading what was missed can take longer
 // on a big server.
 const deadline = setTimeout(() => {
@@ -250,24 +197,14 @@ const deadline = setTimeout(() => {
   log('could not connect within two minutes; exiting so the container restarts')
   process.exit(1)
 }, 120_000)
-if (!config.postOffice) {
-  // when many pods start at once the cluster's DNS can fail for a few seconds (seen with 24 test
-  // silos starting together): wait for it here, rather than exit and wait out the restart backoff
-  for (let i = 0; i < 12; i++) {
-    const ok = await import('dns/promises').then(d => d.lookup('discord.com')).then(() => true, () => false)
-    if (ok) break
-    log(`discord.com does not resolve yet; trying again in 5 s`)
-    await new Promise(r => setTimeout(r, 5000))
-  }
-}
-// started before the session: behind a post office, the tools and their instructions come from it
+// started before the session: the tools and their instructions come from the post office
 await side.start().catch(e => {
   log(`could not start: ${e}`)
   process.exit(1)
 })
 clearTimeout(deadline)
 
-// the tools run in this process, next to the harness (or are passed on to the post office)
+// the tools are offered here and passed on to the post office
 const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: side.instructions() })
 tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: side.tools() }))
 tools.server.setRequestHandler(CallToolRequestSchema, async request =>
