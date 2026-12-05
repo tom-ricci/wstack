@@ -10,7 +10,7 @@ const full = testConfig({ router: 'http://manager.test', paperCuts: 'forum1' })
 const bare = testConfig({})
 
 test('the tools an agent is offered, in order, with their descriptions and schemas', () => {
-  expect(toolList(full, true, true)).toMatchSnapshot()
+  expect(toolList(full, true)).toMatchSnapshot()
   expect(toolList(bare).map(t => t.name)).toMatchSnapshot()
 })
 

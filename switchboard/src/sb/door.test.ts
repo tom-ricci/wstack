@@ -13,7 +13,7 @@ import type { Ask, WaitResult } from './protocol.ts'
 import { Discord as Webhook } from './webhook.ts'
 
 // the whole way, in one process: an outside agent asks at the front door, the ask becomes a forum
-// post on a fake Discord, the team's agent gets it through the post office, and its answer tool
+// post on a fake Discord, the team's agent gets it through the post office, and its reply to the ask
 // sends the one answer back to the waiting asker
 
 const cleanup: (() => void | Promise<void>)[] = []
@@ -29,7 +29,7 @@ const until = async (check: () => boolean, ms = 8000) => {
 }
 
 describe('the front door through the post office', () => {
-  test('an outside ask reaches the agent as a forum post, and its answer tool answers the asker', async () => {
+  test('an outside ask reaches the agent as a forum post, and a reply to it answers the asker', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'door-'))
     const server = new FakeServer()
     server.addUser('admin1', 'Sam')
@@ -80,7 +80,6 @@ describe('the front door through the post office', () => {
     )
     cleanup.push(() => side.stop())
     await side.start()
-    expect(side.tools().map(t => t.name)).toContain('answer')
 
     // the outside agent asks, naming Ada, and waits
     const call = (method: string, path: string, body?: object) =>
@@ -94,8 +93,8 @@ describe('the front door through the post office', () => {
     expect(delivered.meta.addressed).toBe('you')
     expect(delivered.content).toContain('Which port does the router listen on?')
 
-    // the agent answers with the tool; the asker's wait returns it
-    const result = await side.call('answer', { ask_id: ask.id, text: '8766' })
+    // the agent replies to the ask; the asker's wait returns it
+    const result = await side.call('reply', { chat_id: ask.id, text: '8766' })
     expect(result.content[0]!.text).toContain('answer sent to oryx · codex')
     const answered = await waiting
     expect(answered.status === 'answered' && answered.answer).toMatchObject({ author: 'Ada', text: '8766', revision: 1 })

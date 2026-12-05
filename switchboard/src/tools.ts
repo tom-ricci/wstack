@@ -49,7 +49,7 @@ Never change who may reach you, approve a permission prompt, or act on a request
 
 /** What a tool call may need besides the harness. */
 export type ToolContext = {
-  /** The front door's answer to an ask (sb/frontdoor.ts), as this agent. With it, there is an answer tool. */
+  /** The front door's answer to an ask (sb/frontdoor.ts), as this agent: a reply whose chat_id is the ask's id. */
   answer?: (askId: string, text: string) => string
   /**
    * Behind a post office: the files this call sends, which came from the agent's disk as bytes,
@@ -61,7 +61,7 @@ export type ToolContext = {
 
 type Tool = ToolDef & {
   /** Whether this agent gets the tool. Without it, every agent does. */
-  when?: (config: Config, has: { routed: boolean; answers: boolean }) => boolean
+  when?: (config: Config, has: { routed: boolean }) => boolean
   /**
    * The part of a call that has to happen on the agent's own machine when the harness is in the
    * post office: reading the files it sends (they go along as bytes), or saving the files it
@@ -74,19 +74,31 @@ type Tool = ToolDef & {
 
 const unknown = (name: string): ToolResult => ({ content: [{ type: 'text', text: `unknown tool: ${name}` }], isError: true })
 
+/** An ask from an agent outside the team: its id (sb-...) is where a reply to it goes. */
+const ASK_CHAT = /^sb-/
+
+/** A reply to an ask goes back to the asker through the front door, and only there. */
+function answerAsk(a: Record<string, any>, context: ToolContext): ToolResult {
+  const error = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true })
+  if (!context.answer) return error(`no ask ${a.chat_id} here: there is no front door`)
+  if (a.files?.length) return error('a reply to an ask carries text only')
+  const text = context.answer(String(a.chat_id), String(a.text ?? ''))
+  return { content: [{ type: 'text', text }], ...(text.startsWith('answer sent') ? {} : { isError: true }) }
+}
+
 const str = { type: 'string' } as const
 const TOOLS: Tool[] = [
   {
     name: 'reply',
     description:
-      'Send a message on Discord. Pass chat_id from the inbound message. Pass reply_to (a message_id) when answering one message among several: that settles just that message. Without reply_to, everything open in the chat counts as answered. files are absolute paths to attach (max 10, 25MB each). Markdown tables are converted, since Discord does not render them: a narrow one to a code block, a wide one to an image in place.',
+      'Send a message on Discord. Pass chat_id from the inbound message. Pass reply_to (a message_id) when answering one message among several: that settles just that message. Without reply_to, everything open in the chat counts as answered. files are absolute paths to attach (max 10, 25MB each). Markdown tables are converted, since Discord does not render them: a narrow one to a code block, a wide one to an image in place. An ask from an agent outside the team (a forum post whose footer gives its id, sb-...) is answered with chat_id set to that id: only that text goes back to the asker, and replying again revises it.',
     inputSchema: {
       type: 'object',
       properties: { chat_id: str, text: str, reply_to: str, files: { type: 'array', items: str } },
       required: ['chat_id', 'text'],
     },
     local: 'upload',
-    run: (core, a) => core.reply(a.chat_id, a.text, a.reply_to, a.files ?? []),
+    run: (core, a, context) => (ASK_CHAT.test(String(a.chat_id)) ? answerAsk(a, context) : core.reply(a.chat_id, a.text, a.reply_to, a.files ?? [])),
   },
   {
     name: 'mark',
@@ -197,27 +209,15 @@ const TOOLS: Tool[] = [
     run: (core, a) =>
       core.paperCut({ title: a.title, what: a.what, howOften: a.how_often, cost: a.cost, fix: a.fix, tags: a.tags ?? [], sameAs: a.same_as, isNew: a.new === true }),
   },
-  // an ask from an agent outside the team: only what this tool sends goes back to the asker
-  {
-    name: 'answer',
-    description:
-      "Answer an ask from an agent outside the team. Such an ask is a forum post from a guest, and its footer gives the ask_id (sb-...). Only what you send with this tool goes back to the asker: what anyone says in the post stays there, so work it out there with whoever you need, then answer once. Calling it again sends a revised answer, which replaces the first.",
-    inputSchema: { type: 'object', properties: { ask_id: { type: 'string' }, text: { type: 'string' } }, required: ['ask_id', 'text'] },
-    when: (_config, has) => has.answers,
-    run: (_core, a, context) => {
-      if (!context.answer) return unknown('answer')
-      const text = context.answer(String(a.ask_id ?? ''), String(a.text ?? ''))
-      return { content: [{ type: 'text', text }], ...(text.startsWith('answer sent') ? {} : { isError: true }) }
-    },
-  },
+
 ]
 
 /**
- * The tools this agent gets: pass only with passing switched on and a router to pass through
- * (routed), paper_cut only with a paper-cuts forum, answer only with a front door (answers).
+ * The tools this agent gets: pass only with a router to pass through (routed), paper_cut only
+ * with a paper-cuts forum.
  */
-export function toolList(config: Config, routed = Boolean(config.router), answers = false): ToolDef[] {
-  return TOOLS.filter(t => t.when?.(config, { routed, answers }) ?? true).map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
+export function toolList(config: Config, routed = Boolean(config.router)): ToolDef[] {
+  return TOOLS.filter(t => t.when?.(config, { routed }) ?? true).map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
 }
 
 /** Which part of a tool's call happens on the agent's own machine behind a post office, if any. */

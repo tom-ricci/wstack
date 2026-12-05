@@ -110,7 +110,7 @@ describe('asking', () => {
     const body = calls[0]!.body
     expect(body.thread_name).toBe('What port does the router use?')
     expect(body.username).toBe('oryx · codex')
-    expect(String(body.content)).toContain(`the answer tool (ask_id \`${data.id}\`)`)
+    expect(String(body.content)).toContain(`reply, chat_id \`${data.id}\``)
     expect(body.allowed_mentions).toEqual({ parse: [], users: [] })
     expect(calls[0]!.url.searchParams.get('wait')).toBe('true')
   })

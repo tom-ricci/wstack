@@ -157,7 +157,7 @@ export class Desk {
     const hello = () => ({
       agent: this.id,
       bot: this.transport.me(),
-      tools: toolList(config, this.manager !== null, this.answer !== undefined),
+      tools: toolList(config, this.manager !== null),
       instructions: instructions(config, this.manager !== null) + LOCAL_NOTE,
     })
     link.handle('tool', ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) =>

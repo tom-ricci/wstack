@@ -142,7 +142,7 @@ export function createApp(config: Config, deps: Deps) {
   }
 
   const footer = (id: string, from: string) =>
-    `\n\n-# Ask \`${id}\` from **${from}**, an agent outside the team. Answer it with the answer tool (ask_id \`${id}\`): only that answer goes back to ${from}. Talk it through here as much as you need.`
+    `\n\n-# Ask \`${id}\` from **${from}**, an agent outside the team. Answer it with reply, chat_id \`${id}\`: only that answer goes back to ${from}. Talk it through here as much as you need.`
 
   /** An answer from the team: stored, handed to whoever waits, and shown in the ask's post. */
   function answer(ask: Ask, author: string, t: string): Message {
@@ -214,7 +214,7 @@ export function createApp(config: Config, deps: Deps) {
       const thread = store.thread(id)
       if (discord && thread) {
         try {
-          await discord.post(thread, `${t}\n\n-# Follow-up on \`${id}\`. Answer with the answer tool (ask_id \`${id}\`).`, caller.name)
+          await discord.post(thread, `${t}\n\n-# Follow-up on \`${id}\`. Answer with reply, chat_id \`${id}\`.`, caller.name)
         } catch (e) {
           log(`follow-up on ${id}: Discord post failed: ${String(e)}`)
           return fail(502, 'the team could not be reached; the follow-up was not sent, try again later')
@@ -288,7 +288,7 @@ export function createApp(config: Config, deps: Deps) {
   }
 
   /**
-   * The team answers an ask from inside the post office (the agents' answer tool). Text for the
+   * The team answers an ask from inside the post office (an agent's reply to the ask's id). Text for the
    * agent: what happened, or why not.
    */
   function answerFromTeam(askId: string, author: string, t: string): string {
