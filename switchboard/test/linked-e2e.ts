@@ -40,7 +40,7 @@ const harness: Omit<Config, 'stateDir' | 'token'> = {
 }
 const office = new PostOffice({
   dir: join(dir, 'office'),
-  desks: [{ id: 'ada', config: { ...harness, token: 'x', stateDir: '' }, linkToken: 'ada-link' }],
+  desks: [{ id: 'ada', config: { ...harness, token: 'x', stateDir: '' }, linkToken: 'ada-link-0123456789abcdef' }],
   transportFor: () => new Recording(server, server.users.get('botA')!),
   log: line => console.log(`[post office] ${line}`),
 })
@@ -58,7 +58,7 @@ writeFileSync(join(work, 'fruit.txt'), 'a fruit file')
 const agent = Bun.spawn(['bun', join(import.meta.dir, '../src/host.ts')], {
   cwd: work,
   // none of this machine's own agent settings: no Remote Control under its name, no state dir of its own
-  env: { ...process.env, SWITCHBOARD_REMOTE_CONTROL: '', SWITCHBOARD_STATE_DIR: state, SWITCHBOARD_CONFIG: configFile, SWITCHBOARD_LINK_TOKEN: 'ada-link', DISCORD_BOT_TOKEN: '', ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL ?? 'haiku', IS_SANDBOX: '1' },
+  env: { ...process.env, SWITCHBOARD_REMOTE_CONTROL: '', SWITCHBOARD_STATE_DIR: state, SWITCHBOARD_CONFIG: configFile, SWITCHBOARD_LINK_TOKEN: 'ada-link-0123456789abcdef', DISCORD_BOT_TOKEN: '', ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL ?? 'haiku', IS_SANDBOX: '1' },
   stdout: 'inherit',
   stderr: 'inherit',
 })

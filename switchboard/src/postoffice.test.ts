@@ -49,10 +49,10 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
   const open = async (port = 0) => {
     const office = new PostOffice({
       dir: join(dir, 'office'),
-      desks: [{ id: 'ada', config, linkToken: 'ada-token' }],
+      desks: [{ id: 'ada', config, linkToken: 'ada-token-0123456789abcdef' }],
       transportFor: () => transport,
       awayAfterMs: options.awayAfterMs ?? 200,
-      programs: [{ name: 'idle-nudge', token: 'nudge-token' }],
+      programs: [{ name: 'idle-nudge', token: 'nudge-token-0123456789abcdef' }],
       manager: options.manager,
     })
     const http = Bun.serve({
@@ -74,7 +74,7 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
   const answers: [string, boolean][] = []
   let interrupts = 0
   let parked = false
-  const agent = (token = 'ada-token') => {
+  const agent = (token = 'ada-token-0123456789abcdef') => {
     const agentConfig: Config = { ...config, token: '', stateDir: agentDir, postOffice: `ws://127.0.0.1:${http.port}/link`, linkToken: token }
     const store = new Store(join(agentDir, 'record.sqlite'))
     const side: Side = linkedSide(agentConfig, store, () => {}, {
@@ -352,10 +352,10 @@ describe('the post office', () => {
     const say = (token: string, body: object) =>
       w.office.say(new Request('http://po/say', { method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) }))
     expect((await say('wrong', { agent: 'ada', text: 'hi' })).status).toBe(401)
-    expect((await say('nudge-token', { agent: 'nobody', text: 'hi' })).status).toBe(404)
-    expect((await say('nudge-token', { agent: 'ada', text: ' ' })).status).toBe(400)
+    expect((await say('nudge-token-0123456789abcdef', { agent: 'nobody', text: 'hi' })).status).toBe(404)
+    expect((await say('nudge-token-0123456789abcdef', { agent: 'ada', text: ' ' })).status).toBe(400)
     // the agent is not there yet: kept, and handed over when it signs in
-    const r = await say('nudge-token', { agent: 'ada', text: 'you have been idle for 30 min', from: 'Thomas' })
+    const r = await say('nudge-token-0123456789abcdef', { agent: 'ada', text: 'you have been idle for 30 min', from: 'Thomas' })
     expect(await r.json()).toEqual({ seq: 1, delivered: false })
     const { side } = w.agent()
     await side.start()
@@ -372,6 +372,6 @@ describe('the post office', () => {
     await side.start()
     side.facts.setFact('session', JSON.stringify({ state: 'working', at: 1, hook: true }))
     await until(() => w.desk.store.getFact('session') !== null)
-    expect(await ask('nudge-token').json()).toEqual([{ id: 'ada', name: 'Ada', linked: true, parked: false, open: 0, session: 'working' }])
+    expect(await ask('nudge-token-0123456789abcdef').json()).toEqual([{ id: 'ada', name: 'Ada', linked: true, parked: false, open: 0, session: 'working' }])
   })
 })

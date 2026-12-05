@@ -62,7 +62,7 @@ describe('the front door through the post office', () => {
     const config = testConfig({ stateDir: '', admins: ['admin1'], channels: ['bridge'], features: {} })
     const office = new PostOffice({
       dir: join(dir, 'office'),
-      desks: [{ id: 'ada', config, linkToken: 't' }],
+      desks: [{ id: 'ada', config, linkToken: 'ada-token-0123456789abcdef' }],
       transportFor: () => new FakeTransport(server, server.users.get('botA')!),
       answer: (id, author, text) => door.answer(id, author, text),
     })
@@ -73,7 +73,7 @@ describe('the front door through the post office', () => {
     // the agent: its session is a stand-in that answers whatever ask it is handed
     const got: Notification[] = []
     const side = linkedSide(
-      { ...config, token: '', stateDir: join(dir, 'agent'), postOffice: `ws://127.0.0.1:${http.port}/link`, linkToken: 't' },
+      { ...config, token: '', stateDir: join(dir, 'agent'), postOffice: `ws://127.0.0.1:${http.port}/link`, linkToken: 'ada-token-0123456789abcdef' },
       new Record(join(dir, 'agent', 'record.sqlite')),
       () => {},
       { deliver: n => (got.push(n), true), say: () => true, interrupt: async () => {}, permissionAnswer: () => {}, startAfresh: () => {} },

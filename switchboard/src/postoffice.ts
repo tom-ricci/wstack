@@ -21,6 +21,7 @@ import { pollHandovers, routing, type ManagerService, type Orders } from './agen
 import type { Config } from './config.ts'
 import { Switchboard } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from './link.ts'
+import { Senders } from './senders.ts'
 import { stopGate } from './stopgate.ts'
 import { Store } from './store.ts'
 import { callTool, instructions, toolList } from './tools.ts'
@@ -283,11 +284,11 @@ export class PostOffice {
   readonly links = new Map<string, AgentLink>()
   readonly server: LinkServer
   private readonly log: (line: string) => void
-  private readonly programs = new Map<string, string>()
+  private readonly senders = new Senders()
 
   constructor(options: PostOfficeOptions) {
     const log = (this.log = options.log ?? (() => {}))
-    const tokens = new Map<string, string>()
+    const senders = this.senders
     for (const spec of options.desks) {
       const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
       const deskLog = (line: string) => log(`${spec.id}: ${line}`)
@@ -296,10 +297,10 @@ export class PostOffice {
       if (options.onLongAway) desk.onLongAway = ms => options.onLongAway!(desk, ms)
       this.desks.set(spec.id, desk)
       this.links.set(spec.id, desk.link)
-      tokens.set(spec.linkToken, spec.id)
+      senders.add(spec.linkToken, { kind: 'agent', name: spec.id })
     }
-    this.server = new LinkServer(this.links, token => tokens.get(token) ?? null, log, (agent, up) => this.desks.get(agent)?.linkChanged(up))
-    for (const p of options.programs ?? []) this.programs.set(p.token, p.name)
+    for (const p of options.programs ?? []) senders.add(p.token, { kind: 'program', name: p.name })
+    this.server = new LinkServer(this.links, token => senders.who(token, 'agent')?.name ?? null, log, (agent, up) => this.desks.get(agent)?.linkChanged(up))
   }
 
   /** A deploy was ordered or released: every desk tells its agent. */
@@ -309,8 +310,7 @@ export class PostOffice {
 
   /** For programs (GET /agents, with a program token): each agent and what its session is doing. */
   agents(request: Request): Response {
-    const auth = request.headers.get('authorization') ?? ''
-    if (!auth.startsWith('Bearer ') || !this.programs.has(auth.slice(7).trim())) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
+    if (!this.senders.bearer(request, 'program')) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
     return Response.json(
       [...this.desks.values()].map(d => ({ id: d.id, name: d.transport.me().name || d.id, ...d.state() })),
     )
@@ -322,8 +322,7 @@ export class PostOffice {
    * program it is.
    */
   async say(request: Request): Promise<Response> {
-    const auth = request.headers.get('authorization') ?? ''
-    const from = auth.startsWith('Bearer ') ? this.programs.get(auth.slice(7).trim()) : undefined
+    const from = this.senders.bearer(request, 'program')?.name
     if (!from) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
     const body = (await request.json().catch(() => ({}))) as { agent?: string; text?: string }
     const desk = body.agent ? this.desks.get(body.agent) : undefined
