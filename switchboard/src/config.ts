@@ -33,11 +33,6 @@ export type Timing = {
    */
   quietMs: number
   /**
-   * How long to wait after a person's message for another from them in the same chat, so a
-   * message sent in pieces is handled as one. Each new piece restarts the wait. 0 turns it off.
-   */
-  burstMs: number
-  /**
    * How long a message the router gave this agent may go without an outcome, while the session
    * is not working, before it is passed on as if the agent had passed it. 0 turns this off.
    */
@@ -158,7 +153,6 @@ export const DEFAULT_TIMING: Timing = {
   contextLimit: 15,
   digestMs: 3 * 60_000,
   quietMs: 10 * 60_000,
-  burstMs: 0,
   passAfterMs: 4 * 60_000,
   handoffAt: 0.8,
   handoffNowAt: 0.9,

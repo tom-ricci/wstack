@@ -1343,91 +1343,6 @@ describe('splitting long text', () => {
   })
 })
 
-describe('a message sent in pieces', () => {
-  const config: RouterConfig = {
-    port: 0, model: 'test',
-    agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }],
-  }
-
-  test('is handed over once, as one message, after the sender stops; the router decides on the whole of it', async () => {
-    const seen: string[] = []
-    const router = createRouter(config, async text => {
-      seen.push(text)
-      return text.includes('Everyone') ? '{"wake": ["agentA", "agentB", "agentC"]}' : '{"wake": ["agentA"]}'
-    }, 0)
-    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { timing: { burstMs: 5000 }, features: { plainHistory: true } })
-    await w.start()
-    w.server.post(ADMIN, GENERAL, 'say your favourite colour')
-    await w.settle()
-    w.clock.advance(3000)
-    await w.tick()
-    w.server.post(ADMIN, GENERAL, 'Everyone')
-    await w.settle()
-    w.clock.advance(4000)
-    await w.tick()
-    expect(seen).toHaveLength(0) // still within the wait after the last piece
-    w.clock.advance(2000)
-    await w.tick()
-    await w.settle()
-    expect(seen).toHaveLength(1)
-    expect(seen[0]).toContain('say your favourite colour') // the earlier piece is in the router's view
-    for (const a of Object.values(w.agents)) {
-      expect(a.got).toHaveLength(1)
-      expect(a.got[0]!.content).toContain('[Earlier in #general]')
-      expect(a.got[0]!.content).toContain('say your favourite colour')
-      expect(a.got[0]!.content).toContain('[The message]\nEveryone')
-    }
-    // one reply settles both pieces
-    await w.agents.agentA!.core.reply(GENERAL, 'blue')
-    expect(w.agents.agentA!.store.open()).toHaveLength(0)
-    // a reply to the last piece, or a mark on the first, settles all of it too (found live: the
-    // Stop hook kept asking about the first piece after a reply to the last)
-    const last = w.agents.agentB!.got[0]!.meta.message_id!
-    await w.agents.agentB!.core.reply(GENERAL, 'green', last) // NOT SENT: Ada's reply is new to Bo
-    expect(await w.agents.agentB!.core.reply(GENERAL, 'green', last)).toStartWith('sent')
-    expect(w.agents.agentB!.store.open()).toHaveLength(0)
-    const first = w.agents.agentC!.store.recent(GENERAL, 5).find(r => r.content === 'say your favourite colour')!.id
-    await w.agents.agentC!.core.mark(GENERAL, 'done', first)
-    expect(w.agents.agentC!.store.open()).toHaveLength(0)
-  })
-
-  test('a piece that names the agent makes the whole of it the agent\'s, without asking the router', async () => {
-    let asked = 0
-    const router = createRouter(config, async () => (asked++, '{"wake": ["agentC"]}'), 0)
-    const w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { timing: { burstMs: 5000 } })
-    await w.start()
-    w.server.post(ADMIN, GENERAL, '<@agentB> quick one')
-    await w.settle()
-    w.clock.advance(2000)
-    w.server.post(ADMIN, GENERAL, 'what is 6 times 7')
-    await w.settle()
-    w.clock.advance(6000)
-    await w.tick()
-    await w.settle()
-    expect(w.agents.agentB!.got).toHaveLength(1)
-    expect(w.agents.agentB!.got[0]!.content).toContain('quick one')
-    // agentA and agentC still route the second piece; only agentB treats it as its own
-    expect(w.agents.agentB!.got[0]!.content).toContain('what is 6 times 7')
-  })
-
-  test('different senders are not joined, and with no wait set nothing waits', async () => {
-    const w = world(undefined, undefined, { timing: { burstMs: 5000 } })
-    await w.start()
-    w.server.post(ADMIN, GENERAL, '<@agentA> one')
-    await w.settle()
-    w.server.post(MEMBER, GENERAL, '<@agentA> two')
-    await w.settle()
-    w.clock.advance(6000)
-    await w.tick()
-    expect(w.agents.agentA!.got).toHaveLength(2)
-    const v = world()
-    await v.start()
-    v.server.post(ADMIN, GENERAL, '<@agentA> now')
-    await v.settle()
-    expect(v.agents.agentA!.got).toHaveLength(1)
-  })
-})
-
 describe('interrupting a turn for a follow-up', () => {
   test('a follow-up from the same person, while the agent works on their message, stops the turn once; other messages do not', async () => {
     const stops: string[] = []
@@ -1752,9 +1667,8 @@ describe('files on a message', () => {
   })
 })
 
-test('a new team gets the setup that tested best: plain history, passing and interrupts on, no burst wait', () => {
+test('a new team gets the setup that tested best: plain history, passing and interrupts on', () => {
   expect(DEFAULT_FEATURES).toEqual({ plainHistory: true, pass: true, interrupt: true, addressedOnly: false, handoff: false })
-  expect(DEFAULT_TIMING.burstMs).toBe(0)
 })
 
 test('addressedOnly: in a team of plugin agents, a message that names nobody stays context; a mention and "everyone" arrive', async () => {

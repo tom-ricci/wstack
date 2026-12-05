@@ -11,7 +11,7 @@
  */
 
 import { join } from 'path'
-import { Classifier, ROUTER_WAIT_MS } from './classify.ts'
+import { Classifier } from './classify.ts'
 import { checkSendable, type Config } from './config.ts'
 import { downloaded } from './download.ts'
 import type { SelectRequest } from './router.ts'
@@ -111,12 +111,6 @@ export class Switchboard {
   private previewer: CoreOptions['previewer'] | null
   /** When the turn was last interrupted, so that a burst of follow-ups interrupts it once. */
   private interruptedAt = 0
-  /** Person's messages waiting for the burst to end before the router is asked, by when to ask. */
-  private toRoute = new Map<string, number>()
-  /** The earlier pieces of a message sent in pieces, by the id of the last piece. */
-  private pieces = new Map<string, string[]>()
-  /** The pieces of a message handed over in pieces, each id mapped to all of them: they are settled together. */
-  private together = new Map<string, string[]>()
   /** Messages deleted while being recorded. */
   private goneEarly = new Set<string>()
   /** When start() began. */
@@ -126,8 +120,6 @@ export class Switchboard {
   private heldFor: string | null = null
   /** Messages being recorded right now. */
   private inFlight = new Map<string, Promise<void>>()
-  /** Last pieces that stand for a piece said to this agent. */
-  private toMe = new Set<string>()
   private report: CoreOptions['report'] | null
   private presence: { value: string; at: number } = { value: '', at: 0 }
   private lastActivity = 0
@@ -187,7 +179,6 @@ export class Switchboard {
   /** Connects, then reads everything said while this agent was not listening. */
   async start(): Promise<void> {
     this.startedAt = this.now()
-    this.loadPieces()
     this.held = []
     await this.transport.start({
       onMessage: msg => {
@@ -404,41 +395,9 @@ export class Switchboard {
 
     const first = this.who.starts(msg, channel, kind, addressed, now, { router: this.selector !== null, contextOnly: options.contextOnly })
     const state = first.state
-    let { dueAt, routed } = first
-    // a person's message sent in pieces is one message: the earlier pieces not yet handed over
-    // become the start of the last one, and the wait begins again
-    const burst = this.config.timing.burstMs
-    let routeLater = false
-    if (burst > 0 && !missed && state === 'queued' && isPerson(kind)) {
-      const earlier = this.store
-        .recent(msg.channelId, 20)
-        .filter(r => r.authorId === msg.authorId && r.state === 'queued' && r.id !== msg.id)
-      if (earlier.length > 0) {
-        const ids = earlier.flatMap(r => [...(this.pieces.get(r.id) ?? []), r.id])
-        for (const r of earlier) {
-          this.store.setState(r.id, 'context')
-          this.toRoute.delete(r.id)
-          this.pieces.delete(r.id)
-        }
-        this.pieces.set(msg.id, ids)
-        // a piece said to this agent makes the whole of it said to this agent, however many pieces back
-        const toMe = ids.some(id => this.store.get(id)?.addressed === 'you')
-        if (toMe) this.toMe.add(msg.id)
-        this.savePieces()
-        if (toMe && routed) {
-          routed = false
-          dueAt = now
-        }
-      }
-      if (dueAt !== null) dueAt += burst
-      if (routed) {
-        routeLater = true
-        this.toRoute.set(msg.id, now + burst)
-        this.savePieces()
-      }
-    }
+    const { dueAt, routed } = first
     this.record(msg, state, dueAt, missed, channel)
-    if (routed && !routeLater) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
+    if (routed) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
     if (kind === 'self' && this.sending === 0 && !this.sentIds.has(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
       const target = msg.replyToId ? this.store.get(msg.replyToId) : null
@@ -514,7 +473,7 @@ export class Switchboard {
     // picked this agent, it is still this agent's to answer, so it goes out as a message of its own
     // (found by the fuzzer: the pick was dropped, the router counted the agent as holding it, and
     // when the others passed, nobody told the sender)
-    const shownOnly = row.state === 'context' && row.shown === 1 && row.deliveredAt === null && ![...this.pieces.values()].some(ids => ids.includes(row.id))
+    const shownOnly = row.state === 'context' && row.shown === 1 && row.deliveredAt === null
     if (shownOnly && picked.includes(this.selfId) && row.addressed !== 'someone_else') {
       await handOver({ given: true })
       return
@@ -527,8 +486,6 @@ export class Switchboard {
     }
     if (row.addressed === 'someone_else') {
       this.store.setState(msg.id, 'context')
-      // what it carried was not said to that someone: it is decided on by itself
-      this.releasePieces(msg.id, true, true)
       return
     }
     if (picked.includes(this.selfId)) {
@@ -593,35 +550,6 @@ export class Switchboard {
     }
     this.store.markDeleted(messageId)
     if (row.state === 'delivered' || row.state === 'queued') this.store.resolve(messageId, 'deleted', this.now())
-    // the last piece of a message sent in pieces is gone before it was handed over: the piece
-    // before it takes its place, so the rest of what the person said is not lost with it
-    this.releasePieces(messageId, row.state === 'queued', false)
-  }
-
-  /**
-   * The message that carried earlier pieces will not be handed over (deleted, or edited to be for
-   * someone else): the latest piece left takes its place, with the ones before it.
-   */
-  private releasePieces(messageId: string, wasQueued: boolean, askRouter: boolean): void {
-    const pieces = this.pieces.get(messageId)
-    this.pieces.delete(messageId)
-    const wasToMe = this.toMe.delete(messageId)
-    const routing = this.toRoute.delete(messageId)
-    if (pieces) this.savePieces()
-    if (!wasQueued || !pieces) return
-    const live = pieces.filter(id => this.store.get(id)?.deleted === 0)
-    const heir = live.pop()
-    if (!heir) return
-    if (live.length > 0) this.pieces.set(heir, live)
-    if (wasToMe) this.toMe.add(heir)
-    this.savePieces()
-    const now = this.now()
-    if ((routing || (askRouter && this.selector)) && !wasToMe && this.store.get(heir)?.addressed !== 'you') {
-      this.store.setState(heir, 'queued', now + ROUTER_WAIT_MS)
-      this.toRoute.set(heir, now)
-    } else {
-      this.store.setState(heir, 'queued', now)
-    }
   }
 
   /** A person reacting to one of this agent's messages is told to the agent; nothing else is. */
@@ -696,16 +624,6 @@ export class Switchboard {
   private async tickOnce(): Promise<void> {
     const now = this.now()
     if (now - Number(this.store.getFact('alive_at') ?? 0) > 5000) this.store.setFact('alive_at', String(now))
-    for (const [id, at] of this.toRoute) {
-      if (at > now) continue
-      this.toRoute.delete(id)
-      this.savePieces()
-      const row = this.store.get(id)
-      if (!row || row.state !== 'queued') continue
-      const channel = await this.channelOf(row.channelId)
-      const msg = { id: row.id, channelId: row.channelId, authorId: row.authorId, authorName: row.authorName, content: row.content, createdAt: row.createdAt, mentions: [], attachments: JSON.parse(row.attachments) } as unknown as Msg
-      void this.route(msg, channel, row.kind, row.addressed).catch(e => this.log(`router: ${e}`))
-    }
     // held: the router still says whom a message is for, but nothing is handed over
     const why = this.holding(now)
     if (why !== this.heldFor) {
@@ -790,11 +708,6 @@ export class Switchboard {
     this.store.markDelivered(row.id, now)
     // the note was for this hand-over; that the message may be passed on outlasts it
     this.store.setNote(row.id, note.given ? { given: true } : {})
-    // the earlier pieces of it are handed over with it, and settled with it
-    const parts = this.pieces.get(row.id) ?? []
-    for (const id of parts) this.store.markDelivered(id, now)
-    if (parts.length > 0) for (const id of [...parts, row.id]) this.together.set(id, [...parts, row.id])
-    if (this.pieces.delete(row.id)) this.savePieces()
     this.store.setFact('last_delivery', JSON.stringify({ chatId: row.channelId, messageId: row.id, at: now }))
     for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
     this.store.markShown([...before, ...after].map(r => r.id))
@@ -1162,28 +1075,10 @@ export class Switchboard {
   private async settle(row: Row, outcome: Outcome): Promise<void> {
     if (row.state !== 'delivered') return
     this.store.resolve(row.id, outcome, this.now())
-    await this.settleParts(row.id, outcome)
     if (row.kind === 'agent') return
     await this.signal(row, this.config.reactions.seen, false)
     if (outcome === 'done') await this.signal(row, this.config.reactions.done, true)
     if (outcome === 'no_reply_needed') await this.signal(row, this.config.reactions.noted, true)
-  }
-
-  /** Which pieces wait for which message, kept in the record so that a restart in the middle of a burst loses none. */
-  private savePieces(): void {
-    this.store.setFact('pieces', JSON.stringify({ pieces: [...this.pieces], toMe: [...this.toMe], toRoute: [...this.toRoute] }))
-  }
-
-  private loadPieces(): void {
-    try {
-      const saved = JSON.parse(this.store.getFact('pieces') ?? 'null') as { pieces: [string, string[]][]; toMe: string[]; toRoute?: [string, number][] } | null
-      if (!saved) return
-      for (const [id, ids] of saved.pieces) if (this.store.get(id)?.state === 'queued') this.pieces.set(id, ids)
-      for (const [id, at] of saved.toRoute ?? []) if (this.store.get(id)?.state === 'queued') this.toRoute.set(id, at)
-      for (const id of saved.toMe) if (this.pieces.has(id)) this.toMe.add(id)
-    } catch {
-      // an unreadable record of pieces only costs the joining of pieces that were waiting
-    }
   }
 
   /**
@@ -1205,24 +1100,6 @@ export class Switchboard {
       return false
     }
     return true
-  }
-
-  /** The pieces a message was handed over with, itself included; empty if it came whole. For tests. */
-  piecesOf(id: string): string[] {
-    return [...(this.together.get(id) ?? [])]
-  }
-
-  /** The other pieces of a message sent in pieces take the outcome one of them got. */
-  private async settleParts(id: string, outcome: Outcome): Promise<void> {
-    const group = this.together.get(id)
-    if (!group) return
-    for (const other of group) this.together.delete(other)
-    for (const other of group) {
-      const r = other === id ? null : this.store.get(other)
-      if (!r || r.state !== 'delivered') continue
-      this.store.resolve(r.id, outcome, this.now())
-      await this.signal(r, this.config.reactions.seen, false)
-    }
   }
 
   /**
@@ -1290,7 +1167,6 @@ export class Switchboard {
     const answer = await this.passer!({ message: row.id, agent: this.selfId, reason: reason.slice(0, 300), suggest, ...(row.addressed === 'you' ? { addressed: true } : {}) })
     if (!answer) return 'the router could not be reached, so the message is still yours: answer or mark it'
     this.store.resolve(row.id, 'passed', this.now())
-    await this.settleParts(row.id, 'passed')
     await this.signal(row, this.config.reactions.seen, false)
     this.active(true)
     if (answer.next) return `passed to ${answer.next}`

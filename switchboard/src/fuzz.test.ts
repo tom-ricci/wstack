@@ -44,7 +44,6 @@ async function run(seed: number): Promise<Run> {
   const r = rng(seed)
   const features: Features = { plainHistory: r.chance(0.5), pass: r.chance(0.6), interrupt: r.chance(0.3), addressedOnly: false, handoff: false }
   const timing: Partial<Timing> = {
-    burstMs: r.pick([0, 0, 3000, 6000, 10000]),
     passAfterMs: r.pick([0, 60_000, 240_000]),
     digestMs: r.pick([0, 180_000]),
   }
@@ -53,7 +52,7 @@ async function run(seed: number): Promise<Run> {
   // CLI reports, through SessionHost, and an interrupt stops the running turn
   const hosted = r.chance(0.4)
   const problems: string[] = []
-  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, pieces: 0, restarts: 0, interrupts: 0, stopBlocks: 0 }
+  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, restarts: 0, interrupts: 0, stopBlocks: 0 }
 
   let time = 1_700_000_000_000
   const now = () => time
@@ -175,21 +174,10 @@ async function run(seed: number): Promise<Run> {
       }
     }
   }
-  // messages that travelled as a piece of a later one, for some agent
-  const travelled = new Set<string>()
-  const notePieces = () => {
-    for (const a of Object.values(agents)) {
-      for (const n of a.got) {
-        const group = n.meta.message_id ? a.core.piecesOf(n.meta.message_id) : []
-        for (const id of group) if (id !== n.meta.message_id) travelled.add(id)
-      }
-    }
-  }
   const tickAll = async () => {
     await collect()
     for (const a of Object.values(agents)) await a.core.tick()
     await settle()
-    notePieces()
   }
   for (const a of Object.values(agents)) await a.core.start()
 
@@ -234,23 +222,9 @@ async function run(seed: number): Promise<Run> {
   }
 
   /** A piece is settled with the message it was handed over in, at once, not when a reminder comes. */
-  const orphans = (a: Agent) => {
-    for (const row of a.store.open()) {
-      for (const other of a.core.piecesOf(row.id)) {
-        const o = a.store.get(other)
-        if (other !== row.id && o?.state === 'resolved' && o.outcome !== 'deleted') {
-          problems.push(`${a.id}: piece ${row.id} is still open though ${other}, handed over with it, was settled as ${o.outcome}`)
-        }
-      }
-    }
-  }
-
   const steps = r.int(15, 60)
   const lastBy = new Map<string, string>()
   const gone = new Set<string>()
-  // every message ever posted, deleted ones included (the fake server forgets those)
-  const everything = () => [...server.messages, ...deletedMsgs].sort((x, y) => x.createdAt - y.createdAt || Number(x.id) - Number(y.id))
-  const deletedMsgs: typeof server.messages = []
   for (let step = 0; step < steps; step++) {
     const roll = r.next()
     const channel = r.pick(CHANNELS)
@@ -272,8 +246,6 @@ async function run(seed: number): Promise<Run> {
     } else if (roll < 0.78) {
       const last = lastBy.get(r.pick(PEOPLE) + channel)
       if (last && !gone.has(last)) {
-        const m = server.messages.find(x => x.id === last)
-        if (m) deletedMsgs.push(m)
         server.deleteMessage(last)
         gone.add(last)
       }
@@ -293,7 +265,6 @@ async function run(seed: number): Promise<Run> {
         lastBy.set(who + channel, m.id)
         stats.posts!++
         if (race === 'delete') {
-          deletedMsgs.push(m)
           server.deleteMessage(m.id)
           gone.add(m.id)
         }
@@ -307,13 +278,12 @@ async function run(seed: number): Promise<Run> {
     if (process.env.FUZZ_WATCH) {
       for (const w of process.env.FUZZ_WATCH.split(',')) trace(`watch ${w} after step ${step} (roll ${roll.toFixed(2)}): ${AGENTS.map(id => `${id}=${agents[id]!.store.get(w)?.state ?? '-'}/${agents[id]!.store.get(w)?.addressed ?? '-'}/${agents[id]!.store.get(w)?.outcome ?? '-'}`).join(' ')}`)
     }
-    // time passes: often a little (pieces of one message), sometimes a lot
+    // time passes: often a little, sometimes a lot
     time += r.pick([500, 1500, 2500, 4000, 8000, 20_000, 70_000])
     await tickAll()
     for (const a of Object.values(agents)) {
       while (a.todo.length > 0 && r.chance(0.6)) {
         await act(a, a.todo.shift()!, false)
-        orphans(a)
         endTurn(a)
       }
     }
@@ -326,7 +296,6 @@ async function run(seed: number): Promise<Run> {
     for (const a of Object.values(agents)) {
       while (a.todo.length > 0) {
         await act(a, a.todo.shift()!, true)
-        orphans(a)
         endTurn(a)
       }
     }
@@ -344,7 +313,7 @@ async function run(seed: number): Promise<Run> {
     const told = notices.some(n => n.replyToId === m.id)
     const outcomes = AGENTS.map(id => agents[id]!.store.get(m.id)?.outcome ?? null).filter(o => o !== null)
     // a piece is passed with its whole message, and the notice goes on the whole
-    if (deliveredTo.has(m.id) && !travelled.has(m.id) && outcomes.length > 0 && outcomes.every(o => o === 'passed') && !told) {
+    if (deliveredTo.has(m.id) && outcomes.length > 0 && outcomes.every(o => o === 'passed') && !told) {
       problems.push(`a person's message ${m.id} was passed by everyone who had it, and nobody said so`)
     }
     if (told && outcomes.some(o => o === 'replied' || o === 'done')) problems.push(`message ${m.id} got a "nobody took this" notice though an agent took it`)
@@ -358,15 +327,12 @@ async function run(seed: number): Promise<Run> {
     const stuck = a.store.due(time + 10 * 60_000)
     if (stuck.length > 0) problems.push(`${a.id} has ${stuck.length} messages queued long after they were due`)
     for (const line of a.logs) if (/tick failed|unhandled|TypeError|ReferenceError/.test(line)) problems.push(`${a.id} log: ${line}`)
-    // pieces: every message handed over without being "the message" was joined to a later one by the same person in the same chat
+    // every message marked handed over was handed over to this agent
     for (const m of server.messages) {
       const row = a.store.get(m.id)
       if (!row || row.deliveredAt === null || deliveredTo.get(m.id)?.has(a.id)) continue
       if (row.kind !== 'admin' && row.kind !== 'member') continue
-      const partner = everything().find(o => o.authorId === m.authorId && o.channelId === m.channelId && o.createdAt >= m.createdAt && o.id !== m.id && deliveredTo.get(o.id)?.has(a.id))
-      stats.pieces!++
-      if (!partner) problems.push(`${a.id}: message ${m.id} was marked handed over, but no later message of the same sender in that chat was`)
-      if (!timing.burstMs) problems.push(`${a.id}: message ${m.id} was handed over as a piece with no wait set`)
+      problems.push(`${a.id}: message ${m.id} was marked handed over, but was never handed over`)
     }
   }
   if (notices.length !== new Set(notices.map(n => n.replyToId)).size) problems.push('a message got more than one "nobody took this" notice')
