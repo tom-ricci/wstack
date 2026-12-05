@@ -8,58 +8,35 @@
  *
  * Nothing here talks to Discord or to Claude Code directly: the transport and `emit` do, so the
  * whole of it runs in tests with a fake transport and a clock that is moved by hand.
+ *
+ * This file starts up, hears, and decides at each tick what happens next. The rest is done by
+ * the parts it holds: who a message is from and for (classify.ts), what the session is doing
+ * (watch.ts), what goes out to a chat (outbox.ts), handing messages over and what follows
+ * (handover.ts), and what the agent can do with its tools (actions.ts).
  */
 
-import { join } from 'path'
+import { Actions, type PaperCut } from './actions.ts'
 import { Classifier } from './classify.ts'
-import { checkSendable, type Config } from './config.ts'
-import { downloaded } from './download.ts'
+import type { Config } from './config.ts'
 import type { SelectRequest } from './router.ts'
-import { attr, bodyText, clock, contextLine, deliveryText, excerpt, MESSAGE_LIMIT, neutral, place, roleWord } from './format.ts'
-import { compose } from './tables.ts'
+import { attr, bodyText, clock, contextLine, excerpt, neutral, place, roleWord } from './format.ts'
+import { Handover } from './handover.ts'
+import { Outbox } from './outbox.ts'
 import { idAfter, noteOf, textOf, type Note, type Row, type Store } from './store.ts'
 import {
-  isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type Notification, type Outcome, type PermissionRequest,
-  type Presence, type Reaction, type SenderKind, type SendOptions, type Transport,
+  isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type Notification, type PermissionRequest,
+  type Reaction, type SenderKind, type Transport,
 } from './types.ts'
+import { SessionWatch } from './watch.ts'
+
+export type { PaperCut } from './actions.ts'
+export type { Session } from './watch.ts'
 
 /** "yes abcde" / "no abcde": an answer to a permission prompt, as Claude Code's relay defines it. */
 export const PERMISSION_REPLY = /^\s*(y|yes|n|no)\s+([a-km-z]{5})\s*$/i
 
 /** Most missed messages per channel delivered on their own after downtime; older ones become context. */
 const MISSED_DELIVERIES = 10
-/** How often the presence shown in the member list may change. */
-const PRESENCE_EVERY_MS = 20_000
-/** A reminder is repeated this many times at most, each after twice the wait of the one before. */
-const MAX_NUDGES = 3
-/** A session reported as working for longer than this without any sign of life is taken to have ended without saying so. */
-const STALE_WORK_MS = 2 * 60 * 60_000
-/** With plain history, how far back already-seen messages are shown with a delivery. */
-const HISTORY_WINDOW_MS = 15 * 60_000
-/** With no hook reporting, how long after a delivery or tool call the agent is taken to be working. */
-const ASSUMED_WORK_MS = 90_000
-
-/** A paper cut, as an agent logs it (the paper_cut tool). */
-export type PaperCut = {
-  title: string
-  what: string
-  howOften: string
-  cost: string
-  fix?: string
-  tags?: string[]
-  /** The open cut this is the same as: a +1 there instead of a new post. */
-  sameAs?: string
-  /** The agent saw the open cuts, and this is none of them. */
-  isNew?: boolean
-}
-
-/** Tags that close a paper cut, besides the admin closing its post. */
-const CLOSED_CUT_TAGS = ["won't fix", 'wont fix', 'fixed']
-
-/**
- * `failed`: the last turn ended in an error, so the agent stopped without finishing what it was doing.
- */
-export type Session = { state: 'working' | 'idle' | 'failed'; at: number; hook: boolean; error?: string }
 
 /** Asks the shared router which agents a message is for. Null when it cannot be reached. */
 export type Selector = (request: SelectRequest) => Promise<{ wake: string[]; reading?: string; loop?: string; attachments?: string } | null>
@@ -84,7 +61,7 @@ export type CoreOptions = {
   /**
    * Why the session is away just now, in words for the bot's status, or null when it is there:
    * parked for a deploy, a link that is down. Asked at every tick. While it is away nothing is
-   * handed over (see `holding`).
+   * handed over (see SessionWatch.holding).
    */
   hold?: () => string | null
   /** Tells the manager, if there is one, what has happened to this session. */
@@ -98,6 +75,14 @@ export type CoreOptions = {
 export class Switchboard {
   /** Who a message is from, whom it is for, and what happens to it first (classify.ts). */
   readonly who: Classifier
+  /** What the session is doing, and whether it is away (watch.ts). */
+  private watch: SessionWatch
+  /** What goes out to a chat on the agent's behalf (outbox.ts). */
+  private outbox: Outbox
+  /** Handing messages to the session, and what follows (handover.ts). */
+  private handover: Handover
+  /** What the agent can do with its tools (actions.ts). */
+  private actions: Actions
   private config: Config
   private store: Store
   private transport: Transport
@@ -106,43 +91,24 @@ export class Switchboard {
   private now: () => number
   private log: (line: string) => void
   private selector: Selector | null
-  private passer: Passer | null
-  private interrupter: (() => Promise<void>) | null
-  private previewer: CoreOptions['previewer'] | null
-  /** When the turn was last interrupted, so that a burst of follow-ups interrupts it once. */
-  private interruptedAt = 0
   /** Messages deleted while being recorded. */
   private goneEarly = new Set<string>()
   /** When start() began. */
   private startedAt = 0
-  private hold: (() => string | null) | null
   /** Why nothing was handed over at the last tick, to tell when that changes. */
   private heldFor: string | null = null
   /** Messages being recorded right now. */
   private inFlight = new Map<string, Promise<void>>()
-  private report: CoreOptions['report'] | null
-  private presence: { value: string; at: number } = { value: '', at: 0 }
-  private lastActivity = 0
-  /** When the agent last called one of this harness's tools: a sign of life, unlike being handed something. */
-  private lastToolAt = 0
   /**
    * What arrived live during a catch-up, in order: messages, edits and deletes. They wait here so
    * they cannot move a chat's read position past what was missed.
    */
   private held: Array<{ msg: Msg; edit?: true } | { deleted: [string, string] }> | null = null
   private ticking: Promise<void> = Promise.resolve()
-  private sending = 0
-  private sentIds = new Set<string>()
   /** Permission prompts still waiting, by request id, with the tool each is for. */
   private pendingPermissions = new Map<string, string>()
   /** The names of the people and agents this agent knows, by id. */
   private roster = new Map<string, string>()
-  /** Messages the agent was shown when it went to send, so it is not stopped for the same ones twice. */
-  private warned = new Set<string>()
-  /** Messages the session is known to have read (a hosted session reports each one as it starts). */
-  private readIds = new Set<string>()
-  /** How many digests in a row the agent has done nothing with, and when the agent last acted before the latest. */
-  private digests = { ignored: 0, actedAt: 0 }
 
   constructor(options: CoreOptions) {
     this.config = options.config
@@ -153,12 +119,24 @@ export class Switchboard {
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
     this.selector = options.selector ?? null
-    this.passer = options.passer ?? null
-    this.interrupter = options.interrupter ?? null
-    this.hold = options.hold ?? null
-    this.previewer = options.previewer ?? null
-    this.report = options.report ?? null
     this.who = new Classifier(this.config, this.store, this.transport, this.now, this.log)
+    this.watch = new SessionWatch(this.config, this.store, this.now, options.hold ?? null)
+    this.outbox = new Outbox(this.config, this.store, this.transport, this.now, this.log)
+    const channelOf = (id: string) => this.channelOf(id)
+    const { config, store, transport, emit, now, log, watch, outbox } = this
+    this.handover = new Handover({
+      config, store, transport, emit, watch, outbox, channelOf, now, log,
+      interrupter: options.interrupter ?? null,
+      previewer: options.previewer ?? null,
+      report: options.report ?? null,
+      passing: Boolean(options.passer),
+    })
+    this.actions = new Actions({
+      config, store, transport, watch, outbox, channelOf, now, log,
+      who: this.who,
+      roster: this.roster,
+      passer: options.passer ?? null,
+    })
   }
 
   private get selfId(): string {
@@ -209,7 +187,7 @@ export class Switchboard {
             content: `${name} ${allow ? 'allowed' : 'denied'} your request to use ${tool}, and wrote:\n${neutral(note.trim())}`,
             meta: { kind: 'permission_note', sender: attr(name, 60), sender_role: 'admin', user_id: userId, decision: allow ? 'allowed' : 'denied' },
           })
-          this.active()
+          this.watch.active()
         }
       },
     })
@@ -251,7 +229,7 @@ export class Switchboard {
   private async reconnected(): Promise<void> {
     if (this.held) return
     this.held = []
-    this.presence = { value: '', at: 0 }
+    this.handover.resetPresence()
     try {
       await this.catchUp()
     } finally {
@@ -398,13 +376,13 @@ export class Switchboard {
     const { dueAt, routed } = first
     this.record(msg, state, dueAt, missed, channel)
     if (routed) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
-    if (kind === 'self' && this.sending === 0 && !this.sentIds.has(msg.id)) {
+    if (kind === 'self' && !this.outbox.sentHere(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
       const target = msg.replyToId ? this.store.get(msg.replyToId) : null
       const settled = msg.replyToId
         ? target?.state === 'delivered' ? [target] : []
         : this.store.open(msg.channelId).filter(r => r.createdAt <= msg.createdAt)
-      for (const row of settled) await this.settle(row, 'replied')
+      for (const row of settled) await this.outbox.settle(row, 'replied')
     }
     if (state === 'queued' && dueAt !== null && dueAt <= now) await this.tick()
   }
@@ -418,7 +396,7 @@ export class Switchboard {
       .recent(msg.channelId, 12)
       .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0)
       .map(r => contextLine(r, this.selfId, this.channelName).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
-    const session = this.session(this.now())
+    const session = this.watch.session(this.now())
     const work = this.store.recentWork(5).map(r => {
       const what = r.kind === 'self' ? 'said' : `was asked by ${r.authorName}`
       return `${clock(r.createdAt)} ${what} in ${place(this.store.channel(r.channelId))}: ${excerpt(bodyText(r, this.channelName), 160)}`
@@ -528,17 +506,14 @@ export class Switchboard {
     // turn is stopped first, so it does not finish an answer to what the message no longer says
     const fresh = this.store.get(msg.id)!
     let stopped = false
-    if (
-      this.interrupter && isPerson(fresh.kind) &&
-      fresh.state === 'delivered' && this.session(this.now()).state === 'working'
-    ) {
-      stopped = await this.interruptTurn(fresh)
+    if (isPerson(fresh.kind) && fresh.state === 'delivered' && this.watch.session(this.now()).state === 'working') {
+      stopped = await this.handover.interruptTurn(fresh)
     }
     this.emit({
       content: `[Edited. It now reads:]\n${bodyText(fresh, this.channelName)}`,
-      meta: { ...this.metaOf(fresh, channel), edited: 'true', kind: 'edit', ...(stopped ? { interrupted: 'by switchboard, to hand you this edit' } : {}) },
+      meta: { ...this.handover.metaOf(fresh, channel), edited: 'true', kind: 'edit', ...(stopped ? { interrupted: 'by switchboard, to hand you this edit' } : {}) },
     })
-    this.active()
+    this.watch.active()
   }
 
   onDelete(_channelId: string, messageId: string): void {
@@ -572,43 +547,19 @@ export class Switchboard {
         where: attr(place(channel), 120),
       },
     })
-    this.active()
+    this.watch.active()
+  }
+
+  /** A message another agent passed to this one: it is handed over as if the router had picked this agent. */
+  async onHandover(messageId: string, from: string, reason: string): Promise<void> {
+    const row = this.store.get(messageId)
+    if (!row || row.state === 'delivered' || row.state === 'resolved') return
+    this.annotate(row.id, { given: true, passedBy: from, passReason: reason })
+    this.store.setState(row.id, 'queued', this.now())
+    await this.tick()
   }
 
   // ---------------------------------------------------------------- handing over
-
-  private metaOf(row: Row, channel: ChannelInfo | null): Record<string, string> {
-    const meta: Record<string, string> = {
-      chat_id: row.channelId,
-      message_id: row.id,
-      sender: attr(row.authorName, 60),
-      sender_role: roleWord(row.kind),
-      user_id: row.authorId,
-      addressed: row.addressed,
-      where: attr(place(channel), 120),
-      ts: new Date(row.createdAt).toISOString(),
-    }
-    if (channel?.serverName) meta.server = attr(channel.serverName, 60)
-    if (channel?.tags && channel.kind === 'forum_post' && channel.tags.length > 0) meta.tags = attr(channel.tags.join(', '), 120)
-    if (row.replyToId) {
-      meta.reply_to_id = row.replyToId
-      const target = this.store.get(row.replyToId)
-      if (target && target.kind !== 'stranger') {
-        meta.reply_to_sender = target.kind === 'self' ? 'you' : attr(target.authorName, 60)
-        meta.reply_to_text = attr(target.content, 200)
-      }
-    }
-    const mentions = (JSON.parse(row.mentions) as { id: string; name: string }[]).map(m => (m.id === this.selfId ? 'you' : m.name))
-    if (mentions.length > 0) meta.mentions = attr(mentions.join(', '), 200)
-    const attachments = JSON.parse(row.attachments) as { name: string; type: string; size: number }[]
-    if (attachments.length > 0) {
-      meta.attachment_count = String(attachments.length)
-      meta.attachments = attr(attachments.map(a => `${a.name} (${a.type}, ${Math.ceil(a.size / 1024)}KB)`).join('; '), 400)
-    }
-    if (row.missed) meta.missed = 'true'
-    if (row.editedAt) meta.edited = 'true'
-    return meta
-  }
 
   /**
    * Hands every message whose time has come to the session, reminds the agent of messages from
@@ -625,756 +576,31 @@ export class Switchboard {
     const now = this.now()
     if (now - Number(this.store.getFact('alive_at') ?? 0) > 5000) this.store.setFact('alive_at', String(now))
     // held: the router still says whom a message is for, but nothing is handed over
-    const why = this.holding(now)
+    const why = this.watch.holding(now)
     if (why !== this.heldFor) {
       this.log(why ? `parked: ${why}` : 'no longer parked')
       // back: the presence follows the session again at once
-      if (!why) this.presence = { value: '', at: 0 }
+      if (!why) this.handover.resetPresence()
       this.heldFor = why
     }
-    if (why) return this.parkedTick(now, why)
-    await this.passSilent(now)
-    for (const row of this.store.due(now)) {
-      // shown meanwhile as context of another delivery
-      const current = this.store.get(row.id)
-      if (!current || current.state !== 'queued') continue
-      await this.deliver(current)
-    }
-    await this.reportFailure(now)
-    await this.reportStuck(now)
-    this.remind(now)
-    this.digest(now)
-    await this.showPresence(now)
-  }
-
-  private async deliver(row: Row): Promise<void> {
-    const channel = await this.channelOf(row.channelId)
-    // what was said around it that the session has not seen. what fellow agents said since is
-    // the reason a broadcast waits its turn
-    const around = this.store.around(row, this.config.timing.contextLimit)
-    const after = around.after
-    // the conversation the message belongs to, seen or not, so that a message that leans on
-    // the one before it ("everyone", "and the other one?") can be read the way it was meant
-    const unseen = new Set(around.before.map(r => r.id))
-    const seen = this.store
-      .recent(row.channelId, this.config.timing.contextLimit + 1)
-      .filter(r => r.id !== row.id && !unseen.has(r.id) && r.kind !== 'stranger' && r.deleted === 0)
-      .filter(r => r.createdAt <= row.createdAt && row.createdAt - r.createdAt < HISTORY_WINDOW_MS)
-    const before = [...seen, ...around.before].sort((a, b) => a.createdAt - b.createdAt).slice(-this.config.timing.contextLimit)
-
-    const meta = this.metaOf(row, channel)
-    const note = noteOf(row)
-    if (note.reading) meta.router_reading = attr(note.reading, 300)
-    if (note.loop) meta.loop = attr(note.loop, 300)
-    if (note.also) meta.also_for_you = attr(`the router woke you too; it is for ${note.also}, who has it`, 200)
-    // a message the router gave this agent may be passed on: say so, since the tool for it is easy to miss
-    if (this.passer && note.given) meta.passable = 'yes'
-    if (note.passedBy) {
-      meta.passed_by = attr(note.passedBy, 80)
-      meta.pass_reason = attr(note.passReason ?? '', 300)
-    }
-    // a follow-up to a message the agent is still working on: stop that turn first, so the agent
-    // starts again with both in front of it (Claude Code holds a channel message until the turn ends)
-    const followUp =
-      this.interrupter && isPerson(row.kind) &&
-      this.session(this.now()).state === 'working' &&
-      this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
-    // Claude Code marks the stopped turn "[Request interrupted by user]": say who it was, or an agent
-    // can take it for a person telling it to stop and hold everything after (seen with Haiku)
-    if (followUp && (await this.interruptTurn(row))) meta.interrupted = 'by switchboard, to hand you this follow-up'
-    // the files, as the router was shown them; download_attachment has the files themselves
-    const previews = note.previews
-    let files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''
-    // a message the router did not read gets the same previews of its files (every message, everywhere)
-    if (!previews && this.previewer) {
-      const attachments = JSON.parse(row.attachments) as Parameters<NonNullable<CoreOptions['previewer']>>[0]
-      if (attachments.length > 0) {
-        const made = await this.previewer(attachments).catch(() => null)
-        if (made) files = `\n\n[A preview of the files on ${row.authorName}'s message; download_attachment has the files themselves]\n${made}`
-      }
-    }
-    this.emit({ content: deliveryText(row, before, after, channel, this.selfId, this.channelName) + files, meta })
-    const now = this.now()
-    this.store.markDelivered(row.id, now)
-    // the note was for this hand-over; that the message may be passed on outlasts it
-    this.store.setNote(row.id, note.given ? { given: true } : {})
-    this.store.setFact('last_delivery', JSON.stringify({ chatId: row.channelId, messageId: row.id, at: now }))
-    for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
-    this.store.markShown([...before, ...after].map(r => r.id))
-    this.active()
-
-    // agents' chatter needs no outcome; anything from a person, and anything said to this agent, does
-    const needsOutcome = isPerson(row.kind) || row.addressed === 'you'
-    if (!needsOutcome) this.store.resolve(row.id, 'no_reply_needed', now)
-    else if (row.kind !== 'agent') {
-      if (this.parkedIds().includes(row.id)) await this.signal(row, this.config.reactions.parked, false)
-      await this.signal(row, this.config.reactions.seen, true)
-      void this.transport.typing(row.channelId).catch(() => {})
-    }
-  }
-
-  private async signal(row: Row, emoji: string, on: boolean): Promise<void> {
-    if (!emoji) return
-    try {
-      if (on) await this.transport.react(row.channelId, row.id, emoji)
-      else await this.transport.unreact(row.channelId, row.id, emoji)
-    } catch (e) {
-      this.log(`reaction on ${row.id} failed: ${e}`)
-    }
-  }
-
-  /**
-   * A turn that ends in an error leaves the agent silent with nothing to show for it. The hook
-   * records the failure; this makes it visible, once: a mark on the message the agent was on,
-   * and a line in that chat, so whoever was waiting knows to stop waiting.
-   */
-  private async reportFailure(now: number): Promise<void> {
-    const session = this.readSession()
-    if (!session || session.state !== 'failed') return
-    if (this.store.getFact('failure_reported') === String(session.at)) return
-    this.store.setFact('failure_reported', String(session.at))
-    // the manager decides whether this is cured by a new session, and gives it one
-    this.report?.('failed', session.error)
-    const raw = this.store.getFact('last_delivery')
-    if (!raw) return
-    const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
-    if (now - last.at > 6 * 60 * 60_000) return
-    const row = this.store.get(last.messageId)
-    // whatever the agent had in front of it in that turn is closed as failed. left open, it
-    // would be reminded of the same message, and a message the model refuses fails every time
-    const turnStart = this.store.getFact('failed_turn_start')
-    for (const open of this.store.open()) {
-      if (open.id === last.messageId || (turnStart && (open.deliveredAt ?? 0) >= Number(turnStart) - 2000)) {
-        this.store.resolve(open.id, 'failed', now)
-        await this.signal(open, this.config.reactions.seen, false)
-      }
-    }
-    try {
-      if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
-      await this.send(last.chatId, {
-        text: `(automatic) My last turn ended in an error before I finished${session.error ? `: ${excerpt(session.error, 200)}` : ''}. ${this.report ? 'I have stopped. If a new session will cure it, I will be given one shortly and will say so here.' : 'I have stopped and will not continue on my own. Send me a message to have me try again.'}`,
-      })
-    } catch (e) {
-      this.log(`could not report a failed turn: ${e}`)
-    }
-  }
-
-  /** The last sign that the session is doing anything: a hook, a tool call, or something handed to it. */
-  private lastSign(): number {
-    const known = this.readSession()
-    return Math.max(known?.at ?? 0, this.lastToolAt, Number(this.store.getFact('alive') ?? 0))
-  }
-
-  /** How long a session that should be working has shown no activity, or 0 when that is not the case. */
-  quietFor(now: number): number {
-    const wait = this.config.timing.quietMs
-    if (wait <= 0 || this.store.getFact('hook_seen') === null) return 0
-    const known = this.readSession()
-    if (known?.state !== 'working') return 0
-    const quiet = now - this.lastSign()
-    return quiet >= wait ? quiet : 0
-  }
-
-  /**
-   * Tells people when the agent may be stuck: a session that was handed something and has shown no
-   * activity since. It is said once.
-   */
-  private async reportStuck(now: number): Promise<void> {
-    const raw = this.store.getFact('last_delivery')
-    if (!raw) return
-    const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
-    const quiet = this.quietFor(now)
-    if (quiet === 0) return
-    const key = `quiet:${this.lastSign()}`
-    const text = `(automatic) I was handed a message ${Math.round(quiet / 60_000)} minutes ago and have shown no activity since. My turn may have ended without my answering. Someone may need to look at my session.`
-    if (this.store.getFact('stuck_reported') === key) return
-    this.store.setFact('stuck_reported', key)
-    try {
-      const row = this.store.get(last.messageId)
-      if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
-      await this.send(last.chatId, { text })
-    } catch (e) {
-      this.log(`could not report a stuck session: ${e}`)
-    }
+    if (why) return this.handover.parkedTick(now, why)
+    await this.actions.passSilent(now)
+    await this.handover.round(now)
   }
 
   /**
    * Said once by a session that was started afresh in place of one that could not go on, in the
    * chat where the old one stopped: people there should know it no longer remembers the talk.
    */
-  async announceFreshStart(marker: string): Promise<void> {
-    if (this.store.getFact('fresh_announced') === marker) return
-    this.store.setFact('fresh_announced', marker)
-    const raw = this.store.getFact('last_delivery')
-    if (!raw) return
-    const last = JSON.parse(raw) as { chatId: string }
-    const reason = marker.slice(marker.indexOf(':') + 1) || 'a restart'
-    try {
-      await this.send(last.chatId, {
-        text: `(automatic) I am back with a fresh session, started because ${reason}. I no longer remember our earlier conversation; the record of messages is intact, and the message that stopped me is marked ⚠️ and will not be retried. Ask again if you were waiting on me.`,
-      })
-    } catch (e) {
-      this.log(`could not announce the fresh start: ${e}`)
-    }
-  }
-
-  /**
-   * Hands over, in one bundle, what was said in this agent's chats that it was not woken for.
-   * Without this an agent only learns of such messages when it is next addressed in the same
-   * chat, which may be never: a message that went to the wrong agent, or one that everyone took
-   * to be someone else's, would sit unseen by the one agent who could have dealt with it.
-   */
-  private digest(now: number): void {
-    const base = this.config.timing.digestMs
-    if (base <= 0) return
-    // an agent that keeps finding nothing in its digests gets them less often, up to eight
-    // times the wait; one that acts gets them at the usual pace again
-    if (this.lastToolAt > this.digests.actedAt) this.digests = { ignored: 0, actedAt: this.lastToolAt }
-    const wait = base * 2 ** Math.min(this.digests.ignored, 3)
-    const rows = this.store.unshownContext(60)
-    if (rows.length === 0 || now - rows[0]!.createdAt < wait) return
-    this.digests.ignored++
-    const parts: string[] = [
-      '[Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.',
-      'Read it as you would catch up on a channel: if something concerns your work, or was meant for you and went to someone else, act on it. Otherwise do nothing.',
-    ]
-    const chats = [...new Set(rows.map(r => r.channelId))]
-    for (const chat of chats) {
-      parts.push('', `${place(this.store.channel(chat))} (chat_id ${chat}):`)
-      for (const row of rows.filter(r => r.channelId === chat)) parts.push(`${contextLine(row, this.selfId, this.channelName)}  (id: ${row.id})`)
-    }
-    this.store.markShown(rows.map(r => r.id))
-    this.emit({ content: parts.join('\n'), meta: { kind: 'digest', messages: String(rows.length), chats: String(chats.length) } })
-    this.active()
-  }
-
-  private remind(now: number): void {
-    const session = this.session(now)
-    // a session that has gone quiet may have ended its turn unannounced: a reminder then wakes it
-    // never while it is stopped on a failure: a reminder would only set off the same failure again
-    if (session.state === 'failed') return
-    if (session.state !== 'idle' && this.quietFor(now) === 0) return
-    for (const row of this.store.open()) {
-      if (!isPerson(row.kind)) continue
-      // again after twice as long each time, and then no more
-      if (row.nudges >= MAX_NUDGES || !row.deliveredAt) continue
-      const wait = this.config.timing.nudgeAfterMs * 2 ** row.nudges
-      if (now - Math.max(row.deliveredAt, row.nudgedAt ?? 0) < wait) continue
-      this.store.countNudge(row.id, now)
-      const minutes = Math.round((now - row.deliveredAt) / 60_000)
-      this.emit({
-        content:
-          `[Reminder] This message from ${row.authorName} has had no outcome for ${minutes} minutes:\n` +
-          `"${excerpt(row.content, 300)}"\n` +
-          `Reply to it, or call mark with message_id ${row.id} (done, or no_reply_needed) so they can see it was handled.`,
-        meta: { ...this.metaOf(row, this.store.channel(row.channelId)), kind: 'reminder' },
-      })
-      this.active()
-    }
+  announceFreshStart(marker: string): Promise<void> {
+    return this.handover.announceFreshStart(marker)
   }
 
   // ---------------------------------------------------------------- the session
 
-  /** Notes that the session was just given something to do, or did something. */
-  private active(byAgent = false): void {
-    this.lastActivity = this.now()
-    if (byAgent) this.lastToolAt = this.lastActivity
-    const known = this.readSession()
-    if (!known || known.state !== 'working') this.store.setFact('session', JSON.stringify({ state: 'working', at: this.lastActivity, hook: false }))
-  }
-
-  private readSession(): Session | null {
-    const raw = this.store.getFact('session')
-    if (!raw) return null
-    try {
-      return JSON.parse(raw) as Session
-    } catch {
-      return null
-    }
-  }
-
-  /** Whether the agent is working, from what the hook last reported, else from recent activity. */
-  session(now: number): Session {
-    const hookSeen = this.store.getFact('hook_seen') !== null
-    const known = this.readSession()
-    if (known && hookSeen) {
-      const stale = known.state === 'working' && now - Math.max(known.at, this.lastActivity) > STALE_WORK_MS
-      return stale ? { state: 'idle', at: known.at, hook: true } : known
-    }
-    const at = Math.max(known?.at ?? 0, this.lastActivity)
-    return { state: now - at < ASSUMED_WORK_MS ? 'working' : 'idle', at, hook: false } as Session
-  }
-
-  /**
-   * Why nothing is handed to the session just now, or null. While this says anything, messages
-   * wait in the record, marked with the parked reaction, and the presence says why; those that
-   * waited go at the first tick after. It is worked out afresh each time and never set: the
-   * session is away (whoever runs the harness says so: parked for a deploy, a link that is down),
-   * or it is out of usage (the session host recorded until when).
-   */
-  holding(now = this.now()): string | null {
-    const away = this.hold?.() ?? null
-    if (away) return away
-    // out of usage: messages wait as for a deploy, with no reminders or reports of a stuck session
-    const limitedUntil = Number(this.store.getFact('limited_until') ?? 0)
-    return limitedUntil > now ? `Out of usage: back at ${new Date(limitedUntil).toISOString().slice(11, 16)} UTC` : null
-  }
-
+  /** Whether nothing is handed to the session just now (SessionWatch.holding says why). */
   isParked(): boolean {
-    return this.holding() !== null
-  }
-
-  private parkedIds(): string[] {
-    try {
-      return JSON.parse(this.store.getFact('parked_ids') ?? '[]') as string[]
-    } catch {
-      return []
-    }
-  }
-
-  private async parkedTick(now: number, why: string): Promise<void> {
-    const marked = new Set(this.parkedIds())
-    const waiting = this.store.due(now).filter(r => !marked.has(r.id) && r.kind !== 'agent' && r.kind !== 'self')
-    for (const row of waiting) {
-      marked.add(row.id)
-      await this.signal(row, this.config.reactions.parked, true)
-    }
-    if (waiting.length > 0) this.store.setFact('parked_ids', JSON.stringify([...marked].slice(-500)))
-    const value = `idle|${why}`
-    if (value === this.presence.value) return
-    this.presence = { value, at: now }
-    try {
-      await this.transport.setPresence({ status: 'idle', text: why })
-    } catch (e) {
-      this.log(`presence failed: ${e}`)
-    }
-  }
-
-  private async showPresence(now: number): Promise<void> {
-    const session = this.session(now)
-    const waiting = this.openForPeople().length
-    let presence: Presence
-    const quiet = this.quietFor(now)
-    if (session.state === 'failed') presence = { status: 'idle', text: 'Stopped: last turn failed' }
-    else if (quiet > 0) presence = { status: 'idle', text: `No sign of life for ${Math.round(quiet / 60_000)} min` }
-    else if (session.state === 'working') presence = { status: 'dnd', text: waiting > 1 ? `Working · ${waiting} messages open` : 'Working' }
-    else if (waiting > 0) presence = { status: 'idle', text: `${waiting} message${waiting === 1 ? '' : 's'} open` }
-    else presence = { status: 'online', text: 'Available' }
-    const value = `${presence.status}|${presence.text}`
-    if (value === this.presence.value || now - this.presence.at < PRESENCE_EVERY_MS) return
-    this.presence = { value, at: now }
-    try {
-      await this.transport.setPresence(presence)
-    } catch (e) {
-      this.log(`presence failed: ${e}`)
-    }
-  }
-
-  // ---------------------------------------------------------------- what the agent can do
-
-  /** Whether the agent may send to a chat: a channel it listens in, or a DM with someone on the team. */
-  private async allowed(chatId: string): Promise<ChannelInfo> {
-    const channel = await this.channelOf(chatId)
-    if (!channel) throw new Error(`chat ${chatId} is not one this agent listens in`)
-    if (channel.kind === 'dm') {
-      const user = channel.dmUserId ?? ''
-      await this.who.checkRoles(user, false)
-      if (!this.config.admins.includes(user) && !this.who.isMember(user)) {
-        throw new Error('DMs are only for people on the team')
-      }
-    }
-    return channel
-  }
-
-  /**
-   * Turns "@Name" into a real mention for the people and agents this agent knows, so that
-   * naming someone the way one would in writing actually reaches them.
-   */
-  withMentions(text: string): string {
-    const known = [...this.roster].filter(([id]) => id !== this.selfId).sort((a, b) => b[1].length - a[1].length)
-    let out = text
-    for (const [id, name] of known) {
-      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-      out = out.replace(new RegExp(`@${escaped}(?![\\w])`, 'gi'), `<@${id}>`)
-    }
-    return out
-  }
-
-  /**
-   * Messages in a chat from others that the session has not read: still waiting their turn, kept
-   * as context and not yet shown, or handed over while the current turn was already under way.
-   */
-  private unseenIn(chatId: string): Row[] {
-    const turn = this.turnStart()
-    return this.store
-      .recent(chatId, 30)
-      .filter(r => r.kind !== 'self' && r.kind !== 'stranger' && r.deleted === 0 && !this.warned.has(r.id))
-      .filter(
-        r =>
-          r.state === 'queued' ||
-          (r.state === 'context' && r.shown === 0) ||
-          // handed over during the turn: unseen until the session says it has read it
-          (turn !== null && r.deliveredAt !== null && r.deliveredAt > turn + 2000 && !this.readIds.has(r.id)),
-      )
-  }
-
-  /** Sends through the transport, remembering the message as this agent's own tool-sent one. */
-  private async send(chatId: string, options: SendOptions): Promise<string> {
-    this.sending++
-    try {
-      const id = await this.transport.send(chatId, options)
-      this.sentIds.add(id)
-      if (this.sentIds.size > 500) this.sentIds.delete(this.sentIds.values().next().value!)
-      return id
-    } finally {
-      this.sending--
-    }
-  }
-
-  /** When the turn the session is in began, if a hook is reporting turns; otherwise unknown. */
-  private turnStart(): number | null {
-    if (this.store.getFact('hook_seen') === null) return null
-    const known = this.readSession()
-    return known?.state === 'working' ? known.at : null
-  }
-
-  private sendable(file: string): void {
-    checkSendable(file, this.config)
-  }
-
-  /** The files of a message, with fresh links to fetch them (Discord's links expire). */
-  async attachmentsOf(chatId: string, messageId: string): Promise<Msg['attachments']> {
-    await this.allowed(chatId)
-    const found = (await this.transport.history(chatId, { around: messageId, limit: 3 })).find(m => m.id === messageId)
-    if (!found) throw new Error(`no message ${messageId} in this chat`)
-    return found.attachments
-  }
-
-  private async settle(row: Row, outcome: Outcome): Promise<void> {
-    if (row.state !== 'delivered') return
-    this.store.resolve(row.id, outcome, this.now())
-    if (row.kind === 'agent') return
-    await this.signal(row, this.config.reactions.seen, false)
-    if (outcome === 'done') await this.signal(row, this.config.reactions.done, true)
-    if (outcome === 'no_reply_needed') await this.signal(row, this.config.reactions.noted, true)
-  }
-
-  /**
-   * Stops the session's turn before a follow-up is handed over. The order matters: Escape is sent
-   * only before the follow-up goes in, never after, so it cannot stop the turn that answers it.
-   * A reply being sent is let finish first, and the follow-up waits until Claude Code says the
-   * session is idle (or a few seconds pass). Escape on a session that has just gone idle does nothing.
-   */
-  private async interruptTurn(row: Row): Promise<boolean> {
-    if (this.now() - this.interruptedAt < 2000) return false
-    const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
-    for (let i = 0; i < 50 && this.sending > 0; i++) await pause(200)
-    this.interruptedAt = this.now()
-    this.log(`interrupting the turn for a follow-up from ${row.authorName} (${row.id})`)
-    try {
-      await this.interrupter!()
-    } catch (e) {
-      this.log(`interrupt failed: ${e}`)
-      return false
-    }
-    return true
-  }
-
-  /**
-   * Sends text to a chat. A reply to a named message settles that message; a plain message
-   * settles everything open in the chat, since the agent has now spoken there.
-   */
-  async reply(chatId: string, text: string, replyTo?: string, files: string[] = []): Promise<string> {
-    await this.allowed(chatId)
-    if (!text.trim() && files.length === 0) throw new Error('nothing to send')
-    for (const file of files) this.sendable(file)
-    // what a person sees before pressing send: anything said here since they last looked.
-    // without this, two agents answering at once keep replying to a state the other has left
-    const unseen = this.unseenIn(chatId)
-    if (unseen.length > 0) {
-      for (const row of unseen) this.warned.add(row.id)
-      this.store.markShown(unseen.filter(r => r.state === 'context').map(r => r.id))
-      return [
-        `NOT SENT. ${unseen.length === 1 ? 'A message has' : `${unseen.length} messages have`} arrived in this chat since you last read it:`,
-        ...unseen.map(r => `${contextLine(r, this.selfId, this.channelName)}  (id: ${r.id})`),
-        'If what you wrote still stands, call reply again with the same text and it will be sent. If these change your answer, revise it first.',
-      ].join('\n')
-    }
-    const parts = await compose(text, t => this.withMentions(t), { log: this.log })
-    // a reply arrow is for pointing back past other messages. answering the latest message in a
-    // chat is just talking, as people do, so it goes out plain; it still settles that message
-    const latest = this.store.recent(chatId, 1)[0]
-    const quote = replyTo && latest?.id !== replyTo ? replyTo : undefined
-    const ids: string[] = []
-    for (let i = 0; i < parts.length; i++) {
-      ids.push(
-        await this.send(chatId, { ...parts[i]!, replyTo: i === 0 ? quote : undefined, files: i === 0 ? files : undefined }),
-      )
-    }
-    this.active(true)
-    // a reply to a named message settles that one; a plain message settles what the agent had
-    // in front of it in this chat, not what arrived while it was busy and it has not read yet
-    const target = replyTo ? this.store.get(replyTo) : null
-    const seenBy = this.turnStart()
-    const settled = replyTo
-      ? target?.state === 'delivered' ? [target] : []
-      : this.store.open(chatId).filter(r => seenBy === null || (r.deliveredAt ?? 0) <= seenBy + 2000 || this.readIds.has(r.id))
-    for (const row of settled) await this.settle(row, 'replied')
-    const left = this.store.open(chatId).length
-    const sent = ids.length === 1 ? `sent (id: ${ids[0]})` : `sent ${ids.length} parts (ids: ${ids.join(', ')})`
-    return left > 0 ? `${sent}. ${left} other message${left === 1 ? '' : 's'} in this chat still open.` : sent
-  }
-
-  /**
-   * Hands a message the router gave this agent back to the router, to go to another agent. With
-   * nobody left, the sender is told nobody took it, with everyone's reasons.
-   */
-  async pass(chatId: string, messageId: string, reason: string, suggest?: string): Promise<string> {
-    if (!this.passer) throw new Error('passing is not switched on here')
-    const row = this.store.get(messageId)
-    if (!row || row.channelId !== chatId) throw new Error(`no message ${messageId} in that chat`)
-    if (row.state !== 'delivered') return `message ${messageId} has no open outcome, so there is nothing to pass`
-    // a message named for this agent can be passed too: "not you, one of the others please"
-    if (!noteOf(row).given && row.addressed !== 'you') return `message ${messageId} was not given to you by the router or addressed to you, so it cannot be passed: answer or mark it`
-    return this.passOn(row, reason, suggest)
-  }
-
-  private async passOn(row: Row, reason: string, suggest?: string): Promise<string> {
-    // passed once: if the router cannot be reached, the message is this agent's to answer
-    this.store.setNote(row.id, {})
-    const answer = await this.passer!({ message: row.id, agent: this.selfId, reason: reason.slice(0, 300), suggest, ...(row.addressed === 'you' ? { addressed: true } : {}) })
-    if (!answer) return 'the router could not be reached, so the message is still yours: answer or mark it'
-    this.store.resolve(row.id, 'passed', this.now())
-    await this.signal(row, this.config.reactions.seen, false)
-    this.active(true)
-    if (answer.next) return `passed to ${answer.next}`
-    if (answer.stillHeld) return 'every agent has had it, and another agent still has it open, so it is left with them'
-    // every agent has had it: the person who asked hears so, and why, instead of silence
-    const lines = answer.reasons.map(r => `- ${r}`)
-    await this.send(row.channelId, {
-      text: `(automatic) None of us took this on. What each agent said:\n${lines.join('\n')}`.slice(0, 1900),
-      replyTo: row.id,
-    })
-    return 'every agent has passed it, so the sender has been told nobody took it, with the reasons'
-  }
-
-  /** A message another agent passed to this one: it is handed over as if the router had picked this agent. */
-  async onHandover(messageId: string, from: string, reason: string): Promise<void> {
-    const row = this.store.get(messageId)
-    if (!row || row.state === 'delivered' || row.state === 'resolved') return
-    this.annotate(row.id, { given: true, passedBy: from, passReason: reason })
-    this.store.setState(row.id, 'queued', this.now())
-    await this.tick()
-  }
-
-  /** A message the router gave this agent, left without an outcome while the agent is not working on anything, is passed on. */
-  private async passSilent(now: number): Promise<void> {
-    const wait = this.config.timing.passAfterMs
-    if (!this.passer || wait <= 0) return
-    for (const row of this.store.open()) {
-      if (!noteOf(row).given || now - (row.deliveredAt ?? now) < wait) continue
-      if (this.session(now).state === 'working') continue
-      await this.passOn(row, `${this.transport.me().name} gave no answer within ${Math.round(wait / 60_000)} minutes`)
-    }
-  }
-
-  /** Gives messages an outcome without a reply, so the people who sent them can see it. */
-  async mark(chatId: string, outcome: 'done' | 'no_reply_needed', messageId?: string): Promise<string> {
-    const rows = messageId ? [this.store.get(messageId)].filter((r): r is Row => r !== null) : this.store.open(chatId)
-    const open = rows.filter(r => r.state === 'delivered')
-    if (open.length === 0) return messageId ? `message ${messageId} has no open outcome to set` : 'nothing open in this chat'
-    for (const row of open) await this.settle(row, outcome)
-    this.active(true)
-    return `marked ${open.length} message${open.length === 1 ? '' : 's'} ${outcome}`
-  }
-
-  async react(chatId: string, messageId: string, emoji: string): Promise<string> {
-    await this.allowed(chatId)
-    await this.transport.react(chatId, messageId, emoji)
-    return 'reacted'
-  }
-
-  async editMessage(chatId: string, messageId: string, text: string): Promise<string> {
-    await this.allowed(chatId)
-    const laid = await compose(text, t => this.withMentions(t), { log: this.log })
-    if (laid.length !== 1) throw new Error(`too long for one message (${text.length} characters, max ${MESSAGE_LIMIT}): shorten it, or send the rest as a reply`)
-    try {
-      await this.transport.edit(chatId, messageId, laid[0]!.text, laid[0]!.parts)
-    } catch (e) {
-      if (!laid[0]!.parts) throw e
-      // Discord may refuse to turn an old message into one with images: tables go in as code blocks
-      this.log(`edit with a table image failed, editing as text: ${e}`)
-      const [plain] = await compose(text, t => this.withMentions(t), { images: false })
-      await this.transport.edit(chatId, messageId, plain!.text)
-    }
-    return `edited (id: ${messageId})`
-  }
-
-  /** Reads a chat's history from Discord, with who replied to what and the names behind the ids. */
-  async fetchMessages(chatId: string, query: { limit?: number; before?: string; after?: string; around?: string }): Promise<string> {
-    await this.allowed(chatId)
-    // asked afresh: tags and names change
-    const channel = (await this.transport.channel(chatId)) ?? this.store.channel(chatId)
-    if (channel) this.store.saveChannel(channel)
-    const limit = Math.max(1, Math.min(query.limit ?? 20, 100))
-    const messages = await this.transport.history(chatId, { ...query, limit })
-    if (messages.length === 0) return '(no messages)'
-    await this.who.checkAuthors(messages)
-    const byId = new Map(messages.map(m => [m.id, m]))
-    const lines = messages.map(m => {
-      const kind = this.who.kindOf(m.authorId, m.webhook)
-      const who = kind === 'self' ? 'you' : `${m.authorName} (${roleWord(kind)})`
-      if (kind === 'stranger') {
-        return `[${new Date(m.createdAt).toISOString()}] (someone outside the team; text withheld)  (id: ${m.id})`
-      }
-      let reply = ''
-      const targetIsStranger = m.replyToAuthorId ? this.who.kindOf(m.replyToAuthorId, byId.get(m.replyToId ?? '')?.webhook) === 'stranger' : false
-      if (m.replyToId && targetIsStranger) reply = ' ↩ someone outside the team'
-      else if (m.replyToId) {
-        const target = byId.get(m.replyToId)
-        const name = m.replyToAuthorName ?? target?.authorName
-        reply = ` ↩ ${name ? name + ': ' : ''}"${excerpt(m.replyToText ?? target?.content ?? '…', 60)}"`
-      }
-      const names = m.mentions.reduce((text, x) => text.replaceAll(`<@${x.id}>`, `@${x.name}`), textOf(m))
-      const attachments = m.attachments.length > 0 ? ` +${m.attachments.length}att` : ''
-      const edited = (m.editedAt ? ' (edited)' : '') + (m.pinned ? ' (pinned)' : '')
-      const reactions = m.reactions && m.reactions.length > 0 ? `  [${m.reactions.map(r => `${r.emoji}×${r.count}`).join(' ')}]` : ''
-      return `[${new Date(m.createdAt).toISOString()}] ${who}${reply}: ${names.replace(/[\r\n]+/g, ' ⏎ ')}${edited}${reactions}  (id: ${m.id}${attachments})`
-    })
-    const first = messages[0]!.id
-    const lastId = messages[messages.length - 1]!.id
-    const tags = channel?.tags && channel.tags.length > 0 ? `; tags: ${channel.tags.join(', ')}` : ''
-    lines.push(`(${place(channel)}${tags}; older: before=${first}; newer: after=${lastId})`)
-    return lines.join('\n')
-  }
-
-  /** Searches the record this agent has kept, which Discord itself does not let a bot do. */
-  searchMessages(text: string, chatId?: string, limit = 20): string {
-    const rows = this.store.search(text, chatId, Math.max(1, Math.min(limit, 50)))
-    if (rows.length === 0) return `(nothing in the record matches "${text}")`
-    return rows
-      .map(r => `[${new Date(r.createdAt).toISOString()}] ${place(this.store.channel(r.channelId))} ${contextLine(r, this.selfId, this.channelName).slice(6)}  (id: ${r.id}, chat: ${r.channelId})`)
-      .join('\n')
-  }
-
-  /** What is open, what is waiting its turn, and where this agent listens. */
-  async status(): Promise<string> {
-    const now = this.now()
-    const open = this.store.open()
-    const lines: string[] = []
-    const session = this.session(now)
-    lines.push(`Session: ${session.state}${session.hook ? '' : ' (estimated: no hook is reporting)'}`)
-    lines.push(open.length === 0 ? 'Open messages: none' : `Open messages: ${open.length}`)
-    for (const row of open) {
-      const age = Math.round((now - (row.deliveredAt ?? now)) / 60_000)
-      lines.push(`  ${row.authorName} in ${place(this.store.channel(row.channelId))}, ${age} min ago: "${excerpt(row.content, 100)}" (id: ${row.id}, chat: ${row.channelId})`)
-    }
-    const queued = this.store.due(Number.MAX_SAFE_INTEGER)
-    if (queued.length > 0) lines.push(`Waiting their turn: ${queued.length}`)
-    const team = [...this.roster].filter(([id]) => id !== this.selfId)
-    // who is in the server and who is online, where the platform shows this bot that
-    let members: { id: string; name: string; bot: boolean; status?: string }[] = []
-    try {
-      members = await this.transport.members()
-    } catch {}
-    const online = new Map(members.map(m => [m.id, m.status]))
-    if (team.length > 0) {
-      lines.push('People and agents (write @ and the name in a message to mention one):')
-      for (const [id, name] of team) {
-        const status = online.get(id)
-        lines.push(`  ${name} (${roleWord(this.who.kindOf(id))}${status ? ', ' + status : ''}, user id: ${id})`)
-      }
-    }
-    const others = members.filter(m => !this.roster.has(m.id) && m.id !== this.selfId)
-    if (others.length > 0) {
-      lines.push(`Also in the server, not on the team (their messages are not shown to you): ${others.slice(0, 40).map(m => m.name + (m.status ? ` (${m.status})` : '')).join(', ')}`)
-    }
-    const channels = this.store.channels().filter(c => c.name)
-    lines.push(`Listening in ${channels.length} chats:`)
-    for (const c of channels.slice(0, 60)) {
-      const tags = c.tags && c.tags.length > 0 ? `, ${c.kind === 'forum' ? 'offers tags' : 'tags'}: ${c.tags.join(', ')}` : ''
-      lines.push(`  ${place(c)} (${c.kind}, chat: ${c.id}${tags})`)
-    }
-    return lines.join('\n')
-  }
-
-  async createThread(chatId: string, name: string, messageId?: string): Promise<string> {
-    await this.allowed(chatId)
-    const id = await this.transport.createThread(chatId, name, messageId)
-    const info = await this.transport.channel(id)
-    if (info) this.store.saveChannel(info)
-    return `thread created (chat: ${id}). Reply there with that chat id.`
-  }
-
-  async createForumPost(chatId: string, title: string, text: string, tags: string[] = []): Promise<string> {
-    await this.allowed(chatId)
-    // a forum post opens with plain text, so its tables are code blocks however wide they are
-    const parts = (await compose(text, t => this.withMentions(t), { images: false })).map(p => p.text)
-    const id = await this.transport.createForumPost(chatId, title, parts[0] ?? '', tags)
-    const info = await this.transport.channel(id)
-    if (info) this.store.saveChannel(info)
-    for (const part of parts.slice(1)) await this.send(id, { text: part })
-    return `forum post created (chat: ${id}). Reply there with that chat id.`
-  }
-
-  /**
-   * Logs a paper cut in the paper-cuts forum, for the admin to triage. The open cuts are shown
-   * first: the same cut gets a +1 in its post (same_as) rather than a second post, so the common
-   * ones stand out. A post the admin closed, or tagged won't fix or fixed, is no longer open.
-   */
-  async paperCut(cut: PaperCut): Promise<string> {
-    const forum = this.config.paperCuts
-    if (!forum) throw new Error('no paper-cuts forum is set up')
-    const me = this.transport.me().name
-    const body = [
-      `**What happened:** ${cut.what}`,
-      `**How often:** ${cut.howOften}`,
-      `**What it cost:** ${cut.cost}`,
-      ...(cut.fix ? [`**A fix that might work:** ${cut.fix}`] : []),
-    ].join('\n')
-    if (cut.sameAs) {
-      const found = (await this.openCuts(forum)).find(c => c.id === cut.sameAs)
-      if (!found) throw new Error(`${cut.sameAs} is not an open paper cut; call paper_cut without same_as to see the open ones`)
-      for (const part of await compose(`**+1 from ${me}**\n${body}`, t => this.withMentions(t), { log: this.log })) await this.send(found.id, part)
-      return `+1 added to the paper cut "${found.name}" (chat: ${found.id})`
-    }
-    if (!cut.isNew) {
-      const open = await this.openCuts(forum)
-      if (open.length > 0) {
-        return [
-          'Nothing is posted yet. These paper cuts are open:',
-          ...open.slice(0, 60).map(c => `- "${c.name}" (same_as: ${c.id}${c.tags?.length ? `; tags: ${c.tags.join(', ')}` : ''})`),
-          'If yours is one of these, call paper_cut again with the same fields and same_as set to its id: your +1 says how it hit you. If it is new, call again with new: true.',
-        ].join('\n')
-      }
-    }
-    const posted = await this.createForumPost(forum, cut.title.slice(0, 100), `${body}\n\n_Logged by ${me}_`, cut.tags ?? [])
-    return `paper cut logged: ${posted}`
-  }
-
-  /** The paper cuts still open: posts in the forum that are not archived, won't fix or fixed. */
-  private async openCuts(forum: string): Promise<ChannelInfo[]> {
-    return (await this.transport.listChannels()).filter(
-      c => c.kind === 'forum_post' && c.parentId === forum && !(c.tags ?? []).some(t => CLOSED_CUT_TAGS.includes(t.toLowerCase())),
-    )
-  }
-
-  /** Opens a DM with someone on the team, so the agent can start a private conversation. */
-  async openDm(userId: string): Promise<string> {
-    await this.who.checkRoles(userId, false)
-    if (!this.config.admins.includes(userId) && !this.who.isMember(userId)) {
-      throw new Error('DMs are only for people on the team')
-    }
-    const id = await this.transport.openDm(userId)
-    const info = await this.transport.channel(id)
-    if (info) this.store.saveChannel(info)
-    return `DM open (chat: ${id}). Send with reply.`
-  }
-
-  async download(chatId: string, messageId: string): Promise<string> {
-    await this.allowed(chatId)
-    const paths = await this.transport.download(chatId, messageId, join(this.config.stateDir, 'inbox'))
-    return downloaded(paths)
+    return this.watch.holding() !== null
   }
 
   /** Passes a permission prompt on to the admins, who alone may answer it. */
@@ -1383,18 +609,71 @@ export class Switchboard {
     await this.transport.askPermission(this.config.admins, request)
   }
 
-  /**
-   * The session has read this message. Only a hosted session can say so (the CLI reports when each
-   * message starts, including one folded into a running turn); a plain reply then settles it like
-   * one the agent had in front of it when its turn began.
-   */
+  /** The session has read this message (Actions.markRead). */
   markRead(messageId: string): void {
-    this.readIds.add(messageId)
-    if (this.readIds.size > 1000) this.readIds.delete(this.readIds.values().next().value!)
+    this.actions.markRead(messageId)
   }
 
   /** What the Stop hook asks: messages from people still open, as a reason not to stop yet. */
   openForPeople(): Row[] {
-    return this.store.open().filter(r => isPerson(r.kind))
+    return this.handover.openForPeople()
+  }
+
+  // ---------------------------------------------------------------- what the agent can do (actions.ts)
+
+  attachmentsOf(chatId: string, messageId: string): Promise<Msg['attachments']> {
+    return this.actions.attachmentsOf(chatId, messageId)
+  }
+
+  reply(chatId: string, text: string, replyTo?: string, files: string[] = []): Promise<string> {
+    return this.actions.reply(chatId, text, replyTo, files)
+  }
+
+  pass(chatId: string, messageId: string, reason: string, suggest?: string): Promise<string> {
+    return this.actions.pass(chatId, messageId, reason, suggest)
+  }
+
+  mark(chatId: string, outcome: 'done' | 'no_reply_needed', messageId?: string): Promise<string> {
+    return this.actions.mark(chatId, outcome, messageId)
+  }
+
+  react(chatId: string, messageId: string, emoji: string): Promise<string> {
+    return this.actions.react(chatId, messageId, emoji)
+  }
+
+  editMessage(chatId: string, messageId: string, text: string): Promise<string> {
+    return this.actions.editMessage(chatId, messageId, text)
+  }
+
+  fetchMessages(chatId: string, query: { limit?: number; before?: string; after?: string; around?: string }): Promise<string> {
+    return this.actions.fetchMessages(chatId, query)
+  }
+
+  searchMessages(text: string, chatId?: string, limit?: number): string {
+    return this.actions.searchMessages(text, chatId, limit)
+  }
+
+  status(): Promise<string> {
+    return this.actions.status()
+  }
+
+  createThread(chatId: string, name: string, messageId?: string): Promise<string> {
+    return this.actions.createThread(chatId, name, messageId)
+  }
+
+  createForumPost(chatId: string, title: string, text: string, tags: string[] = []): Promise<string> {
+    return this.actions.createForumPost(chatId, title, text, tags)
+  }
+
+  paperCut(cut: PaperCut): Promise<string> {
+    return this.actions.paperCut(cut)
+  }
+
+  openDm(userId: string): Promise<string> {
+    return this.actions.openDm(userId)
+  }
+
+  download(chatId: string, messageId: string): Promise<string> {
+    return this.actions.download(chatId, messageId)
   }
 }
