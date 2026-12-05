@@ -71,6 +71,7 @@
           "instructions": { "type": "string" },
           "storage": { "type": "string", "description": "the size of the agent's home volume (default 10Gi)" },
           "remoteControl": { "type": "string", "description": "the agent's session shows in claude.ai/code under this name (headless only)" },
+          "idleNudge": { "type": "integer", "minimum": 1, "description": "minutes idle before this agent is nudged (programs.idleNudge.idle otherwise)" },
           "image": { "type": "string", "description": "this agent's own image (one with more tools baked in: mkAgentImage)" },
           "env": { "type": "object", "additionalProperties": { "type": "string" } },
           "policy": { "type": "string", "description": "this agent's managed policy, in place of the team's" },

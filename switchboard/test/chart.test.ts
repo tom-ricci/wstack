@@ -116,7 +116,9 @@ describe.skipIf(!helm)('the Helm chart', () => {
 
   test('programs: each its own Deployment with its own token, reaching only the manager', () => {
     const schedule = [{ agent: 'ada', at: '07:00', tz: 'America/New_York', days: ['mon'], text: 'Run the morning brief.' }]
-    const docs = render({ ...team, programs: { idleNudge: { enabled: true, idle: 45 }, schedule } })
+    const docs = render({ ...team, agents: [{ ...team.agents[0], idleNudge: 20 }, team.agents[1]], programs: { idleNudge: { enabled: true, idle: 45 }, schedule } })
+    // one nudger for the team; an agent's own idle time rides along
+    expect(container(find(docs, 'Deployment', 'idle-nudge')).command.slice(2)).toEqual(['--idle', '45', '--max-gap', '240', '--idle-for', 'ada=20'])
     for (const name of ['idle-nudge', 'schedule']) expect(container(find(docs, 'Deployment', name)).image).toBe('switchboard-program:latest')
     const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
     expect(config.postOffice.programs).toEqual([
@@ -125,7 +127,6 @@ describe.skipIf(!helm)('the Helm chart', () => {
     ])
     expect(Object.keys(find(docs, 'Secret', 'programs').data!)).toEqual(['idle-nudge', 'schedule'])
     const nudge = container(find(docs, 'Deployment', 'idle-nudge'))
-    expect(nudge.command).toEqual(['bun', '/opt/switchboard/src/programs/idle-nudge.ts', '--idle', '45', '--max-gap', '240'])
     expect(nudge.env).toEqual([
       { name: 'SWITCHBOARD_POST_OFFICE', value: 'http://manager.crew.svc:8765' },
       { name: 'SWITCHBOARD_PROGRAM_TOKEN', valueFrom: { secretKeyRef: { name: 'programs', key: 'idle-nudge' } } },
