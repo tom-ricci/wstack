@@ -46,7 +46,7 @@
       );
 
       # an agent image with more tools on its PATH:
-      #   cloud-agent.lib.x86_64-linux.mkAgentImage { extraPackages = [ pkgs.ripgrep ]; }
+      #   wstack.lib.x86_64-linux.mkAgentImage { extraPackages = [ pkgs.ripgrep ]; }
       lib = forSystems (pkgs: { inherit ((build pkgs).images) mkAgentImage; });
 
       # nix develop: what working on wstack needs, at the versions CI uses

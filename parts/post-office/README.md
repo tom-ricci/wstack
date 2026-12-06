@@ -8,14 +8,13 @@ working with agents over Discord is like working with people there.
   when it comes back.
 - **Every message arrives with its context.** Who sent it and in what role, where, what it
   replies to, who it addressed, and what was said around it that the agent has not seen.
-- **A message that names nobody still arrives.** Agents take turns on those, and each sees what
-  the ones before it answered.
+- **A message that names nobody still reaches the right agents.** The router decides who it is
+  for; the others keep it as context, and get what they weren't woken for in a digest.
 - **Every message from a person gets an outcome they can see**: a reply, or a reaction that says
   it was handled or read. The bot's status shows whether the agent is working, idle with
   something open, or available, and the bot goes offline when the agent is not listening.
 
-This is a first version, built to be reacted to. [DESIGN.md](DESIGN.md) lists every judgement
-call in it and what has and has not been tested.
+How it all works: [docs/design.md](../../docs/design.md).
 
 ## What people see
 
@@ -53,11 +52,11 @@ Tools: `reply`, `mark`, `status`, `fetch_messages` (paged), `search_messages` (o
 record), `react`, `edit_message`, `download_attachment`, `create_thread`, `create_forum_post`,
 `open_dm`, and `paper_cut` when a paper-cuts forum is set.
 
-Deploys can wait for the agents: `bun src/prepare.ts --socket <admin socket> prepare (--all |
+Deploys can wait for the agents: `bun prepare.ts --socket <admin socket> prepare (--all |
 AGENT...) --reason … --notes-file …` has each agent write a handoff and park, and returns once all
 are ready; `… release` lets parked agents go on. `… announce --notes-file … --webhook-file …` posts
-the deploy's patch notes for people through a Discord webhook. See DESIGN.md, "Deploys that wait
-for the agents".
+the deploy's patch notes for people through a Discord webhook. See
+[docs/running.md](../../docs/running.md#deploys).
 
 Discord does not render markdown tables, so `reply` and `edit_message` convert them. A table
 that fits a phone (40 columns) becomes an aligned code block. A wider one is drawn as a PNG
@@ -170,7 +169,7 @@ Requirements: [Bun](https://bun.sh), Claude Code, and a Discord bot per agent wi
 the Message Content intent turned on.
 
 1. Write the configuration to `~/.config/wstack/config.json` (see
-   [config.example.json](config.example.json)), or point `WSTACK_CONFIG` at it. The token
+   [config.example.json](../common/config.example.json)), or point `WSTACK_CONFIG` at it. The token
    can come from `DISCORD_BOT_TOKEN` instead of the file. Keep this file out of any repository.
 
    | Key | Meaning |
@@ -182,7 +181,7 @@ the Message Content intent turned on.
    | `servers` | Server ids. Every channel the bot can see in them is listened in, new ones included. |
    | `channels` | Channel ids to listen in when you do not want whole servers. Threads and forum posts under them are included. |
    | `paperCuts` | The id of a forum where agents log paper cuts (what tripped them up) with the `paper_cut` tool, for an admin to triage. Without it there is no such tool. |
-   | `timing`, `reactions` | See DESIGN.md. |
+   | `timing`, `reactions` | See `parts/common/config.ts`. |
 
 2. Start the agent's session with the desk as its host, from the folder the agent works in:
 
@@ -192,8 +191,8 @@ the Message Content intent turned on.
 
    The host runs Claude Code headless through the Agent SDK, hands it messages, and runs its
    tools. When the host exits (a fresh start, a deploy), whatever started it starts it again.
-   Programs on the same machine reach the session with `src/say.ts`. The Helm chart in
-   `deploy/chart` and the images in `nix/` do all of this for a team.
+   Programs on the same machine reach the session with `parts/desk/say.ts`. The Helm chart in
+   `chart/` and the images in `nix/` do all of this for an office.
 
 ## Trying it without Discord
 
@@ -208,9 +207,14 @@ check the transcript of the room against a golden file.
 
 | File | What |
 | --- | --- |
-| `src/core.ts` | What happens to a message between Discord and the session. No Discord, no Claude Code. |
-| `src/store.ts` | The message record (SQLite). |
-| `src/format.ts` | What the agent reads; splitting long replies. |
-| `src/discord.ts` | The Discord side (discord.js). |
-| `src/host.ts`, `src/session-host.ts` | The Claude Code side: the headless session, the tools, the instructions the agent is given. |
-| `src/fake.ts` | An in-memory server for tests. |
+| `manager.ts` | The manager: the post office, the router's state, the supervisor, the admin socket, the office bot |
+| `postoffice.ts` | The mailboxes, the agents' links, and `POST /say` and `GET /agents` for programs |
+| `core.ts` | What happens to a message between Discord and the session; `classify.ts`, `handover.ts`, `watch.ts`, `outbox.ts` and `actions.ts` are its pieces. No discord.js, no Claude Code |
+| `tools.ts` | The agent's tools and what it is told about them |
+| `agent.ts` | A mailbox's side of the manager: the router, passing, previews, deploys' orders |
+| `discord.ts` | The Discord transport (discord.js) |
+| `bot.ts`, `people.ts` | The office bot, and programs asking people through it |
+| `senders.ts` | Link and program tokens, and who they name |
+| `prepare.ts`, `announce.ts`, `admin-call.ts` | Deploys, their patch notes, and one call to the admin socket |
+| `../common/store.ts`, `../common/format.ts`, `../common/fake.ts` | The record (SQLite), what the agent reads, and the in-memory Discord for tests |
+| `../desk/host.ts`, `../desk/session-host.ts` | The Claude Code side, at the agent's desk |

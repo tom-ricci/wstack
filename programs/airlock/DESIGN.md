@@ -41,8 +41,8 @@ airlock is a program of the office, in two pods the chart makes (`chart/template
 - `airlock-intake` (`src/intake-service.ts`) is the intake: a locked model service like the
   router. It holds the office's Claude login (the Secret `claude-login`) and its one conversation
   (on a small volume of its own), and nothing else. Only the airlock pod can reach it (a
-  NetworkPolicy), and its way out is Anthropic's API only (the model services' egress rule, which
-  selects the label `wstack/model-service: "true"`).
+  NetworkPolicy), and its way out is Anthropic's API only, through the egress proxy (the model
+  services' rule, `anthropic-only`, which selects the label `wstack/egress: anthropic`).
 
 Neither pod mounts any agent's home, and no agent can reach either of them. The agent hears from
 airlock only through the post office, as a local message from "airlock". The post office names

@@ -233,7 +233,7 @@ spec:
   ports:
     - port: 8767
 ---
-# only airlock asks its intake. Its way out is the model services' rule (wstack/model-service)
+# only airlock asks its intake. Its way out is the model services' rule (wstack/egress: anthropic)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -14,20 +14,32 @@ $(nix build --print-out-paths .#manager-image) | docker load    # wstack-manager
   the `skills` cli with the find-skills skill, docker's client, python, curl, jq, ripgrep,
   tmux, node, bun... It carries Nix and its database, owned by the agent, so it can still
   `nix shell` whatever it lacks.
-- **manager**: the manager, with Claude Code for the router's `claude -p` and nothing an agent
-  needs.
+- **manager**: the post office and the office bot (`parts/post-office/manager.ts`), with nothing
+  an agent needs and no model login.
+- **router**: the router service (`parts/router/decide.ts`) and Claude Code; airlock's intake runs
+  on it too.
+- **convert**: the converter (`parts/converter/convert.ts`) with whisper.cpp and its model,
+  MarkItDown (its document readers only), ffmpeg and poppler.
+- **program**: the programs (idle nudge, schedule, airlock): wstack and bun.
 - **backup**: the backup program (`programs/backup`), with restic and ssh, and
   `wstack-backup` on the PATH.
+- **proxy**: tinyproxy alone, for the egress proxy.
+
+The chart runs `ghcr.io/tom-ricci/wstack-<image>:<its version>` unless told otherwise: images
+loaded by hand, as above, are `wstack-<image>:latest`, which the values pick with
+`images: { registry: "", tag: latest }`. A release (`v*` tag) publishes them all with its version
+([.github/workflows/release.yml](../.github/workflows/release.yml)).
 
 More tools baked into the agent image:
 
 ```nix
-cloud-agent.lib.x86_64-linux.mkAgentImage { extraPackages = [ pkgs.ffmpeg ]; }
+wstack.lib.x86_64-linux.mkAgentImage { extraPackages = [ pkgs.ffmpeg ]; }
 ```
 
 Configuration is never in an image; it comes from the chart's values. The agent runs as
-`claude`; the services run as root, as the old Dockerfile's did, and the chart drops every
-capability and forbids privilege escalation for all of them.
+`claude`; the services run as root, and the chart drops every capability and forbids privilege
+escalation for them, except (for now) the manager's own container: see
+[docs/security.md](../docs/security.md).
 
 wstack's npm dependencies are a fixed-output derivation of `bun.lock`
 (`nix/wstack.nix`): when bun.lock changes, `depsHash` changes with it. Build once with

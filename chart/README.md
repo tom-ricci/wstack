@@ -1,8 +1,10 @@
 # The wstack chart
 
-Runs a team: the manager, one StatefulSet per agent with a volume for its home, and the rules
-that keep each of them to its own business. The values are the team file
-(`../team.example.json` is a whole example; `values.schema.json` checks every field).
+Runs an office: the manager, one StatefulSet per agent with a volume for its home, and the rules
+that keep each of them to its own business. The values describe the whole office
+([`../examples/values.yaml`](../examples/values.yaml) is a whole example, [`../docs/values.md`](../docs/values.md)
+lists every setting, and `values.schema.json` checks them). Setting one up from scratch:
+[`../docs/setup.md`](../docs/setup.md).
 
 ```sh
 kubectl create namespace workshop
@@ -15,7 +17,7 @@ kubectl -n workshop create secret generic manager-admin --from-literal=WSTACK_AD
 kubectl -n workshop create secret generic github-ada --from-literal=token=...
 kubectl -n workshop create secret generic secrets-ada --from-literal=FIGMA_TOKEN=...
 
-helm install workshop . -n workshop -f team.json
+helm install workshop . -n workshop -f my-values.yaml
 ```
 
 **The agents**: each runs as the user `claude` (uid and gid 1500) with its home in
@@ -103,8 +105,12 @@ A changed config or CLAUDE.md restarts the pods it belongs to (a checksum annota
 taken out of the values is stopped, and its volume is kept: Helm leaves a StatefulSet's volumes
 in place, so deleting one is done by hand.
 
-`test/chart.test.ts` renders the chart and checks what it makes (it runs when helm is on PATH). The chart started as a port of the old `deploy/k8s.ts`, checked
-object for object before that script was removed.
+**The images** are `<images.registry>/wstack-<part>:<images.tag>`: by default the chart's own
+release's, `ghcr.io/tom-ricci/wstack-<part>:<appVersion>`. Images built and loaded by hand
+(`../nix/README.md`) are `wstack-<part>:latest`: `images: { registry: "", tag: latest }`. `image`,
+`managerImage`, an agent's own `image` and the others name one image whole, over that.
+
+`test/*.test.ts` render the chart and check what it makes (they run when helm is on PATH).
 
 ## How the agents sit on the machine
 
