@@ -25,6 +25,8 @@ let
       ../tsconfig.json
       ../parts
       ../programs
+      # the patch notes an agent is shown after an update (parts/desk/notices.ts)
+      (lib.fileset.maybeMissing ../CHANGELOG.md)
     ];
   };
 
