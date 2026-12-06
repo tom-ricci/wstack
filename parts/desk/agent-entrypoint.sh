@@ -1,21 +1,35 @@
 #!/bin/sh
-# Runs one agent: the desk hosts its Claude Code session through the Agent SDK (parts/desk/host.ts).
-# The container lives as long as the host does, so the host exiting restarts the agent under the
-# container's restart policy. That is also how an agent gets a fresh conversation: the host
-# leaves a marker and exits, and the next start sees the marker.
+# Runs one agent: sets up its home for the day (git, gh, skills, its own start scripts), then the
+# desk hosts its Claude Code session through the Agent SDK (parts/desk/host.ts). The container
+# lives as long as the host does, so the host exiting restarts the agent under the container's
+# restart policy. That is also how an agent gets a fresh conversation: the host leaves a marker
+# and exits, and the next start sees the marker.
 #
-# Expects:
-#   WSTACK_CONFIG   path to this agent's wstack config (a mounted file)
-#   AGENT_INSTRUCTIONS   optional path to a CLAUDE.md for this agent (a mounted file)
+# Expects (the chart sets them):
+#   WSTACK_CONFIG          path to this agent's wstack config (a mounted file)
+#   AGENT_INSTRUCTIONS     optional path to a CLAUDE.md for ~/desk (a mounted file)
+#   WSTACK_AGENT_ID        the agent's id
+#   WSTACK_DISPLAY_NAME    the agent's name, its git author
+#   WSTACK_GIT_EMAIL       its git email
+#   WSTACK_GITHUB_LOGIN    optional: the GitHub account its token belongs to
+#   WSTACK_REMOTE_CONTROL  optional: its Remote Control name
+# and, when the chart mounts them, the GitHub token in /run/wstack/github/token.
 set -eu
 
-work="$HOME/work"
+# where the chart mounts the agent's secrets, and where the image keeps its skills (moved only
+# by the tests)
+run=${WSTACK_RUN_DIR:-/run/wstack}
+etc=${WSTACK_ETC_DIR:-/etc/wstack}
+
+# Claude Code keeps an agent's memory and conversations by the folder it works in, so this never
+# changes. (It never remembers the home itself as trusted, so it is one level down.)
+work="$HOME/desk"
 state="$HOME/.local/state/wstack"
 # the folder had its old name (switchboard) before: move it once, so nothing kept there is lost
 if [ -d "$HOME/.local/state/switchboard" ] && [ ! -e "$state" ]; then mv "$HOME/.local/state/switchboard" "$state"; fi
 mkdir -p "$work" "$state"
 cd "$work"
-[ -n "${AGENT_INSTRUCTIONS:-}" ] && cp "$AGENT_INSTRUCTIONS" "$work/CLAUDE.md"
+if [ -n "${AGENT_INSTRUCTIONS:-}" ] && [ -f "$AGENT_INSTRUCTIONS" ]; then cp "$AGENT_INSTRUCTIONS" "$work/CLAUDE.md"; fi
 
 # a home that has never run Claude Code would stop at its first-run questions (theme, and the
 # warning about running without permission prompts), which nobody is there to answer
@@ -36,6 +50,69 @@ config.projects = config.projects || {}
 config.projects[work] = { ...(config.projects[work] || {}), hasTrustDialogAccepted: true }
 fs.writeFileSync(path, JSON.stringify(config, null, 2))
 ' "$work"
+
+# the login. Every agent gets the office's token (the Secret claude-login, from `claude
+# setup-token`), but a token can't run Remote Control, which needs a full login (`wstack login
+# <id>` keeps one in the home). Claude Code takes CLAUDE_CODE_OAUTH_TOKEN over a full login, so an
+# agent with Remote Control and a full login of its own drops the token
+if [ -n "${WSTACK_REMOTE_CONTROL:-}" ]; then
+  if [ -s "$HOME/.claude/.credentials.json" ]; then
+    unset CLAUDE_CODE_OAUTH_TOKEN
+    echo "login: the full login in this home (for Remote Control)"
+  else
+    echo "login: no full login in this home, so no Remote Control (wstack login ${WSTACK_AGENT_ID:-<id>})"
+  fi
+fi
+
+# git commits and tags as the agent, signed with a key of its own, made on the first start. Its
+# public half is printed here and kept in ~/.ssh/signing_ed25519.pub (`wstack signing-keys`), to add
+# to the GitHub account as a signing key
+if [ -n "${WSTACK_DISPLAY_NAME:-}" ]; then
+  email=${WSTACK_GIT_EMAIL:-${WSTACK_AGENT_ID:-agent}@wstack.invalid}
+  key="$HOME/.ssh/signing_ed25519"
+  if [ ! -e "$key" ]; then
+    mkdir -p -m 700 "$HOME/.ssh"
+    ssh-keygen -q -t ed25519 -N "" -C "$WSTACK_DISPLAY_NAME" -f "$key"
+  fi
+  echo "$email $(cat "$key.pub")" > "$HOME/.ssh/allowed_signers"
+  git config --global user.name "$WSTACK_DISPLAY_NAME"
+  git config --global user.email "$email"
+  git config --global user.signingkey "$key"
+  git config --global gpg.format ssh
+  git config --global gpg.ssh.allowedSignersFile "$HOME/.ssh/allowed_signers"
+  git config --global commit.gpgsign true
+  git config --global tag.gpgsign true
+  echo "signing key of $WSTACK_DISPLAY_NAME: $(cat "$key.pub")"
+fi
+
+# gh, and git over https, with the agent's own GitHub token (the Secret github-<id>), so each
+# agent's token can be revoked alone
+token_file=$run/github/token
+if [ -r "$token_file" ] && [ -s "$token_file" ]; then
+  mkdir -p "$HOME/.config/gh"
+  if [ -n "${WSTACK_GITHUB_LOGIN:-}" ]; then
+    (umask 077 && token=$(cat "$token_file") && cat > "$HOME/.config/gh/hosts.yml" <<EOF
+github.com:
+    users:
+        $WSTACK_GITHUB_LOGIN:
+            oauth_token: $token
+    git_protocol: https
+    user: $WSTACK_GITHUB_LOGIN
+    oauth_token: $token
+EOF
+    )
+  else
+    # without the login gh asks GitHub whose token it is
+    gh auth login --with-token <"$token_file" || echo "gh: could not sign in with the token"
+  fi
+  git config --global --replace-all credential.https://github.com.helper '!gh auth git-credential'
+fi
+
+# find-skills, as the image pins it. Written on every start, so a stale or edited copy is replaced
+if [ -f "$etc/skills/find-skills/SKILL.md" ]; then
+  mkdir -p "$HOME/.claude/skills/find-skills"
+  cp "$etc/skills/find-skills/SKILL.md" "$HOME/.claude/skills/find-skills/SKILL.md"
+fi
 
 # a refused request ends the turn with an error instead of opening a dialog nobody would answer
 export CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1

@@ -1,0 +1,126 @@
+import { describe, expect, test } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+// the agent's entrypoint, run on a home in a temporary folder. `bun` (the desk) and `gh` are
+// stand-ins that write down what they were given; git, node and ssh-keygen are the real ones
+const script = join(import.meta.dir, 'agent-entrypoint.sh')
+const needs = ['git', 'node', 'ssh-keygen', 'sh'].every(t => Bun.which(t) !== null)
+
+function office() {
+  const root = mkdtempSync(join(tmpdir(), 'entrypoint-'))
+  const home = join(root, 'home')
+  const bin = join(root, 'bin')
+  const run = join(root, 'run')
+  const etc = join(root, 'etc')
+  for (const d of [home, bin, join(run, 'github'), join(etc, 'skills', 'find-skills')]) mkdirSync(d, { recursive: true })
+  writeFileSync(join(bin, 'bun'), `#!/bin/sh\n{ pwd; echo "token=\${CLAUDE_CODE_OAUTH_TOKEN:-}"; echo "state=$WSTACK_STATE_DIR"; } > "$HOME/desk-ran"\n`)
+  writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "gh $*" >> "$HOME/gh-ran"\n`)
+  for (const f of ['bun', 'gh']) chmodSync(join(bin, f), 0o755)
+  writeFileSync(join(etc, 'skills', 'find-skills', 'SKILL.md'), 'find skills\n')
+  const start = (env: Record<string, string> = {}) => {
+    const r = Bun.spawnSync(['sh', script], {
+      cwd: root,
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: home,
+        GIT_CONFIG_NOSYSTEM: '1',
+        WSTACK_RUN_DIR: run,
+        WSTACK_ETC_DIR: etc,
+        WSTACK_AGENT_ID: 'ada',
+        WSTACK_DISPLAY_NAME: 'Ada Lovelace',
+        CLAUDE_CODE_OAUTH_TOKEN: 'office-token',
+        ...env,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    if (r.exitCode !== 0) throw new Error(r.stderr.toString())
+    return r.stdout.toString()
+  }
+  const gitConfig = (key: string) => Bun.spawnSync(['git', 'config', '--global', key], { env: { HOME: home, PATH: process.env.PATH } }).stdout.toString().trim()
+  const ran = () => readFileSync(join(home, 'desk-ran'), 'utf8')
+  return { root, home, run, start, gitConfig, ran }
+}
+
+describe.skipIf(!needs)("the agent's entrypoint", () => {
+  test('works in ~/desk, trusted, and hands over to the desk', () => {
+    const { home, start, ran } = office()
+    start()
+    expect(ran()).toContain(`${home}/desk\n`)
+    expect(ran()).toContain(`state=${home}/.local/state/wstack`)
+    const claude = JSON.parse(readFileSync(join(home, '.claude.json'), 'utf8'))
+    expect(claude.hasCompletedOnboarding).toBe(true)
+    expect(claude.projects[`${home}/desk`].hasTrustDialogAccepted).toBe(true)
+  })
+
+  test('git as the agent, its commits and tags signed with a key made once', () => {
+    const { home, start, gitConfig } = office()
+    const out = start({ WSTACK_GIT_EMAIL: 'bot@example.com' })
+    expect(gitConfig('user.name')).toBe('Ada Lovelace')
+    expect(gitConfig('user.email')).toBe('bot@example.com')
+    expect(gitConfig('commit.gpgsign')).toBe('true')
+    expect(gitConfig('tag.gpgsign')).toBe('true')
+    expect(gitConfig('gpg.format')).toBe('ssh')
+    const pub = readFileSync(join(home, '.ssh', 'signing_ed25519.pub'), 'utf8')
+    expect(out).toContain(`signing key of Ada Lovelace: ${pub.trim()}`)
+    expect(readFileSync(join(home, '.ssh', 'allowed_signers'), 'utf8')).toBe(`bot@example.com ${pub}`)
+    start()
+    expect(readFileSync(join(home, '.ssh', 'signing_ed25519.pub'), 'utf8')).toBe(pub)
+    // with no office email, a placeholder that is clearly not an address
+    expect(gitConfig('user.email')).toBe('ada@wstack.invalid')
+  })
+
+  test("gh with the agent's own token, for git over https too", () => {
+    const { home, run, start, gitConfig } = office()
+    start()
+    expect(existsSync(join(home, '.config', 'gh', 'hosts.yml'))).toBe(false)
+    writeFileSync(join(run, 'github', 'token'), 'ghp_example')
+    start({ WSTACK_GITHUB_LOGIN: 'office-bot' })
+    const hosts = readFileSync(join(home, '.config', 'gh', 'hosts.yml'), 'utf8')
+    expect(hosts).toContain('        office-bot:\n            oauth_token: ghp_example')
+    expect(hosts).toContain('    user: office-bot')
+    expect(gitConfig('credential.https://github.com.helper')).toBe('!gh auth git-credential')
+    // without the login, gh is asked to sign in with the token
+    start()
+    expect(readFileSync(join(home, 'gh-ran'), 'utf8')).toContain('gh auth login --with-token')
+  })
+
+  test('find-skills put in place, and the agent-start.d scripts run', async () => {
+    const { home, start } = office()
+    mkdirSync(join(home, '.config', 'agent-start.d'), { recursive: true })
+    writeFileSync(join(home, '.config', 'agent-start.d', 'watch'), '#!/bin/sh\necho watching\n')
+    chmodSync(join(home, '.config', 'agent-start.d', 'watch'), 0o755)
+    writeFileSync(join(home, '.config', 'agent-start.d', 'not-executable'), '#!/bin/sh\necho no\n')
+    start()
+    expect(readFileSync(join(home, '.claude', 'skills', 'find-skills', 'SKILL.md'), 'utf8')).toBe('find skills\n')
+    const log = join(home, '.local', 'state', 'agent-start.log')
+    for (let i = 0; i < 50 && !(existsSync(log) && readFileSync(log, 'utf8').includes('watching')); i++) await Bun.sleep(20)
+    expect(readFileSync(log, 'utf8')).toBe('watching\n')
+  })
+
+  test('the office token, unless Remote Control has a full login in the home', () => {
+    const { home, start, ran } = office()
+    start()
+    expect(ran()).toContain('token=office-token')
+    // Remote Control without a full login: the token, and word of how to get one
+    expect(start({ WSTACK_REMOTE_CONTROL: 'Ada' })).toContain('wstack login ada')
+    expect(ran()).toContain('token=office-token')
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    writeFileSync(join(home, '.claude', '.credentials.json'), '{"claudeAiOauth":{}}')
+    start({ WSTACK_REMOTE_CONTROL: 'Ada' })
+    expect(ran()).toContain('token=\n')
+    // without Remote Control a full login left in the home is not used
+    start()
+    expect(ran()).toContain('token=office-token')
+  })
+
+  test('the state folder under its old name is moved once', () => {
+    const { home, start } = office()
+    mkdirSync(join(home, '.local', 'state', 'switchboard'), { recursive: true })
+    writeFileSync(join(home, '.local', 'state', 'switchboard', 'record.sqlite'), 'kept')
+    start()
+    expect(readFileSync(join(home, '.local', 'state', 'wstack', 'record.sqlite'), 'utf8')).toBe('kept')
+  })
+})
