@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'fs'
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -87,6 +87,7 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     const plain = render(office)
     expect(pod(plain, 'ada').hostUsers).toBeUndefined()
     expect(pod(plain, 'ada').containers.map((c: any) => c.name)).toEqual(['agent'])
+    expect(has(plain, 'ConfigMap', 'docker-runc')).toBe(false)
 
     // on for the office, off for bo
     const docs = render(withAgents({}, { docker: false }, { docker: true }))
@@ -102,6 +103,11 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(docker.args).toBeUndefined()
     expect(docker.securityContext).toEqual({ privileged: true, runAsUser: 0, runAsGroup: 0, runAsNonRoot: false })
     expect(docker.volumeMounts).toContainEqual({ name: 'docker-data', mountPath: '/var/lib/docker' })
+    // its runc, which leaves out each container's cgroup, comes first on its PATH
+    expect(docker.volumeMounts).toContainEqual({ name: 'docker-runc', mountPath: '/opt/wstack-docker', readOnly: true })
+    expect(env(docker).PATH!.split(':')[0]).toBe('/opt/wstack-docker')
+    expect(ada.volumes).toContainEqual({ name: 'docker-runc', configMap: { name: 'docker-runc', defaultMode: 0o755 } })
+    expect(find(docs, 'ConfigMap', 'docker-runc').data!.runc).toContain('exec /usr/local/bin/runc "$@"')
     expect(docker.volumeMounts).toContainEqual({ name: 'docker-socket', mountPath: '/socket' })
     expect(docker.volumeMounts).toContainEqual({ name: 'home', mountPath: '/home/claude' })
     const agent = agentContainer(docs, 'ada')
@@ -111,6 +117,34 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(agent.securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
     expect(ada.volumes).toContainEqual({ name: 'docker-socket', emptyDir: {} })
     expect(env(agentContainer(docs, 'bo')).DOCKER_HOST).toBeUndefined()
+  })
+
+  test("docker's runc takes the cgroup path out of a container's config, whichever form the bundle comes in", () => {
+    const docs = render(withAgents({ docker: true }))
+    const dir = mkdtempSync(join(tmpdir(), 'docker-runc-'))
+    // the image's runc, a stand-in that writes down what it was given
+    const script = find(docs, 'ConfigMap', 'docker-runc').data!.runc!.replace('/usr/local/bin/runc', join(dir, 'real-runc'))
+    writeFileSync(join(dir, 'runc'), script)
+    writeFileSync(join(dir, 'real-runc'), `#!/bin/sh\necho "$@" > ${join(dir, 'ran')}\n`)
+    for (const f of ['runc', 'real-runc']) chmodSync(join(dir, f), 0o755)
+    const configs = [
+      '{"linux":{"resources":{},"cgroupsPath":"/docker/abc","namespaces":[]}}',
+      // the last field, with no comma after it
+      '{"linux":{"namespaces":[],"cgroupsPath":"docker:buildkit:abc"}}',
+    ]
+    for (const [i, config] of configs.entries()) {
+      for (const form of [['--bundle', dir], [`--bundle=${dir}`]]) {
+        writeFileSync(join(dir, 'config.json'), config)
+        const r = Bun.spawnSync(['sh', join(dir, 'runc'), '--root', '/run/x', 'create', ...form, `c${i}`])
+        expect(r.exitCode).toBe(0)
+        expect(readFileSync(join(dir, 'config.json'), 'utf8')).not.toContain('cgroupsPath')
+        expect(JSON.parse(readFileSync(join(dir, 'config.json'), 'utf8')).linux.namespaces).toEqual([])
+        expect(readFileSync(join(dir, 'ran'), 'utf8').trim()).toBe(['--root', '/run/x', 'create', ...form, `c${i}`].join(' '))
+      }
+    }
+    // anything without a bundle goes through untouched
+    expect(Bun.spawnSync(['sh', join(dir, 'runc'), '--version']).exitCode).toBe(0)
+    expect(readFileSync(join(dir, 'ran'), 'utf8').trim()).toBe('--version')
   })
 
   test('network: labels from the settings, key by key; the LAN blocked but not CGNAT; coworkers both ways', () => {

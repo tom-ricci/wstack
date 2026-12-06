@@ -125,8 +125,9 @@ ports:
 The docker daemon beside the agent (a list item, maybe none): dockerd as root of the pod's user
 namespace, which is an unprivileged uid on the node. Privileged means privileged over that
 namespace only: the daemon makes namespaces, mounts and its own network in it. It starts as dockerd
-itself, not the image's entrypoint, which wants a cgroup of its own a user namespace doesn't get
-(runc then runs containers with no cgroup limits of their own: the pod's still hold). Rootless
+itself, not the image's entrypoint, which wants a cgroup of its own a user namespace doesn't get,
+and with a runc that leaves out each container's cgroup (docker.yaml): its containers have no
+limits of their own, and the pod's hold for all of them. Rootless
 docker can't run here at all: its newuidmap needs file capabilities, which a user namespace's
 idmapped image doesn't carry. Its socket is in a folder only the two containers share, and belongs
 to the agent's group (1500), so only the agent uses it.
@@ -145,8 +146,15 @@ to the agent's group (1500), so only the agent uses it.
     runAsUser: 0
     runAsGroup: 0
     runAsNonRoot: false
+  env:
+    # runc without cgroup paths (docker.yaml) before the image's own
+    - name: PATH
+      value: /opt/wstack-docker:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   {{- include "wstack.agentResources" (dict "host" $h "devices" false) | nindent 2 }}
   volumeMounts:
+    - name: docker-runc
+      mountPath: /opt/wstack-docker
+      readOnly: true
     - name: docker-socket
       mountPath: /socket
     # images and containers; they go with the pod
@@ -169,6 +177,11 @@ to the agent's group (1500), so only the agent uses it.
   emptyDir: {}
 - name: docker-data
   emptyDir: {}
+- name: docker-runc
+  configMap:
+    name: docker-runc
+    # 0755, written in decimal: YAML parsers differ on a leading 0
+    defaultMode: 493
 {{- end }}
 {{- end }}
 

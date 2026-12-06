@@ -142,8 +142,10 @@ agents still ask for `devic.es/kvm` and `nvidia.com/gpu`.
 share (`DOCKER_HOST=unix:///run/docker/docker.sock`). The pod gets a user namespace of its own
 (`hostUsers: false`), so root in it, the daemon's user, is nobody on the node. The daemon's
 container is privileged, which in a user namespace means privileged over that namespace only:
-dockerd makes namespaces, mounts and its own network in it. Its containers get no cgroup limits of
-their own (a user namespace isn't given its cgroup), but the pod's limits hold for all of them.
+dockerd makes namespaces, mounts and its own network in it. Its containers get no cgroup of their own (a
+user namespace isn't given its cgroup, so the daemon's runc leaves each container's out), so a
+container's own limits (`docker run -m` and the like) are refused; the pod's limits hold for all of
+them.
 Rootless docker doesn't work in a pod like this: its `newuidmap` needs file capabilities, which
 the pod's idmapped image doesn't carry. The agent's home is mounted in the daemon's
 container at the same path, so `docker run -v ~/work:/work` sees the agent's files. Images and
