@@ -1,0 +1,149 @@
+{{- /*
+Backups (programs/backup): restic, on a schedule, of every agent's home, /shared and the post
+office's records. One pod with every one of those volumes mounted, so it assumes a single node: a
+ReadWriteOnce volume can be mounted by several pods only on the node it is on. With agents spread
+over nodes, their homes need storage that more than one node can mount (ReadWriteMany), or the pod
+can't be scheduled. Restores run in this pod too: programs/backup/README.md.
+*/ -}}
+{{- $ns := .Release.Namespace -}}
+{{- $b := (.Values.programs | default dict).backup | default dict -}}
+{{- if $b.enabled }}
+{{- if not $b.repository }}{{ fail "programs.backup.repository is needed when programs.backup.enabled is true" }}{{ end }}
+{{- $targets := list -}}
+{{- range .Values.agents }}
+{{- $targets = append $targets (dict "tag" (printf "home:%s" .id) "path" (printf "/backup/home/%s" .id) "agent" .id) -}}
+{{- end }}
+{{- $targets = append $targets (dict "tag" "shared" "path" "/backup/shared") -}}
+{{- $targets = append $targets (dict "tag" "post-office" "path" "/backup/post-office") -}}
+{{- $keep := $b.keep | default (dict "daily" 7 "weekly" 4 "monthly" 6) -}}
+{{- $config := dict
+  "host" $ns
+  "schedule" ($b.schedule | default "03:00")
+  "tz" ($b.tz | default "UTC")
+  "keep" $keep
+  "exclude" ($b.exclude | default list)
+  "options" ($b.options | default list)
+  "targets" $targets
+-}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backup
+  namespace: {{ $ns }}
+data:
+  backup.json: {{ toPrettyJson $config | quote }}
+---
+# nothing reaches the backup pod; it reaches its repository, wherever that is
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backup
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: backup
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backup
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "backup") | nindent 4 }}
+spec:
+  replicas: 1
+  # one at a time: two would back up everything twice
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "backup") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "backup") | nindent 8 }}
+      annotations:
+        checksum/config: {{ printf "%s%s" (toJson $config) $b.repository | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: backup
+          image: {{ $b.image | default "wstack-backup:latest" | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [wstack-backup, run]
+          env:
+            - name: WSTACK_BACKUP_CONFIG
+              value: /config/backup.json
+            - name: RESTIC_REPOSITORY
+              value: {{ $b.repository | quote }}
+            - name: RESTIC_CACHE_DIR
+              value: /cache
+          # RESTIC_PASSWORD and the repository's keys (AWS_ACCESS_KEY_ID, B2_ACCOUNT_KEY...)
+          envFrom:
+            - secretRef:
+                name: {{ $b.secret | default "backup" }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            # root with only what reading every file and restoring owners and modes takes
+            runAsUser: 0
+            capabilities:
+              drop: [ALL]
+              add: [DAC_READ_SEARCH, DAC_OVERRIDE, CHOWN, FOWNER]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: cache
+              mountPath: /cache
+            # read and write: a restore writes here
+            {{- range .Values.agents }}
+            - name: home-{{ .id }}
+              mountPath: /backup/home/{{ .id }}
+            {{- end }}
+            - name: shared
+              mountPath: /backup/shared
+            - name: post-office
+              mountPath: /backup/post-office
+            {{- with $b.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: backup
+        # restic's index cache: lost with the pod, and only slower without
+        - name: cache
+          emptyDir: {}
+        {{- range .Values.agents }}
+        - name: home-{{ .id }}
+          {{- with (.home | default dict).hostPath }}
+          hostPath:
+            path: {{ . }}
+            type: Directory
+          {{- else }}
+          # the agent's StatefulSet's volume
+          persistentVolumeClaim:
+            claimName: home-agent-{{ .id }}-0
+          {{- end }}
+        {{- end }}
+        - name: shared
+          {{- with ($.Values.shared | default dict).hostPath }}
+          hostPath:
+            path: {{ . }}
+            type: Directory
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: shared
+          {{- end }}
+        - name: post-office
+          persistentVolumeClaim:
+            claimName: manager-data
+        {{- with $b.volumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+{{- end }}

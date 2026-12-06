@@ -60,6 +60,36 @@ programs:
   # fixed messages at set times, each once a day in its own time zone, e.g.
   # - { agent: a, at: "07:00", tz: America/New_York, days: [mon, tue, wed, thu, fri], text: "Run the morning brief." }
   schedule: []
+  # backups with restic (programs/backup): every agent's home, /shared and the post office's
+  # records, each in snapshots of its own (tagged home:<id>, shared, post-office), so one agent can
+  # be restored alone. One pod mounts every volume, so it needs a single node (or volumes more
+  # than one node can mount). Needs the Secret named by secret, with RESTIC_PASSWORD and the
+  # repository's keys: AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY for S3 or R2, B2_ACCOUNT_ID
+  # and B2_ACCOUNT_KEY for B2... How to restore: programs/backup/README.md
+  backup:
+    enabled: false
+    image: wstack-backup:latest
+    # "HH:MM" once a day, or a cron expression ("0 */6 * * *"), in tz. A run missed while the pod
+    # was down happens when it is back, and the first happens as soon as it starts
+    schedule: "03:00"
+    tz: UTC
+    # any restic repository: s3:https://<account>.r2.cloudflarestorage.com/<bucket>,
+    # b2:<bucket>:<path>, sftp:<user>@<host>:<path>, rest:https://<host>/, or a path in one of volumes
+    repository: ""
+    # the Secret with RESTIC_PASSWORD and the repository's keys, as environment variables
+    secret: backup
+    # what restic forget --prune keeps of each volume's snapshots; 0 keeps none of that kind
+    keep:
+      daily: 7
+      weekly: 4
+      monthly: 6
+    # restic --exclude patterns; folders with a CACHEDIR.TAG are always left out
+    exclude: [".cache"]
+    # restic -o options, e.g. "s3.region=auto", or an sftp.command for an ssh key in volumes
+    options: []
+    # more volumes for the backup pod and where it mounts them (a local repository, an ssh key...)
+    volumes: []
+    volumeMounts: []
 # the manager's own bot: slash commands for the admins (/status, /restart, /fresh, /stop, /start)
 # and notices with buttons in the ops channel. Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a
 # bot of its own, invited to the servers with the applications.commands scope

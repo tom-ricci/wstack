@@ -67,6 +67,12 @@ HTTPS on port 8780, the Service `front-door`, which is the only thing to point a
 needs the Secret `front-door` with `WEBHOOK` (a webhook into the forum the asks go to) and
 `keys.json` (the first admin's key).
 
+**Backups** (`programs.backup.enabled`): restic, on a schedule, of every agent's home, `/shared`
+and the post office's records, to the repository in `programs.backup.repository`. It needs the
+Secret named by `programs.backup.secret` (`backup` by default) with `RESTIC_PASSWORD` and the
+repository's keys. One pod mounts every volume, so it assumes a single node. Restoring an agent:
+`../programs/backup/README.md`.
+
 **Agents moving in from elsewhere** keep what they had: an agent can have its own `image` (more
 tools baked in, `mkAgentImage`), `model`, `effort` and `env` (over the office's), `policy` (over
 the office's), a `home` that already exists on the node (`home.hostPath`, owned by uid 1500, in
