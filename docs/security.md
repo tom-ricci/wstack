@@ -121,11 +121,11 @@ action on its own ([design and threat model](../programs/airlock/DESIGN.md)):
 
 ## Docker in a user namespace
 
-An agent with `docker` gets a rootless docker daemon beside it, in a pod with a user namespace of
-its own (`hostUsers: false`), so uid 0 in the pod is an unprivileged uid on the node. The daemon's
-container is privileged, which in a user namespace means privileged over that namespace only
-(rootless docker needs to make namespaces and mounts), and the daemon itself runs as an ordinary
-user inside it. Its images and containers go with the pod. The node needs Linux 6.3+, idmapped
+An agent with `docker` gets a docker daemon beside it, in a pod with a user namespace of its own
+(`hostUsers: false`), so uid 0 in the pod, the daemon's user, is an unprivileged uid on the node.
+The daemon's container is privileged, which in a user namespace means privileged over that
+namespace only (dockerd makes namespaces, mounts and its own network). Its containers have no
+cgroup limits of their own, but the pod's limits hold for all of them. Its images and containers go with the pod. The node needs Linux 6.3+, idmapped
 mounts on its filesystems, and containerd 2.0+.
 
 ## Secrets

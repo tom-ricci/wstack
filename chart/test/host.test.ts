@@ -83,11 +83,10 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(agentContainer(mine, 'ada').env.filter((e: any) => e.name === 'NVIDIA_DRIVER_CAPABILITIES')).toEqual([{ name: 'NVIDIA_DRIVER_CAPABILITIES', value: 'compute' }])
   })
 
-  test('docker: a rootless daemon beside the agent, in a pod with its own user namespace', () => {
+  test('docker: a daemon beside the agent, root only in a user namespace of its pod\'s own', () => {
     const plain = render(office)
     expect(pod(plain, 'ada').hostUsers).toBeUndefined()
     expect(pod(plain, 'ada').containers.map((c: any) => c.name)).toEqual(['agent'])
-    expect(has(plain, 'ConfigMap', 'docker-subids')).toBe(false)
 
     // on for the office, off for bo
     const docs = render(withAgents({}, { docker: false }, { docker: true }))
@@ -96,10 +95,13 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(pod(docs, 'bo').hostUsers).toBeUndefined()
     expect(pod(docs, 'bo').containers.length).toBe(1)
     const docker = ada.containers.find((c: any) => c.name === 'docker')
-    expect(docker.image).toMatch(/^docker\.io\/library\/docker:[0-9.]+-dind-rootless@sha256:[0-9a-f]{64}$/)
+    expect(docker.image).toMatch(/^docker\.io\/library\/docker:[0-9.]+-dind@sha256:[0-9a-f]{64}$/)
     // no TCP port: only the socket, and it belongs to the agent's group
-    expect(docker.args).toEqual(['dockerd', '--host=unix:///socket/docker.sock', '--group=1500'])
-    expect(docker.securityContext).toEqual({ privileged: true, runAsUser: 1000, runAsGroup: 1000 })
+    // dockerd itself, not the image's entrypoint (which wants a cgroup of its own), as the pod's root
+    expect(docker.command).toEqual(['dockerd', '--host=unix:///socket/docker.sock', '--group=1500'])
+    expect(docker.args).toBeUndefined()
+    expect(docker.securityContext).toEqual({ privileged: true })
+    expect(docker.volumeMounts).toContainEqual({ name: 'docker-data', mountPath: '/var/lib/docker' })
     expect(docker.volumeMounts).toContainEqual({ name: 'docker-socket', mountPath: '/socket' })
     expect(docker.volumeMounts).toContainEqual({ name: 'home', mountPath: '/home/claude' })
     const agent = agentContainer(docs, 'ada')
@@ -108,13 +110,7 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     // the agent container itself stays as locked down as ever
     expect(agent.securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
     expect(ada.volumes).toContainEqual({ name: 'docker-socket', emptyDir: {} })
-    expect(ada.volumes).toContainEqual({ name: 'docker-subids', configMap: { name: 'docker-subids' } })
     expect(env(agentContainer(docs, 'bo')).DOCKER_HOST).toBeUndefined()
-
-    // docker's ids: every id of the pod's 65536 but its own, and the ids above 1000 map to themselves
-    const subids = find(docs, 'ConfigMap', 'docker-subids').data!
-    expect(subids.subuid).toBe('rootless:0:1000\nrootless:1001:64535\n')
-    expect(subids.subgid).toBe(subids.subuid)
   })
 
   test('network: labels from the settings, key by key; the LAN blocked but not CGNAT; coworkers both ways', () => {

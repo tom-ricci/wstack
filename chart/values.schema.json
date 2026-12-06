@@ -207,8 +207,8 @@
       },
       "additionalProperties": false
     },
-    "docker": { "type": "boolean", "description": "a rootless docker daemon beside every agent, in a pod with its own user namespace (an agent's own docker wins)" },
-    "dockerImage": { "type": "string", "minLength": 1, "description": "the docker daemon's image (a docker:dind-rootless)" },
+    "docker": { "type": "boolean", "description": "a docker daemon beside every agent, root only in a user namespace of its pod's own (an agent's own docker wins)" },
+    "dockerImage": { "type": "string", "minLength": 1, "description": "the docker daemon's image (a docker:dind)" },
     "network": { "$ref": "#/definitions/network", "description": "who the agents can reach (an agent's own network wins key by key)" },
     "egressProxy": {
       "type": "object",

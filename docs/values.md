@@ -386,15 +386,15 @@ Type: object.
 
 ## docker
 
-a docker daemon of the agent's own, beside it in its pod: rootless docker in a pod with a user namespace of its own, so root in it is nobody on the node. The agent finds it by DOCKER_HOST
+a docker daemon of the agent's own, beside it in its pod: dockerd as root of a user namespace of the pod's own, so root in it is nobody on the node. The agent finds it by DOCKER_HOST
 
 Type: boolean. Default: `false`.
 
 ## dockerImage
 
-the docker daemon's image (a docker:dind-rootless)
+the docker daemon's image (a docker:dind)
 
-Type: string. Default: `"docker.io/library/docker:29.9.3-dind-rootless@sha256:707a099b8ddd86306eb28c8b1775264a3ee0135b16dc505b7b48ffb328edf8d0"`.
+Type: string. Default: `"docker.io/library/docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b"`.
 
 ## network
 

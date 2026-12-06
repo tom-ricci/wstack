@@ -122,11 +122,14 @@ ports:
 {{- end }}
 
 {{/*
-The docker daemon beside the agent (a list item, maybe none): rootless docker, in the pod's user
-namespace. It runs as the image's user rootless (1000), inside a user namespace of its own made
-from /etc/subuid and /etc/subgid (the ConfigMap docker-subids). Its socket is in a folder only the
-two containers share, and belongs to the agent's group (1500), so only the agent uses it. Privileged
-means privileged in the pod's user namespace: rootless docker needs to make namespaces and mounts.
+The docker daemon beside the agent (a list item, maybe none): dockerd as root of the pod's user
+namespace, which is an unprivileged uid on the node. Privileged means privileged over that
+namespace only: the daemon makes namespaces, mounts and its own network in it. It starts as dockerd
+itself, not the image's entrypoint, which wants a cgroup of its own a user namespace doesn't get
+(runc then runs containers with no cgroup limits of their own: the pod's still hold). Rootless
+docker can't run here at all: its newuidmap needs file capabilities, which a user namespace's
+idmapped image doesn't carry. Its socket is in a folder only the two containers share, and belongs
+to the agent's group (1500), so only the agent uses it.
 */}}
 {{- define "wstack.dockerSidecar" -}}
 {{- $h := include "wstack.host" . | fromJson -}}
@@ -134,27 +137,17 @@ means privileged in the pod's user namespace: rootless docker needs to make name
 - name: docker
   image: {{ .root.Values.dockerImage | quote }}
   imagePullPolicy: IfNotPresent
-  # dockerd first: the image's entrypoint then adds no TCP port of its own, only this socket
-  args: [dockerd, --host=unix:///socket/docker.sock, --group=1500]
+  # dockerd itself: no TCP port, only this socket
+  command: [dockerd, --host=unix:///socket/docker.sock, --group=1500]
   securityContext:
     privileged: true
-    runAsUser: 1000
-    runAsGroup: 1000
   {{- include "wstack.agentResources" (dict "host" $h "devices" false) | nindent 2 }}
   volumeMounts:
     - name: docker-socket
       mountPath: /socket
     # images and containers; they go with the pod
     - name: docker-data
-      mountPath: /home/rootless/.local/share/docker
-    - name: docker-subids
-      mountPath: /etc/subuid
-      subPath: subuid
-      readOnly: true
-    - name: docker-subids
-      mountPath: /etc/subgid
-      subPath: subgid
-      readOnly: true
+      mountPath: /var/lib/docker
     # the agent's home and /shared at the same paths, so `docker run -v ~/work:/work` (or
     # -v /shared/x:/x) finds the agent's files
     - name: home
@@ -172,9 +165,6 @@ means privileged in the pod's user namespace: rootless docker needs to make name
   emptyDir: {}
 - name: docker-data
   emptyDir: {}
-- name: docker-subids
-  configMap:
-    name: docker-subids
 {{- end }}
 {{- end }}
 

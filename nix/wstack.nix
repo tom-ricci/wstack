@@ -14,7 +14,7 @@
   cacert,
 }:
 let
-  depsHash = "sha256-nGkZ/eFBBdOYsnQJvJgC+euVc8YgmFSQMEIfkaKRvGM=";
+  depsHash = "sha256-faxN/Zw7g1JWHkX3hQty1lW5Zq2nHC8FLHvmHIKCJes=";
 
   src = lib.fileset.toSource {
     root = ../.;
@@ -30,7 +30,10 @@ let
     ];
   };
 
-  # node_modules, as bun.lock pins it: production dependencies only, and no install scripts
+  # node_modules, as bun.lock pins it: production dependencies only, and no install scripts. It is
+  # $out/node_modules, not $out itself: bun and node find a package's own dependencies by walking up
+  # from its real path to a folder named node_modules, which a store path named
+  # wstack-node-modules is not
   deps = stdenvNoCC.mkDerivation {
     name = "wstack-node-modules";
     src = runCommand "wstack-lock" { } ''
@@ -46,7 +49,10 @@ let
       export HOME=$TMPDIR
       bun install --frozen-lockfile --production --no-progress --ignore-scripts
     '';
-    installPhase = "cp -r node_modules $out";
+    installPhase = ''
+      mkdir $out
+      cp -r node_modules $out/
+    '';
     dontFixup = true;
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
@@ -66,7 +72,12 @@ runCommand "wstack" { passthru = { inherit deps; }; } ''
   mkdir -p $out/lib $out/bin
   cp -r ${src} $out/lib/wstack
   chmod -R u+w $out/lib/wstack
-  ln -s ${deps} $out/lib/wstack/node_modules
+  ln -s ${deps}/node_modules $out/lib/wstack/node_modules
+  # every dependency loads, and its own dependencies with it, with bun's auto-install off: a module
+  # bun can't find makes it fetch from npm, which in a pod hangs where the network is closed
+  (cd $out/lib/wstack && HOME=$TMPDIR ${bun}/bin/bun --no-install -e '
+    for (const name of ["discord.js", "@modelcontextprotocol/sdk/server/index.js", "@anthropic-ai/claude-agent-sdk", "@resvg/resvg-wasm"]) await import(name)
+  ')
   # the wstack CLI (parts/cli), bundled into one file for Node: the front door hands it out at
   # /wstack.mjs, and $out/bin/wstack runs it. Its admin verbs need kubectl on the PATH
   mkdir -p $out/lib/wstack/dist

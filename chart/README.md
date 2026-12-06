@@ -137,13 +137,15 @@ each), and the agent's pod uses the runtime class `nvidia`. The node needs:
 A cluster that already runs either plugin sets `devicePlugins.<kvm|gpu>.install: false`; the
 agents still ask for `devic.es/kvm` and `nvidia.com/gpu`.
 
-**Docker** (`docker`, off). The agent gets a docker daemon of its own: rootless docker
+**Docker** (`docker`, off). The agent gets a docker daemon of its own: dockerd
 (`dockerImage`, pinned) in a second container of its pod, with the socket in a folder only the two
 share (`DOCKER_HOST=unix:///run/docker/docker.sock`). The pod gets a user namespace of its own
-(`hostUsers: false`), so root in it is nobody on the node, and the daemon is not even that: it
-runs as the user `rootless` and is root only in a user namespace inside the pod's. The daemon's
+(`hostUsers: false`), so root in it, the daemon's user, is nobody on the node. The daemon's
 container is privileged, which in a user namespace means privileged over that namespace only:
-rootless docker needs to make namespaces and mounts. The agent's home is mounted in the daemon's
+dockerd makes namespaces, mounts and its own network in it. Its containers get no cgroup limits of
+their own (a user namespace isn't given its cgroup), but the pod's limits hold for all of them.
+Rootless docker doesn't work in a pod like this: its `newuidmap` needs file capabilities, which
+the pod's idmapped image doesn't carry. The agent's home is mounted in the daemon's
 container at the same path, so `docker run -v ~/work:/work` sees the agent's files. Images and
 containers go with the pod (an `emptyDir`). The node needs Linux 6.3 or later, a filesystem with
 idmapped mounts (ext4, xfs, btrfs, tmpfs; ZFS from 2.2) under `/var/lib/kubelet` and the agents' homes, and
