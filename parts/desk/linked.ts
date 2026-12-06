@@ -10,11 +10,13 @@
  *   from), into this agent's inbox
  * - the session's state (session-host.ts writes it) is copied to the post office, which decides
  *   from it when to hand over the next message
+ * - what an admin asks of this machine through the office: its signing key, a sign-in (admin.ts)
  */
 
 import { readFileSync } from 'fs'
 import { basename, join } from 'path'
 import { insist, type Orders } from '@wstack/post-office/agent.ts'
+import { answerAdmins } from './admin.ts'
 import { checkSendable, type Config } from '@wstack/common/config.ts'
 import { downloaded, saveAll } from '@wstack/common/download.ts'
 import { LinkClient } from '@wstack/common/link.ts'
@@ -121,6 +123,8 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
   link.handle('interrupt', () => cb.interrupt())
   link.handle('start-afresh', ({ reason }: { reason: string }) => cb.startAfresh(reason))
   link.on('permission-answer', ({ requestId, allow }: { requestId: string; allow: boolean }) => cb.permissionAnswer(requestId, allow))
+  // what an admin asks of this desk: its signing key, and signing Claude Code in (admin.ts)
+  answerAdmins(link)
 
   const facts: Facts = {
     getFact: key => store.getFact(key),
