@@ -174,16 +174,16 @@ describe.skipIf(!helm)('the Helm chart', () => {
       ...team,
       env: { CLAUDE_CODE_EFFORT_LEVEL: 'high', ANTHROPIC_MODEL: 'opus' },
       policy: 'You are on the team.',
-      volumes: [{ name: 'shared', hostPath: { path: '/var/lib/claude-shared' } }],
-      volumeMounts: [{ name: 'shared', mountPath: '/shared' }],
+      volumes: [{ name: 'data', hostPath: { path: '/srv/data' } }],
+      volumeMounts: [{ name: 'data', mountPath: '/data' }],
       agents: [
         {
           ...team.agents[0],
           image: 'wstack-agent:ada',
           env: { ANTHROPIC_MODEL: 'sonnet' },
           policy: 'You are Ada.',
-          home: { hostPath: '/var/lib/claude-a' },
-          volumes: [{ name: 'docker', hostPath: { path: '/var/lib/claude-a-docker/socket' } }],
+          home: { hostPath: '/srv/agents/ada' },
+          volumes: [{ name: 'docker', hostPath: { path: '/srv/agents/ada-docker/socket' } }],
           volumeMounts: [{ name: 'docker', mountPath: '/run/docker' }],
           ports: [{ containerPort: 25600, hostPort: 25600 }],
         },
@@ -197,15 +197,16 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(env).toMatchObject({ ANTHROPIC_MODEL: 'sonnet', CLAUDE_CODE_EFFORT_LEVEL: 'high' })
     expect(c.ports).toEqual([{ containerPort: 25600, hostPort: 25600 }])
     expect(c.volumeMounts).toContainEqual({ name: 'config', mountPath: '/etc/claude-code/CLAUDE.md', subPath: 'policy.md', readOnly: true })
-    expect(c.volumeMounts).toContainEqual({ name: 'shared', mountPath: '/shared' })
+    expect(c.volumeMounts).toContainEqual({ name: 'data', mountPath: '/data' })
     expect(c.volumeMounts).toContainEqual({ name: 'docker', mountPath: '/run/docker' })
-    expect(set.spec.template.spec.volumes).toContainEqual({ name: 'home', hostPath: { path: '/var/lib/claude-a', type: 'Directory' } })
+    expect(set.spec.template.spec.volumes).toContainEqual({ name: 'home', hostPath: { path: '/srv/agents/ada', type: 'Directory' } })
     expect(set.spec.volumeClaimTemplates).toBeUndefined()
-    expect(find(docs, 'ConfigMap', 'agent-ada').data!['policy.md']).toBe('You are Ada.')
+    // the policy comes after the introduction (agent.test.ts)
+    expect(find(docs, 'ConfigMap', 'agent-ada').data!['policy.md']).toEndWith('\n\nYou are Ada.')
     // the other agent: the team's image, policy and env, and a volume of its own
     const bo = find(docs, 'StatefulSet', 'agent-bo')
     expect(container(bo).image).toBe(team.image)
-    expect(find(docs, 'ConfigMap', 'agent-bo').data!['policy.md']).toBe('You are on the team.')
+    expect(find(docs, 'ConfigMap', 'agent-bo').data!['policy.md']).toEndWith('\n\nYou are on the team.')
     expect(bo.spec.volumeClaimTemplates[0].metadata.name).toBe('home')
   })
 })

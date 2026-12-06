@@ -32,7 +32,29 @@
     },
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in parts/common/config.ts)" },
     "env": { "type": "object", "additionalProperties": { "type": "string" } },
-    "policy": { "type": "string" },
+    "policy": { "type": "string", "description": "the office's policy, in every agent's managed CLAUDE.md after its introduction; an agent's own policy replaces it" },
+    "model": { "type": "string", "description": "every agent's model (ANTHROPIC_MODEL); an agent's own wins" },
+    "effort": { "type": "string", "description": "every agent's effort level (CLAUDE_CODE_EFFORT_LEVEL); an agent's own wins" },
+    "git": {
+      "type": "object",
+      "properties": { "email": { "type": "string", "description": "the agents' git email, e.g. the GitHub account's noreply address (<id>@wstack.invalid otherwise)" } },
+      "additionalProperties": false
+    },
+    "github": {
+      "type": "object",
+      "properties": { "login": { "type": "string", "description": "the GitHub account the agents' tokens (the Secrets github-<id>) belong to" } },
+      "additionalProperties": false
+    },
+    "shared": {
+      "type": "object",
+      "description": "/shared, one folder every agent reads and writes: a volume of its own (the PVC shared), or a folder on the node",
+      "properties": {
+        "hostPath": { "type": "string", "description": "a folder that already exists on the node, owned by uid 1500, in place of the volume" },
+        "storage": { "type": "string", "description": "the size of the volume (default 10Gi)" },
+        "accessMode": { "enum": ["ReadWriteOnce", "ReadWriteMany"], "description": "ReadWriteOnce (the default) works on one node; agents on several need ReadWriteMany" }
+      },
+      "additionalProperties": false
+    },
     "volumes": { "type": "array" },
     "volumeMounts": { "type": "array" },
     "programs": {
@@ -76,14 +98,37 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "name", "botId"],
+        "required": ["id", "botId"],
         "properties": {
-          "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?$", "description": "short, lowercase: names its pod agent-<id>-0" },
-          "name": { "type": "string", "minLength": 1 },
-          "botId": { "type": "string", "pattern": "^[0-9]+$" },
-          "instructions": { "type": "string" },
+          "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$", "description": "the agent's username: lowercase letters, digits and -, at most 32, starting and ending with a letter or digit. Names everything technical (its pod agent-<id>-0, its Secrets). Never change it: it is the agent's identity, and its home goes with it" },
+          "displayName": { "type": "string", "minLength": 1, "description": "the agent's name as people say it (any text, changeable): its introduction, its git author, its Remote Control name. Its id otherwise" },
+          "name": { "type": "string", "minLength": 1, "description": "the older spelling of displayName" },
+          "botId": { "type": "string", "pattern": "^[0-9]+$", "description": "the user id of the agent's Discord bot" },
+          "role": { "type": "string", "description": "the agent's part in the office, told to it and to its coworkers" },
+          "notes": { "type": "string", "description": "more for this agent's managed CLAUDE.md, after the policy" },
+          "instructions": { "type": "string", "description": "the agent's own CLAUDE.md, in ~/desk, written over at every start" },
+          "model": { "type": "string", "description": "this agent's model, over the office's" },
+          "effort": { "type": "string", "description": "this agent's effort level, over the office's" },
+          "git": {
+            "type": "object",
+            "properties": { "email": { "type": "string" } },
+            "additionalProperties": false,
+            "description": "this agent's git email, over the office's"
+          },
+          "github": {
+            "type": "object",
+            "properties": { "login": { "type": "string" } },
+            "additionalProperties": false,
+            "description": "the GitHub account this agent's token belongs to, over the office's"
+          },
+          "secrets": {
+            "type": "object",
+            "description": "files in /run/wstack/secrets, read-only: { <file>: <key in the Secret secrets-<id>> }",
+            "propertyNames": { "pattern": "^[A-Za-z0-9][-._A-Za-z0-9]*$" },
+            "additionalProperties": { "type": "string", "pattern": "^[-._A-Za-z0-9]+$" }
+          },
           "storage": { "type": "string", "description": "the size of the agent's home volume (default 10Gi)" },
-          "remoteControl": { "type": "string", "description": "the agent's session shows in claude.ai/code under this name (headless only)" },
+          "remoteControl": { "type": ["string", "boolean"], "description": "the agent's session shows in claude.ai/code, under its displayName (true) or this name. Needs a full login in its home (wstack login <id>), which it then uses over the office's token" },
           "idleNudge": { "type": "integer", "minimum": 1, "description": "minutes idle before this agent is nudged (programs.idleNudge.idle otherwise)" },
           "image": { "type": "string", "description": "this agent's own image (one with more tools baked in: mkAgentImage)" },
           "env": { "type": "object", "additionalProperties": { "type": "string" } },

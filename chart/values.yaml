@@ -1,7 +1,9 @@
-# The team file. Every field is described in values.schema.json; deploy/team.example.json is a
-# whole example. Secrets are never values: each agent's bot token is the Secret agent-<id>
+# The team file. Every field is described in values.schema.json; examples/values.yaml is a whole
+# example. Secrets are never values: each agent's bot token is the Secret agent-<id>
 # (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN), and
-# the manager's admin secret is the optional Secret manager-admin (WSTACK_ADMIN_SECRET).
+# the manager's admin secret is the optional Secret manager-admin (WSTACK_ADMIN_SECRET). An agent's
+# GitHub token is the optional Secret github-<id> (token), and the files of its own secrets are
+# the Secret secrets-<id> (see agents[].secrets).
 
 # the agents' image (big: the tools an agent works with)
 image: wstack-agent:latest
@@ -71,11 +73,51 @@ frontDoor:
   guild: ""
 # settings every agent gets as environment variables (an agent's own env wins)
 env: {}
-# Claude Code's managed policy for every agent (/etc/claude-code/CLAUDE.md); an agent's own wins
+# every agent's managed CLAUDE.md (/etc/claude-code/CLAUDE.md) starts with an introduction made
+# from these values: who it is and its role, its coworkers (displayName, id, Discord mention,
+# role), the admins, how they work together, and the office's facts (only the home lasts,
+# /shared, nix shell, skills...). Then this policy (an agent's own policy replaces it), then the
+# agent's notes
 policy: ""
+# every agent's model and effort level; an agent's own wins (and env, below, can set them too)
+model: ""
+effort: ""
+# the agents' git author is their displayName, with this email (the GitHub account's noreply
+# address, say; <id>@wstack.invalid without one). Every commit and tag is signed with a key the
+# agent makes on its first start (~/.ssh/signing_ed25519.pub: add it to the account as a signing
+# key). An agent's own git.email wins
+git:
+  email: ""
+# gh and git over https use an agent's own token from the optional Secret github-<id> (key token),
+# for this account. An agent's own github.login wins; without one gh asks GitHub whose token it is
+github:
+  login: ""
+# /shared: one folder every agent reads and writes, and keeps like its home. A volume (the PVC
+# shared, kept when the office is uninstalled) by default; ReadWriteOnce works when the agents are
+# on one node, and several nodes need ReadWriteMany. Or a folder that already exists on the node,
+# owned by uid 1500: hostPath: /srv/agents/shared
+shared:
+  storage: 10Gi
+  accessMode: ReadWriteOnce
 # more volumes, and where every agent's container mounts them (raw Kubernetes: hostPath, PVCs...)
 volumes: []
 volumeMounts: []
-# each: { id, name, botId, instructions?, storage?, remoteControl?, image?, env?, policy?,
-#         idleNudge?, home?: { hostPath }, volumes?, volumeMounts?, ports? }
+# the agents. Each runs as the user claude (uid 1500) with its home in /home/claude, and works in
+# ~/desk. Each is:
+#   id            its username, [a-z0-9-], at most 32: its pod, Secrets and CLI name. Never change it
+#   displayName   its name as people say it (its id otherwise); changeable
+#   botId         its Discord bot's user id
+#   role          its part in the office (told to it and to its coworkers)
+#   notes         more for its managed CLAUDE.md, after the policy
+#   policy        its own policy, in place of the office's
+#   instructions  its own CLAUDE.md in ~/desk, written over at every start
+#   model, effort, git.email, github.login, env, image: its own, over the office's
+#   secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
+#                 { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
+#   remoteControl true (its displayName) or a name: its session shows in claude.ai/code. A setup-token
+#                 can't do that, so it uses the full login kept in its home (`wstack login <id>`)
+#                 over the office's token
+#   storage       the size of its home volume (10Gi), or home: { hostPath } for a folder on the node
+#                 that already exists, owned by uid 1500
+#   idleNudge, volumes, volumeMounts, ports
 agents: []

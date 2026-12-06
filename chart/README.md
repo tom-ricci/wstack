@@ -11,9 +11,44 @@ kubectl create namespace workshop
 kubectl -n workshop create secret generic agent-ada --from-literal=DISCORD_BOT_TOKEN=...
 kubectl -n workshop create secret generic claude-login --from-literal=CLAUDE_CODE_OAUTH_TOKEN=...
 kubectl -n workshop create secret generic manager-admin --from-literal=WSTACK_ADMIN_SECRET=...
+# optional, per agent: its GitHub token, and the files of its own secrets (agents[].secrets)
+kubectl -n workshop create secret generic github-ada --from-literal=token=...
+kubectl -n workshop create secret generic secrets-ada --from-literal=FIGMA_TOKEN=...
 
 helm install workshop . -n workshop -f team.json
 ```
+
+**The agents**: each runs as the user `claude` (uid and gid 1500) with its home in
+`/home/claude`, and works in `~/desk` (Claude Code keeps its memory by that folder, so none of
+this ever changes). Its `id` is its username (`[a-z0-9-]`, at most 32) and names everything
+technical: never change it. Its `displayName` is how people call it. Every agent's managed
+CLAUDE.md (`/etc/claude-code/CLAUDE.md`) starts with an introduction made from the values: who
+it is and its `role`, its coworkers (name, id, Discord mention, role), the admins, how they work
+together, and the office's facts. The office's `policy` (or the agent's own) and the agent's
+`notes` follow it. At each start the agent gets:
+
+- its git identity: its `displayName` as the author, `git.email`, and an ed25519 key made on its
+  first start (`~/.ssh/signing_ed25519.pub`, which the log also prints) that signs every commit
+  and tag. Add the key to the GitHub account as a signing key.
+- gh, and git over https, with its own GitHub token from the optional Secret `github-<id>`
+  (key `token`), as `github.login`.
+- git that refuses a push rewriting or deleting a default branch (`parts/desk/git`).
+- the `skills` cli and the find-skills skill, pinned in the image.
+- whatever is in its `~/.config/agent-start.d/`, started in the background (output in
+  `~/.local/state/agent-start.log`).
+- `agents[].secrets` as read-only files in `/run/wstack/secrets/`, from the Secret
+  `secrets-<id>`.
+- a notice when the office was updated (with the patch notes), its machine restarted, or it was
+  restarted without asking for it.
+
+`/shared` is one folder every agent reads and writes: the volume `shared` (kept when the office
+is uninstalled; `ReadWriteOnce` works on one node, several need `shared.accessMode:
+ReadWriteMany`), or `shared.hostPath`, a folder on the node owned by uid 1500.
+
+**The login**: every agent and the router use the office's token, the Secret `claude-login`
+(`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`). A token can't run Remote Control, so an
+agent with `remoteControl` uses a full login kept in its home instead, made with
+`wstack login <id>`; until it has one it runs on the token, without Remote Control.
 
 **The post office**: the manager holds every agent's Discord
 connection, record and delivery rules (`parts/post-office/postoffice.ts`), so only the manager's pod reads the
@@ -32,12 +67,10 @@ HTTPS on port 8780, the Service `front-door`, which is the only thing to point a
 needs the Secret `front-door` with `WEBHOOK` (a webhook into the forum the asks go to) and
 `keys.json` (the first admin's key).
 
-**Agents moving in from elsewhere** (nexus's docker containers, say) keep what they had: an agent
-can have its own `image` (more tools baked in, `mkAgentImage`), `env` (over the team's: model,
-effort...), `policy` (Claude Code's managed CLAUDE.md, over the team's), a `home` that already
-exists on the node (`home.hostPath`, in place of a new volume), and more `volumes`, `volumeMounts`
-and `ports` (raw Kubernetes: a shared folder, a docker socket, a port to serve). Every agent also
-runs the executables in its own `~/.config/agent-start.d` at each start.
+**Agents moving in from elsewhere** keep what they had: an agent can have its own `image` (more
+tools baked in, `mkAgentImage`), `model`, `effort` and `env` (over the office's), `policy` (over
+the office's), a `home` that already exists on the node (`home.hostPath`, owned by uid 1500, in
+place of a new volume), and more `volumes`, `volumeMounts` and `ports` (raw Kubernetes).
 
 What the rules enforce:
 

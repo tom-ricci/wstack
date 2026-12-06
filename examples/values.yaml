@@ -15,14 +15,33 @@ servers: ["000000000000000900"]
 router:
   model: sonnet
 
+# every agent's model and effort; an agent can have its own
+model: opus
+effort: high
+# the agents' git email (their GitHub account's noreply address, say). Each agent's GitHub token,
+# if it has one, is the Secret github-<id>
+git:
+  email: 000000000+office-bot@users.noreply.github.com
+github:
+  login: office-bot
+# what every agent is told after its introduction
+policy: |
+  Open a pull request for every change; never push to main.
+
 agents:
   - id: ada
-    name: Ada
+    displayName: Ada
     botId: "000000000000000101"
-    instructions: You are Ada. You look after the backend.
+    role: the backend
     storage: 10Gi
   - id: bo
-    name: Bo
+    displayName: Bo
     botId: "000000000000000102"
-    instructions: You are Bo. You look after the frontend.
+    role: the frontend and the docs
+    effort: medium
+    # shown in claude.ai/code; needs a full login in its home: wstack login bo
+    remoteControl: true
+    # files in /run/wstack/secrets, from the Secret secrets-bo
+    secrets:
+      figma-token: FIGMA_TOKEN
     storage: 10Gi

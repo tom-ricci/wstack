@@ -9,6 +9,7 @@ automountServiceAccountToken: false
 {{- range $agent := .Values.agents }}
 {{- $config := include "wstack.harness" (dict "root" $ "agent" $agent) | fromJson -}}
 {{- $_ := set $config "postOffice" (printf "ws://manager.%s.svc:8765/link" $ns) }}
+{{- $introduction := include "wstack.introduction" (dict "root" $ "agent" $agent) }}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -17,11 +18,13 @@ metadata:
   namespace: {{ $ns }}
 data:
   config.json: {{ toPrettyJson $config | quote }}
-  CLAUDE.md: {{ $agent.instructions | default "" | quote }}
-  {{- with ($agent.policy | default $values.policy) }}
-  # Claude Code's managed policy (/etc/claude-code/CLAUDE.md): read before anything of the agent's own
-  policy.md: {{ . | quote }}
+  {{- with $agent.instructions }}
+  # the agent's own CLAUDE.md in ~/desk
+  CLAUDE.md: {{ . | quote }}
   {{- end }}
+  # Claude Code's managed CLAUDE.md (/etc/claude-code/CLAUDE.md), read before anything of the
+  # agent's own: who it is and who its coworkers are, the office's policy, its notes
+  policy.md: {{ $introduction | quote }}
 ---
 apiVersion: apps/v1
 kind: StatefulSet
@@ -42,12 +45,19 @@ spec:
         {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 8 }}
       annotations:
         # a changed config or CLAUDE.md restarts the agent
-        checksum/config: {{ printf "%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") ($agent.policy | default $values.policy | default "") | sha256sum }}
+        checksum/config: {{ printf "%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") $introduction | sha256sum }}
     spec:
       serviceAccountName: agent
       automountServiceAccountToken: false
       # long enough for a turn in progress to be told and to stop
       terminationGracePeriodSeconds: 20
+      # the agent's user (the image's): never root, and its home, /shared and secrets its own
+      securityContext:
+        runAsUser: 1500
+        runAsGroup: 1500
+        runAsNonRoot: true
+        fsGroup: 1500
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: agent
           image: {{ $agent.image | default $values.image | quote }}
@@ -55,19 +65,13 @@ spec:
           env:
             - name: WSTACK_CONFIG
               value: /config/config.json
+            {{- if $agent.instructions }}
             - name: AGENT_INSTRUCTIONS
               value: /config/CLAUDE.md
+            {{- end }}
             - name: IS_SANDBOX
               value: "1"
-            {{- with $agent.remoteControl }}
-            - name: WSTACK_REMOTE_CONTROL
-              value: {{ . | quote }}
-            {{- end }}
-            # the team's settings, then the agent's own (ANTHROPIC_MODEL, CLAUDE_CODE_EFFORT_LEVEL...)
-            {{- range $k, $v := merge (dict) ($agent.env | default dict) ($values.env | default dict) }}
-            - name: {{ $k }}
-              value: {{ $v | quote }}
-            {{- end }}
+            {{- include "wstack.agentEnv" (dict "root" $ "agent" $agent) | nindent 12 }}
             # the agent holds no bot token, only its link token to the post office
             - name: WSTACK_LINK_TOKEN
               valueFrom:
@@ -84,16 +88,15 @@ spec:
           {{- end }}
           volumeMounts:
             - name: home
-              mountPath: /home/agent
+              mountPath: /home/claude
             - name: config
               mountPath: /config
               readOnly: true
-            {{- if ($agent.policy | default $values.policy) }}
             - name: config
               mountPath: /etc/claude-code/CLAUDE.md
               subPath: policy.md
               readOnly: true
-            {{- end }}
+            {{- include "wstack.agentMounts" $agent | nindent 12 }}
             {{- with concat ($values.volumeMounts | default list) ($agent.volumeMounts | default list) }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -105,6 +108,7 @@ spec:
         - name: config
           configMap:
             name: agent-{{ $agent.id }}
+        {{- include "wstack.agentVolumes" (dict "root" $ "agent" $agent) | nindent 8 }}
         {{- with ($agent.home | default dict).hostPath }}
         # a home that already exists on the node (an agent moving in from elsewhere keeps its files)
         - name: home
