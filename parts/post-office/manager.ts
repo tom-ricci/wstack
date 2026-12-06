@@ -30,6 +30,11 @@ import { MAX_WAIT_SECONDS } from '@wstack/front-door/protocol.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from '@wstack/router/router.ts'
 
 export type ManagedAgent = RouterAgent & {
+  /**
+   * The agent's id in the office (the chart's agents[].id): its mailbox in the post office, and
+   * what /wstack and the wstack CLI call it. `id` is its bot's.
+   */
+  mailbox?: string
   /** In Kubernetes: the agent's pod, and the StatefulSet that keeps it running. */
   pod?: string
   statefulSet?: string
@@ -119,6 +124,8 @@ export interface Runner {
   start(agent: ManagedAgent, fresh: boolean, reason?: string): Promise<void>
   /** Stops an agent until someone starts it again: the stop switch. Not every runner can. */
   stop?(agent: ManagedAgent): Promise<void>
+  /** The last lines the agent's container wrote. Not every runner can. */
+  logs?(agent: ManagedAgent, lines: number): Promise<string>
 }
 
 /**
@@ -134,22 +141,23 @@ export const selfRunner: Runner = {
 
 /**
  * Agents as pods in Kubernetes. The manager talks to the cluster's API with the identity its pod
- * was given, and that identity is allowed exactly three things on the named agents: to look at a
- * pod, to delete it (its StatefulSet starts it again, which is a restart), and to scale its
- * StatefulSet (to zero is the stop switch). A fresh start after a refusal needs none of these:
- * the agent ends its own session and the cluster brings it back.
+ * was given, and that identity is allowed exactly four things on the named agents: to look at a
+ * pod, to read its log, to delete it (its StatefulSet starts it again, which is a restart), and to
+ * scale its StatefulSet (to zero is the stop switch). A fresh start after a refusal needs none of
+ * these: the agent ends its own session and the cluster brings it back.
  */
-export function kubernetesRunner(namespace: string, fetcher: typeof fetch = fetch): Runner {
-  const dir = '/var/run/secrets/kubernetes.io/serviceaccount'
+export function kubernetesRunner(namespace: string, fetcher: typeof fetch = fetch, dir = '/var/run/secrets/kubernetes.io/serviceaccount'): Runner {
   const base = `https://${process.env.KUBERNETES_SERVICE_HOST}:${process.env.KUBERNETES_SERVICE_PORT ?? '443'}`
-  const call = async (method: string, path: string, body?: unknown, type = 'application/json') => {
-    const response = await fetcher(base + path, {
+  const request = (method: string, path: string, body?: unknown, type = 'application/json') =>
+    fetcher(base + path, {
       method,
       headers: { authorization: `Bearer ${readFileSync(`${dir}/token`, 'utf8').trim()}`, 'content-type': type },
       body: body === undefined ? undefined : JSON.stringify(body),
       // the cluster's own certificate authority, which every pod is given
       tls: { ca: readFileSync(`${dir}/ca.crt`, 'utf8') },
     } as RequestInit)
+  const call = async (method: string, path: string, body?: unknown, type = 'application/json') => {
+    const response = await request(method, path, body, type)
     if (!response.ok && response.status !== 404) throw new Error(`${method} ${path}: ${response.status} ${(await response.text()).slice(0, 200)}`)
     return response.status === 404 ? null : ((await response.json()) as { status?: { phase?: string } })
   }
@@ -167,6 +175,12 @@ export function kubernetesRunner(namespace: string, fetcher: typeof fetch = fetc
     async stop(agent) {
       await scale(agent, 0)
     },
+    async logs(agent, lines) {
+      const response = await request('GET', `/api/v1/namespaces/${namespace}/pods/${agent.pod}/log?container=agent&tailLines=${lines}`)
+      if (response.status === 404) return ''
+      if (!response.ok) throw new Error(`the log of ${agent.pod}: ${response.status} ${(await response.text()).slice(0, 200)}`)
+      return response.text()
+    },
   }
 }
 
@@ -183,6 +197,23 @@ export function mayRestart(earlier: number[], now: number, perHour: number): boo
 /** What the manager's own bot is told: something an admin may want to act on. */
 export type Notice = { agent: string; name: string; text: string; actions: ('restart' | 'fresh')[] }
 
+/** Per agent, what the post office knows: whether its link is up and what it has open. */
+export type MailboxState = { linked: boolean; parked: boolean; open: number; session: string | null }
+
+/** One agent, as /wstack status and `wstack status` show it. */
+export type AgentStatus = {
+  /** Its id in the office (its mailbox's), or its bot's when it has none. */
+  id: string
+  name: string
+  running: boolean
+  lastReport: (Report & { at: number }) | null
+  freshStarts: number
+  mailbox?: MailboxState
+}
+
+/** An agent's desk is not there to be asked (its link is down): said instead of an answer. */
+export class DeskAway extends Error {}
+
 export type ManagerHooks = {
   /**
    * Asks an agent to start afresh by itself (behind a post office: over its link). Without it, a
@@ -193,6 +224,15 @@ export type ManagerHooks = {
   notice?: (notice: Notice) => void
   /** A deploy was ordered or released: the post office tells the agents behind it over their links. */
   orders?: () => void
+  /**
+   * Calls the agent's desk over its link (parts/desk/admin.ts): its signing key, a sign-in.
+   * Throws DeskAway when the link is down.
+   */
+  desk?: (agent: ManagedAgent, method: string, args?: unknown) => Promise<unknown>
+  /** What the post office knows of the agent's mailbox, when there is one. */
+  mailbox?: (agent: ManagedAgent) => MailboxState | undefined
+  /** Hands the agent's session a message, as a local one from `from` (kept until the agent takes it). */
+  tell?: (agent: ManagedAgent, from: string, text: string) => { seq: number; delivered: boolean }
 }
 
 export function createManager(
@@ -211,7 +251,13 @@ export function createManager(
 
   function find(name: string): ManagedAgent | undefined {
     const n = name.trim().toLowerCase()
-    return config.agents.find(a => a.id === name || a.name.toLowerCase() === n)
+    return config.agents.find(a => a.id === name || a.mailbox === n || a.name.toLowerCase() === n)
+  }
+
+  /** Asks an agent's desk, with what to say when it cannot be asked. */
+  async function desk<T>(agent: ManagedAgent, method: string, args?: unknown): Promise<T> {
+    if (!hooks.desk) throw new DeskAway('the agents are not behind a post office here, so their desks cannot be asked')
+    return (await hooks.desk(agent, method, args)) as T
   }
 
   function prepareStatus(p: Prepare) {
@@ -394,20 +440,76 @@ export function createManager(
       return { action: 'started' }
     },
 
-    /** The agents, by id and name, for whoever lists them (the bot's commands). */
+    /** The agents, by id (the office's, else the bot's) and name, for whoever lists them (the bot's commands). */
     agents(): { id: string; name: string }[] {
-      return config.agents.map(a => ({ id: a.id, name: a.name }))
+      return config.agents.map(a => ({ id: a.mailbox ?? a.id, name: a.name }))
     },
 
-    async status() {
+    async status(): Promise<AgentStatus[]> {
       return Promise.all(
-        config.agents.map(async a => ({
-          name: a.name,
-          running: await runner.running(a),
-          lastReport: last.get(a.id) ?? null,
-          freshStarts: (freshStarts.get(a.id) ?? []).length,
-        })),
+        config.agents.map(async a => {
+          const mailbox = hooks.mailbox?.(a)
+          return {
+            id: a.mailbox ?? a.id,
+            name: a.name,
+            running: await runner.running(a).catch(() => false),
+            lastReport: last.get(a.id) ?? null,
+            freshStarts: (freshStarts.get(a.id) ?? []).length,
+            ...(mailbox ? { mailbox } : {}),
+          }
+        }),
       )
+    },
+
+    /** The last lines the agent's container wrote, or why there are none. */
+    async logs(name: string, lines = 100): Promise<{ action: string; name?: string; text?: string }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      if (!runner.logs) return { action: 'this runner cannot read logs' }
+      const n = Math.max(1, Math.min(5000, Math.floor(lines) || 100))
+      return { action: 'read', name: agent.name, text: await runner.logs(agent, n) }
+    },
+
+    /** Starts Claude Code's sign-in on the agent's desk: the link to sign in at. */
+    async login(name: string, console = false): Promise<{ action: string; name?: string; url?: string }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      log({ agent: agent.name, action: 'login' })
+      const { url } = await desk<{ url: string }>(agent, 'login-start', { console })
+      return { action: 'waiting for the code', name: agent.name, url }
+    },
+
+    /** The code the sign-in page showed, for the login started on the agent's desk. */
+    async loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      const answer = await desk<{ ok: boolean; message: string }>(agent, 'login-code', { code })
+      log({ agent: agent.name, action: answer.ok ? 'signed in' : 'sign-in failed', message: answer.message })
+      return { action: answer.ok ? 'signed in' : 'not signed in', ...answer }
+    },
+
+    /** Each agent's public signing key (null: none yet), or why it could not be read. */
+    async signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]> {
+      return Promise.all(
+        config.agents.map(async a => {
+          const id = a.mailbox ?? a.id
+          try {
+            return { id, name: a.name, key: (await desk<{ key: string | null }>(a, 'signing-key')).key }
+          } catch (e) {
+            return { id, name: a.name, key: null, error: e instanceof Error ? e.message : String(e) }
+          }
+        }),
+      )
+    },
+
+    /** An admin's message to an agent's session, as a local message (from the wstack CLI). */
+    tell(name: string, text: string, from = 'admin'): { action: string; seq?: number; delivered?: boolean } {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      if (!hooks.tell) return { action: 'the agents are not behind a post office here' }
+      if (!text.trim()) return { action: 'nothing to say' }
+      log({ agent: agent.name, action: 'tell', from })
+      return { action: 'sent', ...hooks.tell(agent, from, text) }
     },
   }
 }
@@ -426,7 +528,8 @@ if (import.meta.main) {
   // the manager's bot and the post office both come after the manager; the hooks reach them late
   let bot: ManagerBot | null = null
   let office: PostOffice | null = null
-  const mailboxOf = (agent: ManagedAgent) => (office ? [...office.mailboxes.values()].find(d => d.transport.me().id === agent.id) : undefined)
+  const mailboxOf = (agent: ManagedAgent) =>
+    office ? (agent.mailbox && office.mailboxes.get(agent.mailbox)) || [...office.mailboxes.values()].find(d => d.transport.me().id === agent.id) : undefined
   const manager = createManager(
     config,
     runner,
@@ -445,11 +548,51 @@ if (import.meta.main) {
       },
       notice: n => void bot?.post(n.text, { name: n.name, actions: n.actions }),
       orders: () => office?.ordersChanged(),
+      desk: async (agent, method, args) => {
+        const mailbox = mailboxOf(agent)
+        if (!mailbox?.link.connected) throw new DeskAway(`${agent.name}'s desk is not linked just now (it may be restarting)`)
+        return mailbox.link.call(method, args)
+      },
+      mailbox: agent => {
+        const mailbox = mailboxOf(agent)
+        if (!mailbox) return undefined
+        const { linked, parked, open, session } = mailbox.state()
+        return { linked, parked, open, session }
+      },
+      tell: (agent, from, text) => {
+        const mailbox = mailboxOf(agent)
+        if (!mailbox) throw new DeskAway(`${agent.name} has no mailbox here`)
+        return office!.tell(mailbox.id, from, text)
+      },
     },
   )
-  /** The orders only an admin gives: stopping and starting agents, and deploys. */
+  /**
+   * The orders only an admin gives: stopping and starting agents, deploys, and what the wstack CLI
+   * asks (admin-call.ts runs these through the admin socket).
+   */
   async function admin(request: Request, url: URL): Promise<Response | null> {
-    if (request.method === 'POST' && url.pathname === '/restart') return Response.json(await manager.restart(((await request.json()) as { agent: string }).agent))
+    const body = async () => (await request.json().catch(() => ({}))) as { agent?: string; reason?: string; text?: string; from?: string; code?: string; console?: boolean }
+    if (request.method === 'POST' && url.pathname === '/restart') return Response.json(await manager.restart((await body()).agent ?? ''))
+    if (request.method === 'POST' && url.pathname === '/fresh') {
+      const b = await body()
+      return Response.json(await manager.fresh(b.agent ?? '', b.reason))
+    }
+    if (request.method === 'POST' && url.pathname === '/stop') return Response.json(await manager.stop((await body()).agent ?? ''))
+    if (request.method === 'POST' && url.pathname === '/start') return Response.json(await manager.start((await body()).agent ?? ''))
+    if (request.method === 'GET' && url.pathname === '/logs') return Response.json(await manager.logs(url.searchParams.get('agent') ?? '', Number(url.searchParams.get('lines') ?? 100)))
+    if (request.method === 'POST' && url.pathname === '/tell') {
+      const b = await body()
+      return Response.json(manager.tell(b.agent ?? '', b.text ?? '', b.from || 'admin'))
+    }
+    if (request.method === 'POST' && url.pathname === '/login') {
+      const b = await body()
+      return Response.json(await manager.login(b.agent ?? '', b.console === true))
+    }
+    if (request.method === 'POST' && url.pathname === '/login/code') {
+      const b = await body()
+      return Response.json(await manager.loginCode(b.agent ?? '', b.code ?? ''))
+    }
+    if (request.method === 'GET' && url.pathname === '/signing-keys') return Response.json(await manager.signingKeys())
     if (request.method === 'POST' && url.pathname === '/stop-all') return Response.json(await manager.stopAll())
     if (request.method === 'POST' && url.pathname === '/start-all') {
       await manager.startAllAgain()
@@ -464,7 +607,7 @@ if (import.meta.main) {
     if (request.method === 'POST' && url.pathname === '/release') return Response.json(manager.release())
     return null
   }
-  const ADMIN_PATHS = /^\/(restart|stop-all|start-all|prepare|release)(\/|$)/
+  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|signing-keys|prepare|release)(\/|$)/
   const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
   // the front door: its own listener, so a tunnel to it reaches nothing else of the manager's
   const door = config.frontDoor

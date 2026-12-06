@@ -328,9 +328,21 @@ export class PostOffice {
     const mailbox = body.agent ? this.mailboxes.get(body.agent) : undefined
     if (!mailbox) return Response.json({ error: `no agent ${JSON.stringify(body.agent ?? '')} here` }, { status: 404 })
     if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
-    const seq = mailbox.link.deliver({ say: { from, text: body.text } } satisfies Delivery)
+    return Response.json(this.tell(mailbox.id, from, body.text))
+  }
+
+  /** Hands an agent's session a local message from `from`, kept until the agent takes it. */
+  tell(id: string, from: string, text: string): { seq: number; delivered: boolean } {
+    const mailbox = this.mailboxes.get(id)
+    if (!mailbox) throw new Error(`no agent ${JSON.stringify(id)} here`)
+    const seq = mailbox.link.deliver({ say: { from, text } } satisfies Delivery)
     this.log(`${mailbox.id}: a message from ${from} as #${seq}${mailbox.link.connected ? '' : ' (kept until the agent is back)'}`)
-    return Response.json({ seq, delivered: mailbox.link.connected })
+    return { seq, delivered: mailbox.link.connected }
+  }
+
+  /** The program a request's bearer token belongs to, or null. */
+  program(request: Request): string | null {
+    return this.senders.bearer(request, 'program')?.name ?? null
   }
 
   /**

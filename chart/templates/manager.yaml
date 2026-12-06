@@ -1,7 +1,7 @@
 {{- $ns := .Release.Namespace -}}
 {{- $agents := list -}}
 {{- range .Values.agents -}}
-{{- $agents = append $agents (dict "id" .botId "name" (include "wstack.displayName" .) "pod" (printf "agent-%s-0" .id) "statefulSet" (printf "agent-%s" .id)) -}}
+{{- $agents = append $agents (dict "id" .botId "name" (include "wstack.displayName" .) "mailbox" .id "pod" (printf "agent-%s-0" .id) "statefulSet" (printf "agent-%s" .id)) -}}
 {{- end -}}
 {{- $config := dict
   "port" 8765
@@ -84,6 +84,15 @@ rules:
       {{- else }} []
       {{- end }}
     verbs: [get, delete]
+  # their logs, for /wstack logs
+  - apiGroups: [""]
+    resources: [pods/log]
+    resourceNames:
+      {{- range .Values.agents }}
+      - agent-{{ .id }}-0
+      {{- else }} []
+      {{- end }}
+    verbs: [get]
   - apiGroups: [apps]
     resources: [statefulsets/scale]
     resourceNames:

@@ -46,7 +46,12 @@ describe.skipIf(!helm)('the Helm chart', () => {
       expect(container(ada).securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
       const role = find(docs, 'Role', 'manager')
       expect(role.rules![0].resourceNames).toEqual(['agent-ada-0', 'agent-bo-0'])
-      expect(role.rules![1].resourceNames).toEqual(['agent-ada', 'agent-bo'])
+      // their logs too (for /wstack logs), by name and only to read
+      expect(role.rules![1]).toEqual({ apiGroups: [''], resources: ['pods/log'], resourceNames: ['agent-ada-0', 'agent-bo-0'], verbs: ['get'] })
+      expect(role.rules![2].resourceNames).toEqual(['agent-ada', 'agent-bo'])
+      // the manager knows each agent by its bot's id and by its id in the office
+      const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+      expect(config.agents[0]).toEqual({ id: '101', name: 'Ada', mailbox: 'ada', pod: 'agent-ada-0', statefulSet: 'agent-ada' })
       expect(find(docs, 'StatefulSet', 'agent-bo').spec.volumeClaimTemplates[0].spec.resources.requests.storage).toBe('20Gi')
       const agents = find(docs, 'NetworkPolicy', 'agents')
       expect(agents.spec.ingress).toEqual([])
