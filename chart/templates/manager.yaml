@@ -15,7 +15,7 @@
   "adminSocket" "/run/admin/admin.sock"
 -}}
 {{- $convert := (.Values.convert | default dict).enabled -}}
-{{- if $convert }}{{ $_ := set $config "convert" "/run/convert/convert.sock" }}{{ end -}}
+{{- if $convert }}{{ $_ := set $config "convert" (printf "http://converter.%s.svc:8767" $ns) }}{{ end -}}
 {{- $mailboxes := list -}}
 {{- range .Values.agents -}}
 {{- $mailboxes = append $mailboxes (dict "id" .id "config" (printf "/config/mailbox-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
@@ -54,10 +54,6 @@ metadata:
 data:
   # inside the manager's pod, its log is /tmp/decisions.jsonl; read it with kubectl exec
   manager.json: {{ toPrettyJson $config | quote }}
-  {{- if $convert }}
-  # the converter's tools are on its image's PATH, and the speech model is in the image
-  convert.json: {{ dict "socket" "/run/convert/convert.sock" "whisperModel" "/opt/whisper/model.bin" | toPrettyJson | quote }}
-  {{- end }}
   {{- range .Values.agents }}
   # the agent's mailbox in the post office: its harness config, as the agent would have had it
   mailbox-{{ .id }}.json: {{ include "wstack.harness" (dict "root" $ "agent" .) | fromJson | toPrettyJson | quote }}
@@ -138,6 +134,14 @@ spec:
     spec:
       serviceAccountName: manager
       priorityClassName: wstack-essential
+      # the manager holds every bot token: it runs as a user of its own, never root, and its
+      # secrets and volumes are its group's
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: manager
           image: {{ include "wstack.image" (dict "root" $ "part" "manager" "image" .Values.managerImage) | quote }}
@@ -146,8 +150,8 @@ spec:
           env:
             - name: WSTACK_MANAGER_CONFIG
               value: /config/manager.json
-            - name: IS_SANDBOX
-              value: "1"
+            - name: HOME
+              value: /tmp
           # manager-admin holds WSTACK_ADMIN_SECRET, without which nobody can order a stop or restart.
           # the manager holds no model login: the router service does (router.yaml)
           envFrom:
@@ -174,51 +178,31 @@ spec:
             # /opt/wstack/parts/post-office/prepare.ts --socket /run/admin/admin.sock prepare --all
             - name: admin
               mountPath: /run/admin
-            {{- if $convert }}
-            - name: convert
-              mountPath: /run/convert
-            {{- end }}
+            # bun's caches and anything else that wants a home: the image's own is not this user's
+            - name: tmp
+              mountPath: /tmp
           readinessProbe:
             httpGet:
               path: /
               port: 8765
             periodSeconds: 5
           {{- include "wstack.essential" (dict "root" $ "part" "manager") | nindent 10 }}
-        {{- if $convert }}
-        # the converter: previews of the files people send (voice memos, documents, pdfs, videos),
-        # made on this pod's own cpu, over a socket only the manager shares
-        - name: convert
-          image: {{ include "wstack.image" (dict "root" $ "part" "convert" "image" .Values.convert.image) | quote }}
-          imagePullPolicy: IfNotPresent
-          command: [bun, /opt/wstack/parts/converter/convert.ts]
-          env:
-            - name: WSTACK_CONVERT_CONFIG
-              value: /config/convert.json
-          {{- include "wstack.essential" (dict "root" $ "part" "convert") | nindent 10 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
-          volumeMounts:
-            - name: config
-              mountPath: /config
-              readOnly: true
-            - name: convert
-              mountPath: /run/convert
-        {{- end }}
       volumes:
         - name: admin
           emptyDir: {}
-        {{- if $convert }}
-        - name: convert
+        - name: tmp
           emptyDir: {}
-        {{- end }}
         - name: config
           configMap:
             name: manager
         - name: secrets
           projected:
-            defaultMode: 0400
+            # readable by the manager's group (fsGroup), nobody else
+            defaultMode: 288 # 0440: written in decimal, which every YAML reader reads the same
             sources:
               {{- if $bot }}
               # the manager's own bot (not one of the agents')

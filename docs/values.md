@@ -129,13 +129,13 @@ Type: object. Default: `{}`.
 
 ## convert
 
-previews of the files people send: a transcript of a voice memo, the text of a document or pdf, a frame of a video. Runs beside the manager, offline, with no way out
+previews of the files people send: a transcript of a voice memo, the text of a document or pdf, a frame of a video. A pod of its own, as nobody, that only the manager reaches and that reaches nothing
 
 Type: object.
 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
-| `convert.enabled` | boolean | `true` | run the converter beside the manager |
+| `convert.enabled` | boolean | `true` | run the converter (a pod of its own) |
 | `convert.image` | string | `""` | the converter's image, whole (empty: wstack-convert from images) |
 
 ## router
@@ -448,7 +448,7 @@ Type: object.
 | `essentials.intake` | object |  | airlock's intake (programs.airlock), a model service like the router |
 | `essentials.intake.cpu` | string \| number | `250m` | cpu, e.g. 500m |
 | `essentials.intake.memory` | string | `512Mi` | memory, e.g. 512Mi |
-| `essentials.convert` | object |  | the converter, beside the manager: whisper and ffmpeg are slower on less cpu |
+| `essentials.convert` | object |  | the converter: whisper and ffmpeg are slower on less cpu |
 | `essentials.convert.cpu` | string \| number | `"1"` | cpu, e.g. 500m |
 | `essentials.convert.memory` | string | `1Gi` | memory, e.g. 512Mi |
 | `essentials.router.cpu` | string \| number | `500m` | cpu, e.g. 500m |

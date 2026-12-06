@@ -1,0 +1,108 @@
+{{- if (.Values.convert | default dict).enabled }}
+{{- $ns := .Release.Namespace -}}
+# the converter (parts/converter/convert.ts): previews of the files people send (voice memos,
+# documents, pdfs, videos). It reads files nobody trusted with ffmpeg, MarkItDown and whisper, so it
+# runs alone: a pod of its own that only the manager reaches, that reaches nothing at all (the file
+# comes in the request), with no Kubernetes credentials, as nobody, on a read-only filesystem
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: converter
+  namespace: {{ $ns }}
+data:
+  # its tools are on its image's PATH, and the speech model is in the image
+  convert.json: {{ dict "port" 8767 "host" "0.0.0.0" "whisperModel" "/opt/whisper/model.bin" | toPrettyJson | quote }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: converter
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "converter") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "converter") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "converter") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: wstack-essential
+      securityContext:
+        runAsUser: 65534
+        runAsGroup: 65534
+        runAsNonRoot: true
+      containers:
+        - name: converter
+          image: {{ include "wstack.image" (dict "root" $ "part" "convert" "image" .Values.convert.image) | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bun, /opt/wstack/parts/converter/convert.ts]
+          env:
+            - name: WSTACK_CONVERT_CONFIG
+              value: /config/convert.json
+            - name: HOME
+              value: /tmp
+          ports:
+            - containerPort: 8767
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8767
+            periodSeconds: 10
+          {{- include "wstack.essential" (dict "root" $ "part" "convert") | nindent 10 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            # where each file is worked on, in a folder of its own that goes when it is done
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: converter
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: converter
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "converter") | nindent 4 }}
+  ports:
+    - port: 8767
+---
+# only the manager reaches the converter, and the converter reaches nothing
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: converter
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: converter
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/role: manager
+      ports:
+        - port: 8767
+  egress: []
+{{- end }}

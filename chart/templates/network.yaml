@@ -94,7 +94,8 @@ spec:
               wstack/role: agent
               wstack/coworkers: "true"
 ---
-# the manager: the agents and programs reach its link port. It reaches the router, DNS, and HTTPS
+# the manager: the agents and programs reach its link port. It reaches the router, the converter,
+# DNS, and HTTPS
 # anywhere: Discord, and the Kubernetes API (its Service's port 443, then the API server's own
 # 6443 on the node), to restart and stop agents
 apiVersion: networking.k8s.io/v1
@@ -129,6 +130,12 @@ spec:
               wstack/role: router
       ports:
         - port: 8766
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: converter
+      ports:
+        - port: 8767
     - to:
         - namespaceSelector: {}
           podSelector:

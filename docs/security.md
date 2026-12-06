@@ -41,17 +41,16 @@ pod). Nothing else is: not members, not the agents, not the models.
 
 ## What each part holds and reaches
 
-Every container runs with privilege escalation off and every capability dropped, with three
-exceptions: the backup pod and the docker daemon (below), and, today, the manager's own container,
-which has no security context of its own yet and so runs as root with the runtime's default
-capabilities. The NetworkPolicies need a policy controller in the
+Every container runs with privilege escalation off and every capability dropped, with two
+exceptions: the backup pod and the docker daemon (below). The manager, which holds every bot
+token, runs as a user of its own (65532), never root; the converter runs as nobody. The NetworkPolicies need a policy controller in the
 cluster (k3s has one); without one they do nothing.
 
 | Part | Holds | Reaches | Reached by |
 | --- | --- | --- | --- |
 | **agent** (`agent-<id>-0`) | its link token, the office's Claude token (or its own full login, for Remote Control), its GitHub token, its `secrets-<id>` files, its signing key, its home and `/shared` | the manager's link port, DNS, the internet except private ranges; with `network.lan`, private ranges too; with `network.coworkers`, the other coworkers on any port. 100.64/10 (meshes) stays reachable | coworkers (with `network.coworkers`), and the `from` ranges of its `ports` |
-| **manager** (post office, office bot) | every agent's bot token and link token, the programs' tokens, the office bot's token, the front door's webhook and keys, every mailbox's record. No Claude login | the router, DNS, HTTPS anywhere (Discord, and the Kubernetes API) | agents and programs on 8765; with the front door, anyone on 8780 |
-| **converter** (in the manager's pod) | nothing of its own: the files it is handed | as the manager (it shares the pod) | only the manager, over a socket in the pod |
+| **manager** (post office, office bot) | every agent's bot token and link token, the programs' tokens, the office bot's token, the front door's webhook and keys, every mailbox's record. No Claude login | the router, the converter, DNS, HTTPS anywhere (Discord, and the Kubernetes API) | agents and programs on 8765; with the front door, anyone on 8780 |
+| **converter** | nothing of its own: the files it is handed | nothing at all (not even DNS) | only the manager, on 8767 |
 | **router** | the Claude token | the egress proxy and DNS | only the manager |
 | **egress proxy** | nothing | HTTPS (CONNECT on 443) to `egressProxy.allow`, and DNS | only pods labelled `wstack/egress: anthropic` |
 | **programs** (idle nudge, schedule) | their program token | the manager's port and DNS | nothing |
@@ -65,10 +64,11 @@ pods and StatefulSets of the agents named in the values (deleting a pod is how o
 and read only their logs. It can't read Secrets.
 
 **The converter** parses untrusted files (documents with MarkItDown, audio and video with
-whisper.cpp and ffmpeg) and is the part most exposed to a malicious file. It mounts none of the
-manager's Secrets, but as a container of the manager's pod it shares the manager's network and its
-service account token. Turn it off with `convert.enabled: false` if that matters more to you than
-previews.
+whisper.cpp and ffmpeg) and is the part most exposed to a malicious file, so it runs alone: a pod
+of its own, as nobody, on a read-only filesystem with a scratch folder, with no service account
+token and no way out at all (the file comes in the request, the preview goes back in the answer).
+Only the manager reaches it. A file that broke it would find no Secret, no credential and no
+network. Turn it off with `convert.enabled: false` if you want no previews.
 
 **The admin socket.** The manager's admin verbs (stop, restart, fresh, prepare, login...) are on a
 Unix socket inside its container. Being allowed to `kubectl exec` into the manager is being an

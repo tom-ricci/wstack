@@ -148,12 +148,13 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(find(apart, 'StatefulSet', 'agent-bo').spec.template.metadata.labels['wstack/coworkers']).toBe('false')
   })
 
-  test('the manager reaches the router, DNS and HTTPS (Discord, the API server), nothing else', () => {
+  test('the manager reaches the router, the converter, DNS and HTTPS (Discord, the API server), nothing else', () => {
     const manager = find(render(office), 'NetworkPolicy', 'manager').spec
     expect(manager.policyTypes).toEqual(['Ingress', 'Egress'])
     expect(manager.egress[0]).toEqual({ to: [{ podSelector: { matchLabels: { 'wstack/role': 'router' } } }], ports: [{ port: 8766 }] })
-    expect(manager.egress[2]).toEqual({ to: [{ ipBlock: { cidr: '0.0.0.0/0' } }], ports: [{ port: 443, protocol: 'TCP' }, { port: 6443, protocol: 'TCP' }] })
-    expect(manager.egress.length).toBe(3)
+    expect(manager.egress[1]).toEqual({ to: [{ podSelector: { matchLabels: { 'wstack/role': 'converter' } } }], ports: [{ port: 8767 }] })
+    expect(manager.egress[3]).toEqual({ to: [{ ipBlock: { cidr: '0.0.0.0/0' } }], ports: [{ port: 443, protocol: 'TCP' }, { port: 6443, protocol: 'TCP' }] })
+    expect(manager.egress.length).toBe(4)
   })
 
   test('the router reaches only the egress proxy, which lets through api.anthropic.com:443 alone', () => {
@@ -221,15 +222,13 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
       expect(c.resources.limits.cpu).toBeTruthy()
       expect(c.resources.limits.memory).toBeTruthy()
     }
-    for (const name of ['manager', 'router', 'egress-proxy', 'idle-nudge', 'schedule']) {
+    for (const name of ['manager', 'converter', 'router', 'egress-proxy', 'idle-nudge', 'schedule']) {
       const spec = find(docs, 'Deployment', name).spec.template.spec
       expect(spec.priorityClassName).toBe('wstack-essential')
       spec.containers.forEach(guaranteed)
     }
-    expect(find(docs, 'Deployment', 'manager').spec.template.spec.containers.map((c: any) => c.resources.limits)).toEqual([
-      { cpu: '500m', memory: '512Mi' },
-      { cpu: '1', memory: '1Gi' },
-    ])
+    expect(find(docs, 'Deployment', 'manager').spec.template.spec.containers.map((c: any) => c.resources.limits)).toEqual([{ cpu: '500m', memory: '512Mi' }])
+    expect(find(docs, 'Deployment', 'converter').spec.template.spec.containers.map((c: any) => c.resources.limits)).toEqual([{ cpu: '1', memory: '1Gi' }])
     expect(find(docs, 'PriorityClass', 'wstack-essential').value).toBe(1000000)
     const agents = find(docs, 'PriorityClass', 'wstack-agent')
     expect(agents.value).toBe(1000)

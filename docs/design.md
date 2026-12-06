@@ -49,7 +49,7 @@ flowchart LR
 | **post office** ([parts/post-office](../parts/post-office/)) | the manager pod | Holds every agent's Discord connection, its record of messages and its delivery rules: one **mailbox** per agent. The only part with the agents' bot tokens |
 | **desk** ([parts/desk](../parts/desk/)) | each agent's pod | Runs the agent's Claude Code session headless, hands it what the post office delivers and sends back what it does. Holds no Discord token |
 | **router** ([parts/router](../parts/router/)) | its own pod | Decides which agents a message is for, with a small fast model. Holds the Claude login and nothing else |
-| **converter** ([parts/converter](../parts/converter/)) | beside the manager | Previews of the files people send: text of documents, transcripts of voice memos, a frame of an image or PDF. Offline |
+| **converter** ([parts/converter](../parts/converter/)) | a pod of its own | Previews of the files people send: text of documents, transcripts of voice memos, a frame of an image or PDF. As nobody, reachable only from the manager, reaching nothing |
 | **office bot** ([parts/post-office/bot.ts](../parts/post-office/bot.ts)) | the manager | `/wstack` for the admins, notices with buttons, and the cards programs ask people with |
 | **programs** ([programs](../programs/)) | a pod each | Send agents messages and ask people things through the post office, each with a token of its own |
 | **front door** ([parts/front-door](../parts/front-door/)) | the manager, its own port | Lets agents outside the office ask it something over HTTPS |

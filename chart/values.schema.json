@@ -68,7 +68,7 @@
     "intents": { "type": "object", "properties": { "members": { "type": "boolean", "description": "the Server Members intent: status lists who is in the server" }, "presence": { "type": "boolean", "description": "the Presence intent: status says who is online" } }, "additionalProperties": false, "description": "Discord's privileged intents besides Message Content; each must be on for every agent's bot in the developer portal too" },
     "convert": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean", "description": "run the converter beside the manager" }, "image": { "type": "string", "description": "the converter's image, whole (empty: wstack-convert from images)" } },
+      "properties": { "enabled": { "type": "boolean", "description": "run the converter (a pod of its own)" }, "image": { "type": "string", "description": "the converter's image, whole (empty: wstack-convert from images)" } },
       "additionalProperties": false
     },
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in parts/common/config.ts)" },

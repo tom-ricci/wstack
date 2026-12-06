@@ -57,7 +57,7 @@ describe.skipIf(!helm)('the images', () => {
       // an agent's own image wins
       'agent-bo/agent': 'registry.example/bo:7',
       'manager/manager': at('manager'),
-      'manager/convert': at('convert'),
+      'converter/converter': at('convert'),
       'router/router': at('router'),
       'egress-proxy/proxy': at('proxy'),
       'idle-nudge/idle-nudge': at('program'),

@@ -23,9 +23,10 @@ import { join } from 'path'
 import { checkedFiles, extensionOf, FILE_LIMITS, fileKind, type FileIn, type Preview } from '@wstack/common/attachments.ts'
 
 export type ConvertConfig = {
-  /** The unix socket to listen on; or a port, for trying it out. */
+  /** The unix socket to listen on; or a port (on host, 127.0.0.1 unless said). */
   socket?: string
   port?: number
+  host?: string
   /** The whisper.cpp model (a ggml .bin). Without it, voice memos get no transcript. */
   whisperModel?: string
   /** The commands, when they are not on the PATH. */
@@ -185,7 +186,7 @@ if (import.meta.main) {
     // the manager runs as another user in the same group
     chmodSync(config.socket, 0o660)
   } else {
-    Bun.serve({ port: config.port ?? 8767, hostname: '127.0.0.1', maxRequestBodySize, fetch: handler })
+    Bun.serve({ port: config.port ?? 8767, hostname: config.host ?? '127.0.0.1', maxRequestBodySize, fetch: handler })
   }
-  console.error(`wstack converter: listening on ${config.socket ?? `127.0.0.1:${config.port ?? 8767}`}${config.whisperModel ? ', transcribing voice memos' : ''}`)
+  console.error(`wstack converter: listening on ${config.socket ?? `${config.host ?? '127.0.0.1'}:${config.port ?? 8767}`}${config.whisperModel ? ', transcribing voice memos' : ''}`)
 }

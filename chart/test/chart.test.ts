@@ -89,15 +89,31 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(Buffer.from(links.data!.ada!, 'base64').toString()).toMatch(/^[A-Za-z0-9]{40}$/)
   })
 
-  test('the router holds the Claude login, the manager none; the converter shares only a socket with the manager', () => {
+  test('the router holds the Claude login, the manager none; the converter runs alone, reaching nothing', () => {
     const docs = render({ ...team, router: { model: 'haiku' } })
     const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
-    expect(config).toMatchObject({ decide: 'http://router.crew.svc:8766', convert: '/run/convert/convert.sock', adminSocket: '/run/admin/admin.sock' })
+    expect(config).toMatchObject({ decide: 'http://router.crew.svc:8766', convert: 'http://converter.crew.svc:8767', adminSocket: '/run/admin/admin.sock' })
     const manager = find(docs, 'Deployment', 'manager').spec.template.spec
+    expect(manager.containers.map((c: any) => c.name)).toEqual(['manager'])
     expect(manager.containers[0].envFrom).toEqual([{ secretRef: { name: 'manager-admin', optional: true } }])
-    expect(manager.containers.map((c: any) => c.name)).toEqual(['manager', 'convert'])
-    expect(manager.containers[1].image).toBe('wstack-convert:latest')
-    expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['convert.json']!)).toEqual({ socket: '/run/convert/convert.sock', whisperModel: '/opt/whisper/model.bin' })
+    // the manager holds every bot token: never root, nothing to escalate to
+    expect(manager.securityContext).toMatchObject({ runAsUser: 65532, runAsNonRoot: true, fsGroup: 65532 })
+    expect(manager.containers[0].securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
+    expect(manager.volumes.find((v: any) => v.name === 'secrets').projected.defaultMode).toBe(0o440) // 288
+
+    const converter = find(docs, 'Deployment', 'converter').spec.template.spec
+    expect(converter.automountServiceAccountToken).toBe(false)
+    expect(converter.securityContext).toMatchObject({ runAsUser: 65534, runAsNonRoot: true })
+    expect(container(find(docs, 'Deployment', 'converter'))).toMatchObject({
+      image: 'wstack-convert:latest',
+      securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: ['ALL'] } },
+    })
+    expect(JSON.parse(find(docs, 'ConfigMap', 'converter').data!['convert.json']!)).toEqual({ port: 8767, host: '0.0.0.0', whisperModel: '/opt/whisper/model.bin' })
+    const policy = find(docs, 'NetworkPolicy', 'converter').spec
+    expect(policy.ingress).toEqual([{ from: [{ podSelector: { matchLabels: { 'wstack/role': 'manager' } } }], ports: [{ port: 8767 }] }])
+    expect(policy.egress).toEqual([])
+    expect(policy.policyTypes).toEqual(['Ingress', 'Egress'])
+
     const router = container(find(docs, 'Deployment', 'router'))
     expect(router.envFrom).toEqual([{ secretRef: { name: 'claude-login' } }])
     expect(router.image).toBe('wstack-router:latest')
@@ -106,7 +122,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
     // the converter can be left out
     const off = render({ ...team, convert: { enabled: false } })
     expect(JSON.parse(find(off, 'ConfigMap', 'manager').data!['manager.json']!).convert).toBeUndefined()
-    expect(find(off, 'Deployment', 'manager').spec.template.spec.containers.length).toBe(1)
+    expect(off.some(d => d.metadata.name === 'converter')).toBe(false)
   })
 
   test('every harness setting nexus uses: member roles, the paper-cuts forum, reactions, intents', () => {

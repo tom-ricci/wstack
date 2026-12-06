@@ -45,7 +45,8 @@ timing: {}
 reactions: {}
 intents: {}
 # previews of the files people send: a transcript of a voice memo, the text of a document or pdf,
-# a frame of a video. Runs beside the manager, offline, with no way out
+# a frame of a video. A pod of its own, as nobody, that only the manager reaches and that
+# reaches nothing
 convert:
   enabled: true
   image: ""
@@ -237,7 +238,7 @@ resources: {}
 # the node keeps it for them and takes memory from the agents first
 essentials:
   manager: { cpu: 500m, memory: 512Mi }
-  # the converter, beside the manager: whisper and ffmpeg are slower on less cpu
+  # the converter: whisper and ffmpeg are slower on less cpu
   convert: { cpu: "1", memory: 1Gi }
   router: { cpu: 500m, memory: 1Gi }
   # airlock's intake (programs.airlock), a model service like the router
