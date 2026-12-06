@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { ManagerService, Orders } from './agent.ts'
@@ -321,6 +321,26 @@ describe('the post office', () => {
     await second.side.start()
     await until(() => w.got.length === 1)
     await until(() => w.mailbox.link.pendingCount() === 0)
+  })
+
+  test("an admin's call reaches the agent's desk over its link, and an admin's message its session", async () => {
+    const w = await world()
+    const { side } = w.agent()
+    await side.start()
+    await until(() => w.mailbox.link.connected)
+    const home = mkdtempSync(join(tmpdir(), 'home-'))
+    mkdirSync(join(home, '.ssh'))
+    writeFileSync(join(home, '.ssh', 'signing_ed25519.pub'), 'ssh-ed25519 AAAA ada\n')
+    const was = process.env.HOME
+    process.env.HOME = home
+    try {
+      expect(await w.mailbox.link.call<{ key: string }>('signing-key')).toEqual({ key: 'ssh-ed25519 AAAA ada' })
+    } finally {
+      process.env.HOME = was
+    }
+    expect(w.office.tell('ada', 'admin', 'check the backups')).toMatchObject({ delivered: true })
+    await until(() => w.said.length === 1)
+    expect(w.said).toEqual([['admin', 'check the backups']])
   })
 
   test('a wrong token never signs in', async () => {
