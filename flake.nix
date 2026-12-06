@@ -39,6 +39,7 @@
           router-image = b.images.router;
           convert-image = b.images.convert;
           program-image = b.images.program;
+          proxy-image = b.images.proxy;
           default = b.wstack;
         }
       );

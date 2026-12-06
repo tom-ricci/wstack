@@ -14,6 +14,8 @@
   - convert: the converter (parts/converter/convert.ts), with whisper.cpp and its speech model, MarkItDown,
     ffmpeg and poppler, for the previews of the files people send.
   - program: a program (programs/), with bun and wstack and nothing else.
+  - proxy: the egress proxy (chart/templates/egress.yaml): tinyproxy, and nothing else; its config
+    comes from the chart.
 
   The services run as root, as the old Dockerfile did: the chart drops every capability and
   forbids privilege escalation.
@@ -60,6 +62,7 @@
   python3,
   ffmpeg-headless,
   poppler-utils,
+  tinyproxy,
 }:
 let
   home = "/home/agent";
@@ -302,6 +305,22 @@ let
   };
 
   program = service { name = "wstack-program"; };
+
+  # the model services' one way out: no shell, no bun, only tinyproxy (the chart runs it as nobody)
+  proxy = dockerTools.streamLayeredImage {
+    name = "wstack-proxy";
+    tag = "latest";
+    contents = [
+      dockerTools.fakeNss
+      tinyproxy
+    ];
+    config.Cmd = [
+      "/bin/tinyproxy"
+      "-d"
+      "-c"
+      "/config/tinyproxy.conf"
+    ];
+  };
 in
 {
   inherit
@@ -310,6 +329,7 @@ in
     router
     convert
     program
+    proxy
     ;
   agent = mkAgentImage { };
 }
