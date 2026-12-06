@@ -20,7 +20,7 @@ export class GHError extends Error {
 
 export interface GitHubApi {
   api(path: string, opts?: { method?: string; headers?: Record<string, string> }): Promise<GHResponse>;
-  graphql(query: string, variables: Record<string, string>): Promise<any>;
+  graphql(query: string, variables: Record<string, string | number>): Promise<any>;
   whoami(): Promise<{ login: string; id: number }>;
 }
 
@@ -70,7 +70,7 @@ export class GitHub implements GitHubApi {
     return { status: res.status, headers, body };
   }
 
-  async graphql(query: string, variables: Record<string, string>): Promise<any> {
+  async graphql(query: string, variables: Record<string, string | number>): Promise<any> {
     const res = await this.fetcher(`${API}graphql`, {
       method: "POST",
       headers: this.headers({ "Content-Type": "application/json" }),

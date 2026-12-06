@@ -34,6 +34,23 @@ query($id: ID!) {
   }
 }`;
 
+// A PR's submitted reviews, each with its inline comments. A review notification
+// points at the PR itself (whose author is often us), never at the review, so
+// reviews are looked up by the PR. Up to 20 reviews x 50 comments a poll.
+export const REVIEWS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(last: 20) {
+        nodes {
+          id databaseId url state body submittedAt ${AUTHOR} ${EDIT}
+          comments(first: 50) { nodes { url body path line originalLine ${EDIT} } }
+        }
+      }
+    }
+  }
+}`;
+
 export interface GithubProvenance {
   repo: string;
   thread: { type: string; number: number | null };
@@ -46,7 +63,9 @@ export interface GithubProvenance {
   author_is_bot?: boolean;
   edited: boolean;
   /** What happened: a comment/body, or a state change by `author_*` (the actor). */
-  action?: "comment" | "body" | "merged" | "closed" | "reopened";
+  action?: "comment" | "body" | "merged" | "closed" | "reopened" | "review";
+  /** For a review: APPROVED, CHANGES_REQUESTED or COMMENTED. */
+  review_state?: string;
 
   reason: string;
   created_at: string | null;
@@ -92,6 +111,76 @@ export function stateChange(
   return null;
 }
 
+/** One review as one text: its body, then each inline comment under its file:line,
+ *  so the whole review is read together. Editors and the edited flag cover every
+ *  part whose text is included. */
+export function renderReview(review: any): { body: string; editorIds: (number | null)[]; edited: boolean } {
+  const parts = [review, ...(review.comments?.nodes ?? [])];
+  const editorIds = parts.flatMap((x: any) =>
+    (x.userContentEdits?.nodes ?? []).map((e: any) => e?.editor?.databaseId ?? null),
+  );
+  const sections = [String(review.body ?? "").trim()].filter(Boolean);
+  for (const c of review.comments?.nodes ?? []) {
+    const line = c.line ?? c.originalLine;
+    sections.push(`--- ${c.path}${line ? `:${line}` : ""} (${c.url})\n${String(c.body ?? "").trim()}`);
+  }
+  return { body: sections.join("\n\n"), editorIds, edited: editorIds.length > 0 || parts.some(isEdited) };
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+/** Envelopes for a PR's reviews submitted since this thread was last read. */
+async function ingestReviews(store: Store, cfg: Config, gh: GitHubApi, n: any, result: PollResult, log: typeof console.error) {
+  const repo: string = n.repository.full_name;
+  const [owner, name] = repo.split("/");
+  const number = threadNumber(n.subject?.url);
+  if (!owner || !name || number === null) return;
+  // Overlap the last read by a few minutes (a review can land between our lookup and
+  // marking the thread read; dedupe drops repeats). Never read before: only the last
+  // hour, not the PR's whole history.
+  const since = n.last_read_at ? Date.parse(n.last_read_at) - 5 * MINUTE : Date.parse(n.updated_at) - HOUR;
+
+  // number goes as a JSON number: the query's $number is a GraphQL Int
+  const data = await gh.graphql(REVIEWS_QUERY, { owner, name, number });
+  for (const r of data?.repository?.pullRequest?.reviews?.nodes ?? []) {
+    // submittedAt, not createdAt: a review is created when its draft starts.
+    if (!r.submittedAt || Date.parse(r.submittedAt) < since) continue;
+    const actor = r.author ?? {};
+    const actorId: number | null = actor.databaseId ?? null;
+    if (actorId === cfg.botUserId) continue;
+    const { body, editorIds, edited } = renderReview(r);
+    const provenance: GithubProvenance = {
+      repo,
+      thread: { type: "pull", number },
+      node_type: "PullRequestReview",
+      comment_id: r.databaseId ?? null,
+      url: r.url ?? null,
+      author_id: actorId,
+      author_login: actor.login ?? null,
+      author_is_owner: actorId !== null && cfg.ownerGithubIds.has(actorId),
+      author_is_bot: isAutomated(actor),
+      edited,
+      reason: n.reason,
+      created_at: r.submittedAt,
+      action: "review",
+      review_state: r.state,
+    };
+    const stored = ingest(store, cfg, {
+      source: "gh",
+      dedupeKey: `github:${r.id}:review:${r.submittedAt}`,
+      identity: { platform: "github", actor_id: actorId, editor_ids: editorIds },
+      provenance,
+      content: { thread_title: n.subject?.title ?? "", body } satisfies GithubContent,
+    });
+    if (stored) {
+      result.created++;
+      if (stored.lane === "direct") result.trusted++;
+      log(`envelope ${stored.id} review ${r.state} by ${actor.login} (${n.reason}, ${stored.lane})`);
+    }
+  }
+}
+
 
 export interface PollResult {
   created: number;
@@ -133,6 +222,10 @@ export async function pollOnce(store: Store, cfg: Config, gh: GitHubApi, log = c
       await markRead(threadId);
       continue;
     }
+    // a PR's reviews are looked up on every PR notification, before the own-activity skip below:
+    // a review notification points at the PR, which is often our own
+    if (subject.type === "PullRequest") await ingestReviews(store, cfg, gh, n, result, log);
+
     const target: string | undefined = subject.latest_comment_url || subject.url;
     if (!target) {
       await markRead(threadId);

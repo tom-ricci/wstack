@@ -85,6 +85,11 @@ The GitHub adapter (`src/github-adapter.ts`):
 - Keeps only allowlisted repositories (`programs.airlock.github.repos`, the account's own by
   default): anyone can @mention an account on any public repository.
 - Skips the account's own activity.
+- Reviews: a review notification points at the PR, not the review (and the PR is often the
+  account's own), so for every PR notification the adapter also asks for the reviews submitted
+  since the thread was last read (`submittedAt`; `createdAt` is when the draft began), before the
+  own-activity skip. One envelope per review: its body plus every inline comment, with the
+  editors of all of them in the identity.
 - Treats any sign of an edit as `edited: true`, and records every editor: people with write access
   can edit other people's comments.
 
