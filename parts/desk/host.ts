@@ -26,6 +26,7 @@ import type { Orders } from '@wstack/post-office/agent.ts'
 import { configProblems, loadConfig } from '@wstack/common/config.ts'
 import { Handoff, type PrepareOrder } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
+import { markPlannedExit, startNotices } from './notices.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { sdkUsage, UsageWatch } from './usage.ts'
@@ -57,6 +58,7 @@ const PARK_LIMIT_MS = 2 * 60 * 60_000
 function startAfresh(reason: string): void {
   log(`starting afresh: ${reason}`)
   writeFileSync(join(config.stateDir, 'fresh-start'), reason.replace(/[^\w ,.-]/g, ' '))
+  markPlannedExit(config.stateDir)
   setTimeout(() => process.exit(0), 4000)
 }
 
@@ -141,6 +143,7 @@ const handoff = config.features.handoff
         interrupt: () => host.interrupt(session),
         restart: reason => {
           log(`restarting: ${reason}`)
+          markPlannedExit(config.stateDir)
           setTimeout(() => process.exit(0), 2000)
         },
         park: (order, written) => void park(order, written),
@@ -156,6 +159,8 @@ const handoff = config.features.handoff
  */
 async function park(order: PrepareOrder, written: boolean): Promise<void> {
   parkedAt = Date.now()
+  // the deploy's restart, or the release's, is expected
+  markPlannedExit(config.stateDir)
   await side.park().catch(e => log(`park: ${e}`))
   await host.interrupt(session).catch(e => log(`park: interrupt failed: ${e}`))
   session?.close()
@@ -281,6 +286,15 @@ else {
 // restart, a requested fresh start too: its first Stop hook would otherwise overwrite the list
 const crons = host.cronNotice()
 if (crons) host.send(channelTag('local', { from: 'wstack' }, crons), 'local wstack')
+// what changed since the last start: the office updated, the machine restarted, or a restart the
+// desk didn't choose (notices.ts)
+let notices: string[] = []
+try {
+  notices = startNotices({ stateDir: config.stateDir, version: process.env.WSTACK_OFFICE_VERSION, changelog: process.env.WSTACK_CHANGELOG })
+} catch (e) {
+  log(`notices: ${e}`)
+}
+if (notices.length) host.send(channelTag('local', { from: 'wstack' }, notices.join('\n\n')), 'local notice')
 void remoteControl()
 
 let checkingUsage = false
