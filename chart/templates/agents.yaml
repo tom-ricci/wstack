@@ -43,6 +43,8 @@ spec:
     metadata:
       labels:
         {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 8 }}
+        # how the agent sits on the machine (_host.tpl): the labels its network rules pick it by
+        {{- include "wstack.hostLabels" (dict "root" $ "agent" $agent) | nindent 8 }}
       annotations:
         # a changed config or CLAUDE.md restarts the agent
         checksum/config: {{ printf "%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") $introduction | sha256sum }}
@@ -58,6 +60,8 @@ spec:
         runAsNonRoot: true
         fsGroup: 1500
         fsGroupChangePolicy: OnRootMismatch
+      # how the agent sits on the machine (_host.tpl): priority, user namespace, runtime
+      {{- include "wstack.hostPod" (dict "root" $ "agent" $agent) | nindent 6 }}
       containers:
         - name: agent
           image: {{ $agent.image | default $values.image | quote }}
@@ -72,6 +76,10 @@ spec:
             - name: IS_SANDBOX
               value: "1"
             {{- include "wstack.agentEnv" (dict "root" $ "agent" $agent) | nindent 12 }}
+            # how the agent sits on the machine (_host.tpl): DOCKER_HOST, the GPU's capabilities
+            {{- with include "wstack.hostEnv" (dict "root" $ "agent" $agent) }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
             # the agent holds no bot token, only its link token to the post office
             - name: WSTACK_LINK_TOKEN
               valueFrom:
@@ -82,10 +90,8 @@ spec:
           envFrom:
             - secretRef:
                 name: claude-login
-          {{- with $agent.ports }}
-          ports:
-            {{- toYaml . | nindent 12 }}
-          {{- end }}
+          # how the agent sits on the machine (_host.tpl): the ports it serves, what it may use
+          {{- include "wstack.hostContainer" (dict "root" $ "agent" $agent) | trim | nindent 10 }}
           volumeMounts:
             - name: home
               mountPath: /home/claude
@@ -100,10 +106,18 @@ spec:
             {{- with concat ($values.volumeMounts | default list) ($agent.volumeMounts | default list) }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            # how the agent sits on the machine (_host.tpl): the docker socket
+            {{- with include "wstack.hostMounts" (dict "root" $ "agent" $agent) }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+        # how the agent sits on the machine (_host.tpl): its docker daemon
+        {{- with include "wstack.dockerSidecar" (dict "root" $ "agent" $agent) }}
+        {{- . | trim | nindent 8 }}
+        {{- end }}
       volumes:
         - name: config
           configMap:
@@ -118,6 +132,10 @@ spec:
         {{- end }}
         {{- with concat ($values.volumes | default list) ($agent.volumes | default list) }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        # how the agent sits on the machine (_host.tpl): the docker daemon's folders
+        {{- with include "wstack.hostVolumes" (dict "root" $ "agent" $agent) }}
+        {{- . | trim | nindent 8 }}
         {{- end }}
   {{- if not ($agent.home | default dict).hostPath }}
   volumeClaimTemplates:

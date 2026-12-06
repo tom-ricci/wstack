@@ -185,7 +185,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
           home: { hostPath: '/srv/agents/ada' },
           volumes: [{ name: 'docker', hostPath: { path: '/srv/agents/ada-docker/socket' } }],
           volumeMounts: [{ name: 'docker', mountPath: '/run/docker' }],
-          ports: [{ containerPort: 25600, hostPort: 25600 }],
+          ports: [{ port: 25600, from: ['100.64.0.0/10'] }],
         },
         team.agents[1],
       ],
@@ -195,7 +195,8 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(c.image).toBe('wstack-agent:ada')
     const env = Object.fromEntries(c.env.filter((e: any) => 'value' in e).map((e: any) => [e.name, e.value]))
     expect(env).toMatchObject({ ANTHROPIC_MODEL: 'sonnet', CLAUDE_CODE_EFFORT_LEVEL: 'high' })
-    expect(c.ports).toEqual([{ containerPort: 25600, hostPort: 25600 }])
+    expect(c.ports).toEqual([{ containerPort: 25600, protocol: 'TCP' }])
+    expect(find(docs, 'Service', 'agent-ada-25600').spec.loadBalancerSourceRanges).toEqual(['100.64.0.0/10'])
     expect(c.volumeMounts).toContainEqual({ name: 'config', mountPath: '/etc/claude-code/CLAUDE.md', subPath: 'policy.md', readOnly: true })
     expect(c.volumeMounts).toContainEqual({ name: 'data', mountPath: '/data' })
     expect(c.volumeMounts).toContainEqual({ name: 'docker', mountPath: '/run/docker' })

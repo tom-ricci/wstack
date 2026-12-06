@@ -25,10 +25,13 @@ spec:
     metadata:
       labels:
         {{- include "wstack.labels" (dict "role" "router") | nindent 8 }}
+        # its only way out is the egress proxy (egress.yaml)
+        wstack/egress: anthropic
       annotations:
         checksum/config: {{ (.Values.router | default dict).model | default "sonnet" | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      priorityClassName: wstack-essential
       containers:
         - name: router
           image: {{ .Values.routerImage | quote }}
@@ -39,11 +42,13 @@ spec:
               value: /config/decide.json
             - name: IS_SANDBOX
               value: "1"
+            {{- include "wstack.anthropicEgress" $ | nindent 12 }}
           envFrom:
             - secretRef:
                 name: claude-login
           ports:
             - containerPort: 8766
+          {{- include "wstack.essential" (dict "root" $ "part" "router") | nindent 10 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

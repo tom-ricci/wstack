@@ -127,6 +127,7 @@ spec:
         checksum/config: {{ toPrettyJson $config | sha256sum }}
     spec:
       serviceAccountName: manager
+      priorityClassName: wstack-essential
       containers:
         - name: manager
           image: {{ .Values.managerImage | quote }}
@@ -172,6 +173,7 @@ spec:
               path: /
               port: 8765
             periodSeconds: 5
+          {{- include "wstack.essential" (dict "root" $ "part" "manager") | nindent 10 }}
         {{- if $convert }}
         # the converter: previews of the files people send (voice memos, documents, pdfs, videos),
         # made on this pod's own cpu, over a socket only the manager shares
@@ -182,6 +184,7 @@ spec:
           env:
             - name: WSTACK_CONVERT_CONFIG
               value: /config/convert.json
+          {{- include "wstack.essential" (dict "root" $ "part" "convert") | nindent 10 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

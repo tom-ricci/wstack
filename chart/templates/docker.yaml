@@ -1,0 +1,18 @@
+{{- if include "wstack.anyAgent" (dict "root" $ "key" "docker") }}
+# the ids rootless docker makes its own user namespace from (_host.tpl, wstack.dockerSidecar). A
+# pod with a user namespace has ids 0-65535; docker's user (rootless, 1000) is root inside its own,
+# and every other id of the pod is one more of its ids. Above 1000 an id is itself on both sides,
+# so the agent's group (1500) can be given the socket
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docker-subids
+  namespace: {{ .Release.Namespace }}
+data:
+  subuid: |
+    rootless:0:1000
+    rootless:1001:64535
+  subgid: |
+    rootless:0:1000
+    rootless:1001:64535
+{{- end }}

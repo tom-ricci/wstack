@@ -79,6 +79,7 @@ spec:
       {{- end }}
     spec:
       automountServiceAccountToken: false
+      priorityClassName: wstack-essential
       containers:
         - name: {{ $name }}
           image: {{ $.Values.programImage | quote }}
@@ -96,6 +97,7 @@ spec:
                 secretKeyRef:
                   name: programs
                   key: {{ $name }}
+          {{- include "wstack.essential" (dict "root" $ "part" "program") | nindent 10 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

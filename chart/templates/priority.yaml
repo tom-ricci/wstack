@@ -1,0 +1,22 @@
+{{- $p := .Values.priorityClasses | default dict -}}
+{{- if $p.create }}
+# the office's essential parts (the manager and converter, the router, the programs, the egress
+# proxy, the device plugins): when a node is full, they push out an agent
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: wstack-essential
+value: {{ int ($p.essential | default 1000000) }}
+globalDefault: false
+description: wstack's essential parts
+---
+# the agents: below the essential parts, and they push out nothing else when a node is full
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: wstack-agent
+value: {{ int ($p.agent | default 1000) }}
+globalDefault: false
+preemptionPolicy: Never
+description: wstack's agents
+{{- end }}

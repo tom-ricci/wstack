@@ -121,3 +121,70 @@ volumeMounts: []
 #                 that already exists, owned by uid 1500
 #   idleNudge, volumes, volumeMounts, ports
 agents: []
+
+# How the agents sit on the machine: their devices, docker, network, the ports they serve and what
+# they may use. Each agent can have its own `devices`, `docker`, `network` and `resources`, which
+# win over these key by key, and its own `ports`:
+#   - { id: ada, ..., devices: { gpu: true }, docker: true, network: { lan: true },
+#       resources: { memory: 16Gi }, ports: [{ port: 25565, from: [100.64.0.0/10] }] }
+
+# the devices every agent gets: kvm is /dev/kvm (any number of agents share it), gpu a time slice
+# of an NVIDIA GPU. The host needs /dev/kvm readable and writable by all (mode 0666), and for the
+# GPU the NVIDIA driver and container toolkit (chart/README.md)
+devices:
+  kvm: false
+  gpu: false
+# the device plugins that hand the devices out: each runs on every node (a DaemonSet) when some
+# agent has its device. install: false when the cluster already runs its own
+devicePlugins:
+  kvm:
+    install: true
+    image: ghcr.io/squat/generic-device-plugin:0ae0011@sha256:6fd8023741b24c0302a97153605ff77f4d55535a4b5a8b0c8502b208e8310525
+    # how many agents on one node may have /dev/kvm at once
+    shares: 32
+  gpu:
+    install: true
+    image: nvcr.io/nvidia/k8s-device-plugin:v0.20.2@sha256:7673383d44a84bece724d9ca8feeadf4eee69cd46475fdff614cbbca6732d463
+    # how many agents may share one GPU (time slicing: they take turns, with no memory limit each)
+    slices: 4
+    # the runtime that hands a container its GPU; k3s makes `nvidia` when it finds the NVIDIA
+    # container toolkit. "" when it is the node's default runtime
+    runtimeClassName: nvidia
+# a docker daemon of the agent's own, beside it in its pod: rootless docker in a pod with a user
+# namespace of its own, so root in it is nobody on the node. The agent finds it by DOCKER_HOST
+docker: false
+dockerImage: docker.io/library/docker:29.9.3-dind-rootless@sha256:707a099b8ddd86306eb28c8b1775264a3ee0135b16dc505b7b48ffb328edf8d0
+# who the agents can reach, besides the post office and the internet:
+#   coworkers: the other agents with coworkers on, on any port (and they them)
+#   lan: private addresses (10/8, 172.16/12, 192.168/16): the LAN, and the cluster itself.
+#        Off, they are blocked; 100.64/10, where meshes like Tailscale live, stays reachable
+network:
+  coworkers: true
+  lan: false
+# the one way out of the model services (the router): a proxy that lets through HTTPS (CONNECT) to
+# these hosts on 443 and nothing else
+egressProxy:
+  image: wstack-proxy:latest
+  allow: [api.anthropic.com]
+# caps for each container of an agent's pod (the agent, and its docker), e.g. { cpu: "4", memory: 8Gi }.
+# None by default: an agent may use what the node has, and reserves next to nothing
+resources: {}
+# what the office's essential parts may use. Each gets exactly this (requests equal limits), so
+# the node keeps it for them and takes memory from the agents first
+essentials:
+  manager: { cpu: 500m, memory: 512Mi }
+  # the converter, beside the manager: whisper and ffmpeg are slower on less cpu
+  convert: { cpu: "1", memory: 1Gi }
+  router: { cpu: 500m, memory: 1Gi }
+  # each program
+  program: { cpu: 50m, memory: 128Mi }
+  proxy: { cpu: 50m, memory: 64Mi }
+  # each device plugin, on each node
+  devicePlugin: { cpu: 50m, memory: 128Mi }
+# the PriorityClasses wstack-essential (the parts above) and wstack-agent: when a node is full, an
+# essential part pushes out an agent, never the other way round. They belong to the whole cluster:
+# a second office on the same cluster sets create: false and uses the first one's
+priorityClasses:
+  create: true
+  essential: 1000000
+  agent: 1000
