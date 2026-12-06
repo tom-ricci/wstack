@@ -21,6 +21,8 @@ function render(values: object): Obj[] {
 const find = (docs: Obj[], kind: string, name: string) => docs.find(d => d.kind === kind && d.metadata.name === name)
 
 const team = {
+  // images built and loaded by hand, as wstack-<part>:latest (the default is the release's on ghcr.io)
+  images: { registry: '', tag: 'latest' },
   image: 'wstack-agent:latest',
   admins: ['1'],
   agents: [

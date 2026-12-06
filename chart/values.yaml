@@ -5,15 +5,23 @@
 # GitHub token is the optional Secret github-<id> (token), and the files of its own secrets are
 # the Secret secrets-<id> (see agents[].secrets).
 
-# the agents' image (big: the tools an agent works with)
-image: wstack-agent:latest
-# the manager's image: wstack and bun, and nothing an agent needs (it holds no model login)
-managerImage: wstack-manager:latest
+# where the office's own images come from: <registry>/wstack-<part>:<tag>, with the chart's
+# appVersion when tag is empty, so a chart pulls the images of its own release. Images built and
+# loaded by hand (nix/README.md) are wstack-<part>:latest: { registry: "", tag: latest }. Each image
+# below, when set, names its image whole instead
+images:
+  registry: ghcr.io/tom-ricci
+  tag: ""
+# the agents' image (big: the tools an agent works with): wstack-agent
+image: ""
+# the manager's image: wstack and bun, and nothing an agent needs (it holds no model login):
+# wstack-manager
+managerImage: ""
 # the router service's image: wstack and Claude Code. It holds the Secret claude-login and only
-# decides which agents a message is for
-routerImage: wstack-router:latest
-# the programs' image: wstack and bun
-programImage: wstack-program:latest
+# decides which agents a message is for: wstack-router
+routerImage: ""
+# the programs' image: wstack and bun: wstack-program
+programImage: ""
 # Discord user ids of the people who run the team
 admins: []
 # Discord user ids of other people the agents may talk to
@@ -39,16 +47,13 @@ intents: {}
 # a frame of a video. Runs beside the manager, offline, with no way out
 convert:
   enabled: true
-  image: wstack-convert:latest
+  image: ""
+# the router service: decides which agents a message is for, with this model
 router:
   model: sonnet
 # the manager holds every agent's Discord connection and record (the post office), and each agent
 # signs in to it with a link token (made by the chart, in the Secret links)
 managerStorage: 1Gi
-# the front door: agents outside the team ask over HTTPS with an API key
-# and get one answer back (parts/front-door). Its port, 8780, is the Service front-door: point a tunnel or an
-# ingress there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to)
-# and keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])
 # programs (they need the post office): each sends agents messages with a token of its own, which
 # the chart makes (the Secret programs)
 programs:
@@ -68,7 +73,7 @@ programs:
   # and B2_ACCOUNT_KEY for B2... How to restore: programs/backup/README.md
   backup:
     enabled: false
-    image: wstack-backup:latest
+    image: ""
     # "HH:MM" once a day, or a cron expression ("0 */6 * * *"), in tz. A run missed while the pod
     # was down happens when it is back, and the first happens as soon as it starts
     schedule: "03:00"
@@ -120,6 +125,10 @@ programs:
 bot:
   enabled: false
   opsChannel: ""
+# the front door: agents outside the office ask over HTTPS with an API key and get one answer
+# back (parts/front-door). Its port, 8780, is the Service front-door: point a tunnel or an ingress
+# there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to) and
+# keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])
 frontDoor:
   enabled: false
   publicUrl: https://sb.example.com
@@ -218,7 +227,7 @@ network:
 # the one way out of the model services (the router): a proxy that lets through HTTPS (CONNECT) to
 # these hosts on 443 and nothing else
 egressProxy:
-  image: wstack-proxy:latest
+  image: ""
   allow: [api.anthropic.com]
 # caps for each container of an agent's pod (the agent, and its docker), e.g. { cpu: "4", memory: 8Gi }.
 # None by default: an agent may use what the node has, and reserves next to nothing

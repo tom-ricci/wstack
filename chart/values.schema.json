@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft-07/schema#",
   "type": "object",
-  "required": ["image", "admins", "agents"],
+  "required": ["admins", "agents"],
   "definitions": {
     "devices": {
       "type": "object",
@@ -36,9 +36,18 @@
   },
   "properties": {
     "name": { "type": "string", "description": "the team's name; the namespace is the release's (helm install -n <name>)" },
-    "image": { "type": "string", "minLength": 1, "description": "the agents' image" },
-    "managerImage": { "type": "string", "minLength": 1, "description": "the manager's image (nix .#manager-image)" },
-    "programImage": { "type": "string", "minLength": 1, "description": "the programs' image (nix .#program-image)" },
+    "images": {
+      "type": "object",
+      "description": "where the office's own images come from: <registry>/wstack-<part>:<tag>",
+      "properties": {
+        "registry": { "type": "string", "description": "the registry and owner (default ghcr.io/tom-ricci); empty for images loaded by hand" },
+        "tag": { "type": "string", "description": "the images' tag; empty for the chart's appVersion" }
+      },
+      "additionalProperties": false
+    },
+    "image": { "type": "string", "description": "the agents' image, whole (empty: wstack-agent from images)" },
+    "managerImage": { "type": "string", "description": "the manager's image, whole (empty: wstack-manager from images)" },
+    "programImage": { "type": "string", "description": "the programs' image, whole (empty: wstack-program from images)" },
     "admins": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
     "members": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
     "servers": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
@@ -49,7 +58,7 @@
       "additionalProperties": false
     },
     "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in parts/common/config.ts)" },
-    "routerImage": { "type": "string", "minLength": 1, "description": "the router service's image (nix .#router-image)" },
+    "routerImage": { "type": "string", "description": "the router service's image, whole (empty: wstack-router from images)" },
     "memberRoles": {
       "type": "array",
       "items": { "type": "object", "required": ["server", "role"], "properties": { "server": { "type": "string", "pattern": "^[0-9]+$" }, "role": { "type": "string", "pattern": "^[0-9]+$" } }, "additionalProperties": false }
@@ -59,7 +68,7 @@
     "intents": { "type": "object", "properties": { "members": { "type": "boolean" }, "presence": { "type": "boolean" } }, "additionalProperties": false },
     "convert": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean" }, "image": { "type": "string", "minLength": 1 } },
+      "properties": { "enabled": { "type": "boolean" }, "image": { "type": "string", "description": "the converter's image, whole (empty: wstack-convert from images)" } },
       "additionalProperties": false
     },
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in parts/common/config.ts)" },
@@ -117,7 +126,7 @@
           "description": "backups with restic of every home, /shared and the post office (programs/backup)",
           "properties": {
             "enabled": { "type": "boolean" },
-            "image": { "type": "string", "minLength": 1, "description": "the backup image (nix .#backup-image)" },
+            "image": { "type": "string", "description": "the backup program's image, whole (empty: wstack-backup from images)" },
             "schedule": { "type": "string", "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|\\S+( \\S+){4})$", "description": "\"HH:MM\" once a day, or a five-field cron expression, in tz" },
             "tz": { "type": "string", "minLength": 1 },
             "repository": { "type": "string", "description": "a restic repository: s3:..., b2:..., sftp:..., rest:..., or a local path" },
@@ -204,7 +213,7 @@
     "egressProxy": {
       "type": "object",
       "properties": {
-        "image": { "type": "string", "minLength": 1, "description": "the egress proxy's image (nix .#proxy-image)" },
+        "image": { "type": "string", "description": "the egress proxy's image, whole (empty: wstack-proxy from images)" },
         "allow": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9.-]+$" }, "description": "the hosts the model services may reach, on 443" }
       },
       "additionalProperties": false

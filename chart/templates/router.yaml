@@ -34,7 +34,7 @@ spec:
       priorityClassName: wstack-essential
       containers:
         - name: router
-          image: {{ .Values.routerImage | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "router" "image" .Values.routerImage) | quote }}
           imagePullPolicy: IfNotPresent
           command: [bun, /opt/wstack/parts/router/decide.ts]
           env:

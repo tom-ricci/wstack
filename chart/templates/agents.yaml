@@ -64,7 +64,7 @@ spec:
       {{- include "wstack.hostPod" (dict "root" $ "agent" $agent) | nindent 6 }}
       containers:
         - name: agent
-          image: {{ $agent.image | default $values.image | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "agent" "image" ($agent.image | default $values.image)) | quote }}
           imagePullPolicy: IfNotPresent
           env:
             - name: WSTACK_CONFIG

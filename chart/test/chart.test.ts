@@ -26,6 +26,8 @@ const find = (docs: Obj[], kind: string, name: string) => {
 const container = (d: Obj) => d.spec.template.spec.containers[0]
 
 const team = {
+  // images built and loaded by hand, as wstack-<part>:latest (the default is the release's on ghcr.io)
+  images: { registry: '', tag: 'latest' },
   image: 'registry.example/wstack-agent:1.2.3',
   admins: ['1'],
   servers: ['900'],

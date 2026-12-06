@@ -52,7 +52,7 @@ spec:
       priorityClassName: wstack-essential
       containers:
         - name: proxy
-          image: {{ $proxy.image | default "wstack-proxy:latest" | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "proxy" "image" $proxy.image) | quote }}
           imagePullPolicy: IfNotPresent
           command: [/bin/tinyproxy, -d, -c, /config/tinyproxy.conf]
           ports:

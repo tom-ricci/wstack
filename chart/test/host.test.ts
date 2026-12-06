@@ -29,6 +29,8 @@ const agentContainer = (docs: Obj[], id: string) => pod(docs, id).containers.fin
 const env = (c: any) => Object.fromEntries((c.env ?? []).filter((e: any) => 'value' in e).map((e: any) => [e.name, e.value]))
 
 const office = {
+  // images built and loaded by hand, as wstack-<part>:latest (the default is the release's on ghcr.io)
+  images: { registry: '', tag: 'latest' },
   image: 'wstack-agent:1',
   admins: ['1'],
   agents: [

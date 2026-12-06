@@ -71,7 +71,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: airlock
-          image: {{ .Values.programImage | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "program" "image" .Values.programImage) | quote }}
           imagePullPolicy: IfNotPresent
           command: [bun, /opt/wstack/programs/airlock/src/airlock.ts]
           env:
@@ -189,7 +189,7 @@ spec:
       priorityClassName: wstack-essential
       containers:
         - name: intake
-          image: {{ .Values.routerImage | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "router" "image" .Values.routerImage) | quote }}
           imagePullPolicy: IfNotPresent
           command: [bun, /opt/wstack/programs/airlock/src/intake-service.ts]
           env:

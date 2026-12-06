@@ -28,6 +28,8 @@ const pod = (d: Obj) => d.spec.template.spec
 const container = (d: Obj) => pod(d).containers[0]
 
 const office = {
+  // images built and loaded by hand, as wstack-<part>:latest (the default is the release's on ghcr.io)
+  images: { registry: '', tag: 'latest' },
   admins: ['1'],
   servers: ['900'],
   bot: { enabled: true, opsChannel: '700' },

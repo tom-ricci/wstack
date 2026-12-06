@@ -2,5 +2,11 @@ apiVersion: v2
 name: wstack
 description: A team of Claude Code agents on Discord, the agentic office. The values describe the whole office.
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+# one version for the chart, its images and the CLI. A release (a v* tag) sets both to the tag's
+# version; appVersion is also the tag of the images the chart runs (images.tag in the values)
+version: 0.0.0
+appVersion: "0.0.0"
+home: https://github.com/tom-ricci/wstack
+sources:
+  - https://github.com/tom-ricci/wstack
+icon: https://raw.githubusercontent.com/tom-ricci/wstack/main/docs/assets/avatar-512.png

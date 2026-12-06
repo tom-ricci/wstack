@@ -1,10 +1,13 @@
 # An office of two agents. Copy this file, fill in your own ids, and install:
-#   helm install wstack ./chart -f my-values.yaml
-# Every setting is described in chart/values.yaml and chart/values.schema.json.
-# Secrets are never values: see chart/README.md for the Secrets the chart reads.
+#   helm install wstack oci://ghcr.io/tom-ricci/charts/wstack --version <version> -f my-values.yaml
+# or from a checkout: helm install wstack ./chart -f my-values.yaml
+# Every setting is in docs/values.md. Secrets are never values: docs/setup.md lists the Secrets
+# the chart reads.
 
 name: workshop
-image: wstack-agent:latest
+# the images are the chart's own release's, from ghcr.io. For images built and loaded by hand
+# (nix/README.md):
+# images: { registry: "", tag: latest }
 
 # Discord user ids of the people who run the office
 admins: ["000000000000000001"]

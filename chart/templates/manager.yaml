@@ -140,7 +140,7 @@ spec:
       priorityClassName: wstack-essential
       containers:
         - name: manager
-          image: {{ .Values.managerImage | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "manager" "image" .Values.managerImage) | quote }}
           imagePullPolicy: IfNotPresent
           command: [bun, /opt/wstack/parts/post-office/manager.ts]
           env:
@@ -188,7 +188,7 @@ spec:
         # the converter: previews of the files people send (voice memos, documents, pdfs, videos),
         # made on this pod's own cpu, over a socket only the manager shares
         - name: convert
-          image: {{ .Values.convert.image | default "wstack-convert:latest" | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "convert" "image" .Values.convert.image) | quote }}
           imagePullPolicy: IfNotPresent
           command: [bun, /opt/wstack/parts/converter/convert.ts]
           env:

@@ -86,7 +86,7 @@ spec:
       priorityClassName: wstack-essential
       containers:
         - name: {{ $name }}
-          image: {{ $.Values.programImage | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "program" "image" $.Values.programImage) | quote }}
           imagePullPolicy: IfNotPresent
           {{- if eq $name "idle-nudge" }}
           command: [bun, /opt/wstack/programs/idle-nudge/idle-nudge.ts, --idle, {{ ($p.idleNudge.idle | default 30) | quote }}, --max-gap, {{ ($p.idleNudge.maxGap | default 240) | quote }}{{ range $a := $.Values.agents }}{{ with $a.idleNudge }}, --idle-for, {{ printf "%s=%v" $a.id . | quote }}{{ end }}{{ end }}]

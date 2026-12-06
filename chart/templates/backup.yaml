@@ -73,7 +73,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: backup
-          image: {{ $b.image | default "wstack-backup:latest" | quote }}
+          image: {{ include "wstack.image" (dict "root" $ "part" "backup" "image" $b.image) | quote }}
           imagePullPolicy: IfNotPresent
           command: [wstack-backup, run]
           env:
