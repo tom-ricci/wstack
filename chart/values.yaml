@@ -1,5 +1,6 @@
-# The team file. Every field is described in values.schema.json; examples/values.yaml is a whole
-# example. Secrets are never values: each agent's bot token is the Secret agent-<id>
+# The office's values. values.schema.json checks every field, docs/values.md describes them all
+# (made from this file's comments and the schema: bun scripts/values-doc.ts), and
+# examples/values.yaml is a whole example. Secrets are never values: each agent's bot token is the Secret agent-<id>
 # (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN), and
 # the manager's admin secret is the optional Secret manager-admin (WSTACK_ADMIN_SECRET). An agent's
 # GitHub token is the optional Secret github-<id> (token), and the files of its own secrets are
