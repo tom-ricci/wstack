@@ -73,6 +73,13 @@ Secret named by `programs.backup.secret` (`backup` by default) with `RESTIC_PASS
 repository's keys. One pod mounts every volume, so it assumes a single node. Restoring an agent:
 `../programs/backup/README.md`.
 
+**airlock** (`programs.airlock`, needs the office bot and admins): GitHub notifications for one
+agent, through cards an admin approves. Two pods: `airlock`, with the account's token from the
+Secret `airlock-github` (`GH_TOKEN`; another Secret with `programs.airlock.github.secret`), its
+program token and a small volume for its database; and `airlock-intake`, a locked model service
+like the router, with only the Claude login and a small volume for its conversation. Only
+airlock reaches the intake. See `programs/airlock/README.md`.
+
 **Agents moving in from elsewhere** keep what they had: an agent can have its own `image` (more
 tools baked in, `mkAgentImage`), `model`, `effort` and `env` (over the office's), `policy` (over
 the office's), a `home` that already exists on the node (`home.hostPath`, owned by uid 1500, in

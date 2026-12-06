@@ -1,0 +1,248 @@
+{{- $ns := .Release.Namespace -}}
+{{- $al := (.Values.programs | default dict).airlock | default dict -}}
+{{- if $al.enabled }}
+{{- $agent := dict -}}
+{{- range .Values.agents }}{{ if eq .id $al.agent }}{{ $agent = . }}{{ end }}{{ end -}}
+{{- if not $agent }}{{ fail (printf "programs.airlock.agent: there is no agent %q" ($al.agent | default "")) }}{{ end -}}
+{{- if not (.Values.bot | default dict).enabled }}{{ fail "programs.airlock needs the office bot (bot.enabled): its cards and the admins' chat go through it" }}{{ end -}}
+{{- if not .Values.admins }}{{ fail "programs.airlock needs admins: only they can decide on its cards" }}{{ end -}}
+{{- $gh := $al.github | default dict -}}
+{{- if not $gh.login }}{{ fail "programs.airlock.github.login is not set" }}{{ end -}}
+{{- $agentName := $agent.displayName | default $agent.name | default $agent.id -}}
+{{- $config := dict
+  "agent" $agent.id
+  "agentName" $agentName
+  "dataDir" "/data"
+  "intake" (printf "http://airlock-intake.%s.svc:8767" $ns)
+  "admins" .Values.admins
+  "github" (dict "login" $gh.login "owners" ($gh.owners | default list) "repos" ($gh.repos | default list))
+-}}
+{{- $intake := dict
+  "port" 8767
+  "host" "0.0.0.0"
+  "model" (($al.intake | default dict).model | default "haiku")
+  "agentName" $agentName
+  "dir" "/data"
+-}}
+# airlock (programs/airlock): GitHub notifications for the agent it serves, through a card an admin
+# approves. Its pod holds the GitHub token and its program token; its intake holds the Claude login
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airlock
+  namespace: {{ $ns }}
+data:
+  airlock.json: {{ toPrettyJson $config | quote }}
+---
+# airlock's database: envelopes, proposals, cards and the approval records. Only airlock mounts it
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: airlock-data
+  namespace: {{ $ns }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airlock
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "program" "id" "airlock") | nindent 4 }}
+spec:
+  replicas: 1
+  # one at a time: two would post every card twice
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "program" "id" "airlock") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "program" "id" "airlock") | nindent 8 }}
+      annotations:
+        checksum/config: {{ toJson $config | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: airlock
+          image: {{ .Values.programImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bun, /opt/wstack/programs/airlock/src/airlock.ts]
+          env:
+            - name: AIRLOCK_CONFIG
+              value: /config/airlock.json
+            - name: WSTACK_POST_OFFICE
+              value: http://manager.{{ $ns }}.svc:8765
+            - name: WSTACK_PROGRAM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: programs
+                  key: airlock
+            # the GitHub account's token: airlock reads its notifications and nothing else
+            - name: GITHUB_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $gh.secret | default "airlock-github" }}
+                  key: GH_TOKEN
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: airlock
+        - name: data
+          persistentVolumeClaim:
+            claimName: airlock-data
+---
+# besides the manager (the programs' rule): its intake, and GitHub's API over https
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: airlock
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: program
+      wstack/agent: airlock
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: airlock-intake
+      ports:
+        - port: 8767
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - port: 443
+          protocol: TCP
+---
+# the intake (programs/airlock/src/intake-service.ts): a locked model service like the router. It
+# holds the Claude login and its one conversation, and nothing else: no tools, no MCP, no files
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airlock-intake
+  namespace: {{ $ns }}
+data:
+  intake.json: {{ toPrettyJson $intake | quote }}
+---
+# the intake's conversation (its HOME, Claude Code's config and the session id). Only it mounts it
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: airlock-intake-data
+  namespace: {{ $ns }}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 64Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: airlock-intake
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "airlock-intake") | nindent 4 }}
+spec:
+  replicas: 1
+  # one conversation, on one volume
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "airlock-intake") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "airlock-intake") | nindent 8 }}
+        # a model service: its way out is Anthropic's API only, like the router's
+        wstack/model-service: "true"
+      annotations:
+        checksum/config: {{ toJson $intake | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      # no environment about the cluster's services: the intake has no business with them
+      enableServiceLinks: false
+      containers:
+        - name: intake
+          image: {{ .Values.routerImage | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bun, /opt/wstack/programs/airlock/src/intake-service.ts]
+          env:
+            - name: WSTACK_INTAKE_CONFIG
+              value: /config/intake.json
+          envFrom:
+            - secretRef:
+                name: claude-login
+          ports:
+            - containerPort: 8767
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: config
+          configMap:
+            name: airlock-intake
+        - name: data
+          persistentVolumeClaim:
+            claimName: airlock-intake-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: airlock-intake
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "airlock-intake") | nindent 4 }}
+  ports:
+    - port: 8767
+---
+# only airlock asks its intake. Its way out is the model services' rule (wstack/model-service)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: airlock-intake
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: airlock-intake
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/role: program
+              wstack/agent: airlock
+      ports:
+        - port: 8767
+{{- end }}

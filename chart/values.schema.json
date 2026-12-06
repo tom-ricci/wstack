@@ -133,6 +133,30 @@
             "volumeMounts": { "type": "array" }
           },
           "additionalProperties": false
+        },
+        "airlock": {
+          "type": "object",
+          "description": "GitHub notifications for one agent, through cards an admin approves (programs/airlock). Needs bot.enabled and admins",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "agent": { "type": "string", "description": "the id of the agent approved work goes to" },
+            "github": {
+              "type": "object",
+              "properties": {
+                "login": { "type": "string", "description": "the account whose notifications airlock reads (the token's own)" },
+                "secret": { "type": "string", "minLength": 1, "description": "the Secret holding that account's token as GH_TOKEN (default airlock-github)" },
+                "owners": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "GitHub user ids whose own activity goes straight to the agent" },
+                "repos": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9_.*?-]+/[A-Za-z0-9_.*?-]+$" }, "description": "repositories to listen to (owner/* globs); empty: the account's own" }
+              },
+              "additionalProperties": false
+            },
+            "intake": {
+              "type": "object",
+              "properties": { "model": { "type": "string", "minLength": 1, "description": "the intake's model (default haiku)" } },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

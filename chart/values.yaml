@@ -90,6 +90,27 @@ programs:
     # more volumes for the backup pod and where it mounts them (a local repository, an ssh key...)
     volumes: []
     volumeMounts: []
+  # airlock: GitHub notifications for one agent, safely. An owner's own activity goes straight to
+  # the agent; anyone else's goes to the intake (a locked model with no tools), which can propose
+  # work on a card from the office bot. Only an admin's answer to a card sends anything, and the
+  # agent gets exactly the prompt the admin approved (Review lets them edit it). The admins also
+  # chat with the intake by DMing the office bot. Needs the office bot (bot.enabled) and admins.
+  # The account's token is the Secret github.secret (key GH_TOKEN); the intake uses claude-login
+  airlock:
+    enabled: false
+    # the agent's id: where approved work goes, as a message through the post office
+    agent: ""
+    github:
+      # the account whose notifications airlock reads: the token's own (checked at start)
+      login: ""
+      # the Secret holding that account's token, as GH_TOKEN
+      secret: airlock-github
+      # GitHub user ids (numbers) whose own comments go straight to the agent, with no card
+      owners: []
+      # the repositories airlock listens to ("owner/*" globs); empty: the account's own
+      repos: []
+    intake:
+      model: haiku
 # the manager's own bot: slash commands for the admins (/status, /restart, /fresh, /stop, /start)
 # and notices with buttons in the ops channel. Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a
 # bot of its own, invited to the servers with the applications.commands scope

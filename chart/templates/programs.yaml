@@ -2,7 +2,8 @@
 {{- $p := .Values.programs | default dict -}}
 {{- $nudge := gt (len (.Values.agents | default list)) 0 -}}
 {{- $schedule := gt (len ($p.schedule | default list)) 0 -}}
-{{- if or $nudge $schedule }}
+{{- $airlock := ($p.airlock | default dict).enabled -}}
+{{- if or $nudge $schedule $airlock }}
 {{- $existing := lookup "v1" "Secret" $ns "programs" -}}
 {{- $old := ($existing.data | default dict) -}}
 # each program's token: what it sends agents messages through the post office with. Made here, and
@@ -19,6 +20,9 @@ data:
   {{- end }}
   {{- if $schedule }}
   schedule: {{ get $old "schedule" | default (randAlphaNum 40 | b64enc) }}
+  {{- end }}
+  {{- if $airlock }}
+  airlock: {{ get $old "airlock" | default (randAlphaNum 40 | b64enc) }}
   {{- end }}
 ---
 # programs reach the manager and nothing else

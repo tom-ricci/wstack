@@ -45,3 +45,14 @@ agents:
     secrets:
       figma-token: FIGMA_TOKEN
     storage: 10Gi
+
+# airlock: GitHub notifications for Ada through cards an admin approves. Needs the office bot
+# (bot.enabled) and the Secret airlock-github with the account's token as GH_TOKEN.
+# programs:
+#   airlock:
+#     enabled: true
+#     agent: ada
+#     github:
+#       login: ada-bot
+#       owners: [12345678]
+#       repos: ["example-org/*", "ada-bot/*"]
