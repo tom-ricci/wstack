@@ -125,7 +125,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
   test('the front door: its own port, Service and secret, open to the outside on that port only', () => {
     const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://sb.test', guild: '42' } })
     const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
-    expect(config.frontDoor).toMatchObject({ port: 8780, publicUrl: 'https://sb.test', keysFile: '/secrets/front-door/keys.json', webhookFile: '/secrets/front-door/webhook', client: '/opt/wstack/dist/sb.mjs' })
+    expect(config.frontDoor).toMatchObject({ port: 8780, publicUrl: 'https://sb.test', keysFile: '/secrets/front-door/keys.json', webhookFile: '/secrets/front-door/webhook', client: '/opt/wstack/dist/wstack.mjs' })
     expect(find(docs, 'Service', 'front-door').spec.ports).toEqual([{ port: 8780 }])
     const ingress = find(docs, 'NetworkPolicy', 'manager').spec.ingress
     expect(ingress).toEqual([

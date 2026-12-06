@@ -1,6 +1,6 @@
 /**
   wstack, packaged: the workspace's sources (parts/ and programs/) with node_modules beside them,
-  at $out/lib/wstack, and wstack-desk, wstack-say, sb and idle-nudge in $out/bin.
+  at $out/lib/wstack, and wstack, wstack-desk, wstack-say and idle-nudge in $out/bin.
 
   The npm dependencies are a fixed-output derivation of bun.lock: when bun.lock changes, depsHash
   has to change with it. Build once with lib.fakeHash and take the hash nix prints.
@@ -67,15 +67,15 @@ runCommand "wstack" { passthru = { inherit deps; }; } ''
   cp -r ${src} $out/lib/wstack
   chmod -R u+w $out/lib/wstack
   ln -s ${deps} $out/lib/wstack/node_modules
-  # sb, the front door's client (parts/front-door/cli.ts), bundled for Node: the front door hands
-  # it out at /sb.mjs, and $out/bin/sb runs it
+  # the wstack CLI (parts/cli), bundled into one file for Node: the front door hands it out at
+  # /wstack.mjs, and $out/bin/wstack runs it. Its admin verbs need kubectl on the PATH
   mkdir -p $out/lib/wstack/dist
-  HOME=$TMPDIR ${bun}/bin/bun build $out/lib/wstack/parts/front-door/bin.ts --target=node --outfile=$out/lib/wstack/dist/sb.mjs
-  cat > $out/bin/sb <<EOF
+  HOME=$TMPDIR ${bun}/bin/bun build $out/lib/wstack/parts/cli/bin.ts --target=node --outfile=$out/lib/wstack/dist/wstack.mjs
+  cat > $out/bin/wstack <<EOF
   #!${bash}/bin/bash
-  exec ${bun}/bin/bun $out/lib/wstack/dist/sb.mjs "\$@"
+  exec ${bun}/bin/bun $out/lib/wstack/dist/wstack.mjs "\$@"
   EOF
-  chmod +x $out/bin/sb
+  chmod +x $out/bin/wstack
   ${tool "wstack-desk" "parts/desk/host.ts"}
   ${tool "wstack-say" "parts/desk/say.ts"}
   ${tool "idle-nudge" "programs/idle-nudge/idle-nudge.ts"}

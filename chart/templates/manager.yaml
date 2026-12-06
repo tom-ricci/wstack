@@ -44,7 +44,7 @@
   "keysFile" "/secrets/front-door/keys.json"
   "webhookFile" "/secrets/front-door/webhook"
   "guild" (.Values.frontDoor.guild | default "")
-  "client" "/opt/wstack/dist/sb.mjs") -}}
+  "client" "/opt/wstack/dist/wstack.mjs") -}}
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap

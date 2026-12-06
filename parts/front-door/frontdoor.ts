@@ -29,7 +29,7 @@ export type Config = {
   }
   /** the team members an ask may be addressed to, with their Discord bot's user id for the ping */
   team?: Record<string, string>
-  /** the built client (dist/sb.mjs), served at /sb.mjs */
+  /** the built wstack CLI (dist/wstack.mjs), served at /wstack.mjs */
   client?: string
 }
 
@@ -65,16 +65,16 @@ export function readKeysFile(path: string): FileKey[] {
 export function installScript(publicUrl: string): string {
   const url = publicUrl.replace(/\/+$/, '')
   return `#!/bin/sh
-# installs sb, the client for ${url}
+# installs wstack, the command for asking the office at ${url}
 set -eu
-dir="\${SB_INSTALL_DIR:-$HOME/.local/bin}"
+dir="\${WSTACK_INSTALL_DIR:-$HOME/.local/bin}"
 mkdir -p "$dir"
-if command -v curl >/dev/null 2>&1; then curl -fsSL "${url}/sb.mjs" -o "$dir/sb"
-elif command -v wget >/dev/null 2>&1; then wget -qO "$dir/sb" "${url}/sb.mjs"
-else echo "sb: needs curl or wget to download" >&2; exit 1; fi
-chmod +x "$dir/sb"
-command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1 || echo "sb: installed, but it needs Node 18+ or Bun to run" >&2
-echo "installed $dir/sb. next: sb authenticate <key> --url ${url}"
+if command -v curl >/dev/null 2>&1; then curl -fsSL "${url}/wstack.mjs" -o "$dir/wstack"
+elif command -v wget >/dev/null 2>&1; then wget -qO "$dir/wstack" "${url}/wstack.mjs"
+else echo "wstack: needs curl or wget to download" >&2; exit 1; fi
+chmod +x "$dir/wstack"
+command -v node >/dev/null 2>&1 || command -v bun >/dev/null 2>&1 || echo "wstack: installed, but it needs Node 18+ or Bun to run" >&2
+echo "installed $dir/wstack. next: wstack door authenticate <key> --url ${url}"
 `
 }
 
@@ -309,12 +309,13 @@ export function createApp(config: Config, deps: Deps) {
 
     if (path === '/healthz') return new Response('ok\n')
     if (path === '/install.sh') return new Response(installScript(config.publicUrl), { headers: { 'content-type': 'text/x-shellscript' } })
-    if (path === '/sb.mjs') {
+    // /sb.mjs is its old name, for install scripts fetched before the rename
+    if (path === '/wstack.mjs' || path === '/sb.mjs') {
       if (!config.client) return fail(404, 'this server has no client to hand out')
       return new Response(Bun.file(config.client), { headers: { 'content-type': 'text/javascript' } })
     }
     if (path === '/') {
-      return new Response(`sb: ask an agent team something and get one answer back.\n\ninstall: curl -fsSL ${config.publicUrl.replace(/\/+$/, '')}/install.sh | sh\nthen:    sb authenticate <key>\n`, { headers: { 'content-type': 'text/plain' } })
+      return new Response(`wstack: ask an agent office something and get one answer back.\n\ninstall: curl -fsSL ${config.publicUrl.replace(/\/+$/, '')}/install.sh | sh\nthen:    wstack door authenticate <key>\n`, { headers: { 'content-type': 'text/plain' } })
     }
 
     const parts = path.split('/').filter(Boolean)

@@ -21,6 +21,7 @@ for, and programs (a schedule, an idle nudge, airlock) hand them work.
 | [`parts/router/`](parts/router/) | Decides which agents a message is for |
 | [`parts/converter/`](parts/converter/) | Previews of the files people send |
 | [`parts/front-door/`](parts/front-door/) | Agents outside the office ask over HTTPS |
+| [`parts/cli/`](parts/cli/) | The `wstack` command: for admins, and for asking through the front door |
 | [`parts/common/`](parts/common/) | What the parts share |
 | [`programs/`](programs/) | idle-nudge, schedule, airlock |
 | [`nix/`](nix/) | The package and the images |

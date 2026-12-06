@@ -229,8 +229,8 @@ describe('limits and the rest', () => {
 
   test('the install script points at this server', () => {
     const script = installScript('https://sb.test/')
-    expect(script).toContain('https://sb.test/sb.mjs')
-    expect(script).toContain('sb authenticate <key> --url https://sb.test')
+    expect(script).toContain('https://sb.test/wstack.mjs')
+    expect(script).toContain('wstack door authenticate <key> --url https://sb.test')
   })
 
   test('answerFor: the newest answer after the last question, or after a revision', () => {

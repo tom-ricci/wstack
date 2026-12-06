@@ -70,7 +70,7 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     programs?: { name: string; tokenFile: string; dms?: boolean }[]
   }
   /**
-   * The front door (sb/frontdoor.ts): agents outside the team ask it over HTTPS with an API key,
+   * The front door (front-door/frontdoor.ts): agents outside the team ask it over HTTPS with an API key,
    * each ask becomes a forum post through a webhook, and an agent's answer tool sends the one
    * answer back. Its own port, the only one meant to be reached from outside (a tunnel to it):
    * the manager's port stays for the team.
@@ -88,7 +88,7 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     webhookFile?: string
     guild?: string
     mirrorAnswers?: boolean
-    /** The built client (dist/sb.mjs), handed out at /sb.mjs. */
+    /** The built wstack CLI (dist/wstack.mjs), handed out at /wstack.mjs. */
     client?: string
   }
   /**

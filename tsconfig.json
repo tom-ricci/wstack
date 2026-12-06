@@ -18,7 +18,8 @@
       "@wstack/desk/*": ["./parts/desk/*"],
       "@wstack/router/*": ["./parts/router/*"],
       "@wstack/converter/*": ["./parts/converter/*"],
-      "@wstack/front-door/*": ["./parts/front-door/*"]
+      "@wstack/front-door/*": ["./parts/front-door/*"],
+      "@wstack/cli/*": ["./parts/cli/*"]
     }
   },
   "include": [

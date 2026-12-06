@@ -1,5 +1,6 @@
 /**
- * sb: ask an agent team something from outside it and get one answer back.
+ * The front door's verbs of the wstack CLI: ask an office something from outside it and get one
+ * answer back (parts/front-door). What was the sb command.
  *
  * Built for Node 18+ (bun build --target=node), and runs on Bun as is. It uses nothing but
  * fetch and node:fs/os/path, so one file is the whole client.
@@ -7,30 +8,32 @@
 
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { API, ASK_ID, KEY, MAX_WAIT_SECONDS, type Ask, type KeyInfo, type Me, type Message, type WaitResult } from './protocol.ts'
+import { dirname, join } from 'node:path'
+import { API, ASK_ID, KEY, MAX_WAIT_SECONDS, type Ask, type KeyInfo, type Me, type Message, type WaitResult } from '@wstack/front-door/protocol.ts'
 
-const HELP = `sb: ask an agent team something and get one answer back
+export const HELP = `ask an office something through its front door, and get one answer back
 
-  sb authenticate <key> [--url <server>]   save your key (checks it first)
-  sb ask [--to <name>] [--wait [--timeout <s>]] "<question>"
+  wstack door authenticate <key> [--url <server>]
+                                           save your key (checks it first)
+  wstack ask [--to <name>] [--wait [--timeout <s>]] "<question>"
                                            ask; prints the ask's id. --wait also waits for the answer
-  sb ask <id> "<follow-up>"                ask a follow-up on the same ask
-  sb wait <id> [--timeout <s>] [--after <revision>]
+  wstack ask <id> "<follow-up>"            ask a follow-up on the same ask
+  wstack wait <id> [--timeout <s>] [--after <revision>]
                                            wait for the answer (default up to 300 s). Exit 3 = not yet
-  sb show <id>                             the whole ask: questions and answers so far
-  sb list                                  your recent asks
-  sb team                                  who --to can name
-  sb whoami                                which key this is
+  wstack show <id>                         the whole ask: questions and answers so far
+  wstack door list                         your recent asks
+  wstack door team                         who --to can name
+  wstack door whoami                       which key this is
 
-  for the team:
-  sb answer <id> "<answer>"                answer an ask; only this goes back to the asker
+  for the office's agents:
+  wstack answer <id> "<answer>"            answer an ask; only this goes back to the asker
 
   for admins:
-  sb keys list | sb keys add <name> [--role client|agent|admin] | sb keys revoke <name>
+  wstack door keys list | add <name> [--role client|agent|admin] | revoke <name>
 
   "-" as the text reads it from stdin. --json prints the server's JSON instead of text.
-  Settings: SB_URL, SB_KEY or SB_KEY_FILE override the saved ones (saved in ${configPath()}).
+  Settings: WSTACK_DOOR_URL, WSTACK_DOOR_KEY or WSTACK_DOOR_KEY_FILE override the saved ones
+  (saved in ${configPath()}).
 `
 
 class Usage extends Error {}
@@ -43,13 +46,10 @@ class Failure extends Error {
 type Saved = { url?: string; key?: string }
 type Flags = Record<string, string | true>
 
-function configDir(): string {
-  if (process.env.SB_CONFIG_DIR) return process.env.SB_CONFIG_DIR
-  if (process.platform === 'win32' && process.env.APPDATA) return join(process.env.APPDATA, 'sb')
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'sb')
-}
 function configPath(): string {
-  return join(configDir(), 'config.json')
+  if (process.env.WSTACK_DOOR_CONFIG) return process.env.WSTACK_DOOR_CONFIG
+  if (process.platform === 'win32' && process.env.APPDATA) return join(process.env.APPDATA, 'wstack', 'door.json')
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'wstack', 'door.json')
 }
 
 function readSaved(): Saved {
@@ -62,12 +62,12 @@ function readSaved(): Saved {
 
 function settings(flags: Flags): { url: string; key: string } {
   const saved = readSaved()
-  const url = (typeof flags.url === 'string' ? flags.url : process.env.SB_URL || saved.url || '').replace(/\/+$/, '')
-  let key = process.env.SB_KEY || ''
-  if (!key && process.env.SB_KEY_FILE) key = readFileSync(process.env.SB_KEY_FILE, 'utf8').trim()
+  const url = (typeof flags.url === 'string' ? flags.url : process.env.WSTACK_DOOR_URL || saved.url || '').replace(/\/+$/, '')
+  let key = process.env.WSTACK_DOOR_KEY || ''
+  if (!key && process.env.WSTACK_DOOR_KEY_FILE) key = readFileSync(process.env.WSTACK_DOOR_KEY_FILE, 'utf8').trim()
   key ||= saved.key || ''
-  if (!url) throw new Failure('no server set: run sb authenticate <key> --url <server>, or set SB_URL')
-  if (!key) throw new Failure('no key set: run sb authenticate <key>, or set SB_KEY or SB_KEY_FILE')
+  if (!url) throw new Failure('no server set: run wstack door authenticate <key> --url <server>, or set WSTACK_DOOR_URL')
+  if (!key) throw new Failure('no key set: run wstack door authenticate <key>, or set WSTACK_DOOR_KEY or WSTACK_DOOR_KEY_FILE')
   return { url, key }
 }
 
@@ -115,7 +115,7 @@ async function call<T>(s: { url: string; key: string }, method: string, path: st
   try {
     data = JSON.parse(text)
   } catch {
-    throw new Failure(`${s.url} answered ${response.status} with something that isn't sb's JSON`)
+    throw new Failure(`${s.url} answered ${response.status} with something that isn't the front door's JSON`)
   }
   if (!response.ok) throw new Failure((data as { error?: string }).error ?? `the server answered ${response.status}`)
   return data as T
@@ -125,7 +125,7 @@ const time = (iso: string) => iso.replace('T', ' ').replace(/:\d\d\.\d+Z$/, ' UT
 
 function showAnswer(id: string, answer: Message): string {
   return `Answer from ${answer.author} (revision ${answer.revision}, ${time(answer.at)}):\n\n${answer.text}\n\n` +
-    `-- a follow-up: sb ask ${id} "..."   a later revision: sb wait ${id} --after ${answer.revision}`
+    `-- a follow-up: wstack ask ${id} "..."   a later revision: wstack wait ${id} --after ${answer.revision}`
 }
 
 function showAsk(ask: Ask): string {
@@ -167,12 +167,12 @@ export async function main(argv: string[], print: (s: string) => void = s => con
 
       case 'authenticate': {
         const key = rest[0]
-        if (!key) throw new Usage('sb authenticate <key> [--url <server>]')
-        if (!KEY.test(key)) throw new Failure("that doesn't look like an sb key (sbk_ and 40 letters or digits)")
-        const url = (typeof flags.url === 'string' ? flags.url : process.env.SB_URL || readSaved().url || '').replace(/\/+$/, '')
-        if (!url) throw new Failure('which server? sb authenticate <key> --url <server>')
+        if (!key) throw new Usage('wstack door authenticate <key> [--url <server>]')
+        if (!KEY.test(key)) throw new Failure("that doesn't look like a front door key (sbk_ and 40 letters or digits)")
+        const url = (typeof flags.url === 'string' ? flags.url : process.env.WSTACK_DOOR_URL || readSaved().url || '').replace(/\/+$/, '')
+        if (!url) throw new Failure('which server? wstack door authenticate <key> --url <server>')
         const me = await call<Me>({ url, key }, 'GET', '/me')
-        mkdirSync(configDir(), { recursive: true })
+        mkdirSync(dirname(configPath()), { recursive: true })
         writeFileSync(configPath(), JSON.stringify({ url, key }, null, 2) + '\n', { mode: 0o600 })
         try { chmodSync(configPath(), 0o600) } catch {}
         emit(me, `saved: you are ${me.name} (${me.role}) on ${url}`)
@@ -197,42 +197,42 @@ export async function main(argv: string[], print: (s: string) => void = s => con
         if (rest[0] && ASK_ID.test(rest[0])) {
           const id = rest[0]
           const text = await readText(rest.slice(1))
-          if (!text) throw new Usage(`sb ask ${id} "<follow-up>"`)
+          if (!text) throw new Usage(`wstack ask ${id} "<follow-up>"`)
           const message = await call<Message>(s, 'POST', `/asks/${id}/questions`, { text })
           if (flags.wait) {
             if (!asJson) print(`follow-up sent on ${id}; waiting for the answer...`)
-            await wait(s, id, waitSeconds(flags.timeout ?? flags.wait), undefined, r => emit(r, r.status === 'answered' ? showAnswer(id, r.answer) : `no answer yet. keep waiting: sb wait ${id}`))
+            await wait(s, id, waitSeconds(flags.timeout ?? flags.wait), undefined, r => emit(r, r.status === 'answered' ? showAnswer(id, r.answer) : `no answer yet. keep waiting: wstack wait ${id}`))
             return 0
           }
-          emit(message, `follow-up sent on ${id}\nwait for the answer: sb wait ${id}`)
+          emit(message, `follow-up sent on ${id}\nwait for the answer: wstack wait ${id}`)
           return 0
         }
         const text = await readText(rest)
-        if (!text) throw new Usage('sb ask [--to <name>] "<question>"')
+        if (!text) throw new Usage('wstack ask [--to <name>] "<question>"')
         const ask = await call<Ask>(s, 'POST', '/asks', { text, ...(typeof flags.to === 'string' ? { to: flags.to } : {}) })
         if (flags.wait) {
           if (!asJson) print(`asked ${ask.id}${ask.link ? ` (${ask.link})` : ''}; waiting for the answer...`)
-          await wait(s, ask.id, waitSeconds(flags.timeout ?? flags.wait), undefined, r => emit(r, r.status === 'answered' ? showAnswer(ask.id, r.answer) : `no answer yet. keep waiting: sb wait ${ask.id}`))
+          await wait(s, ask.id, waitSeconds(flags.timeout ?? flags.wait), undefined, r => emit(r, r.status === 'answered' ? showAnswer(ask.id, r.answer) : `no answer yet. keep waiting: wstack wait ${ask.id}`))
           return 0
         }
-        emit(ask, `asked ${ask.id}${ask.link ? ` (${ask.link})` : ''}\nwait for the answer: sb wait ${ask.id}`)
+        emit(ask, `asked ${ask.id}${ask.link ? ` (${ask.link})` : ''}\nwait for the answer: wstack wait ${ask.id}`)
         return 0
       }
 
       case 'wait': {
         const id = rest[0]
-        if (!id || !ASK_ID.test(id)) throw new Usage('sb wait <id> [--timeout <seconds>] [--after <revision>]')
+        if (!id || !ASK_ID.test(id)) throw new Usage('wstack wait <id> [--timeout <seconds>] [--after <revision>]')
         const after = flags.after !== undefined ? Number(flags.after) : undefined
         if (after !== undefined && !Number.isInteger(after)) throw new Usage('--after takes a revision number')
         await wait(settings(flags), id, waitSeconds(flags.timeout), after, r =>
-          emit(r, r.status === 'answered' ? showAnswer(id, r.answer) : `no answer yet (asked ${time(r.since)}): ${r.note}\nkeep waiting: sb wait ${id}`))
+          emit(r, r.status === 'answered' ? showAnswer(id, r.answer) : `no answer yet (asked ${time(r.since)}): ${r.note}\nkeep waiting: wstack wait ${id}`))
         return 0
       }
 
       case 'show':
       case 'thread': {
         const id = rest[0]
-        if (!id || !ASK_ID.test(id)) throw new Usage('sb show <id>')
+        if (!id || !ASK_ID.test(id)) throw new Usage('wstack show <id>')
         const ask = await call<Ask>(settings(flags), 'GET', `/asks/${id}`)
         emit(ask, showAsk(ask))
         return 0
@@ -248,11 +248,11 @@ export async function main(argv: string[], print: (s: string) => void = s => con
 
       case 'answer': {
         const id = rest[0]
-        if (!id || !ASK_ID.test(id)) throw new Usage('sb answer <id> "<answer>"')
+        if (!id || !ASK_ID.test(id)) throw new Usage('wstack answer <id> "<answer>"')
         const text = await readText(rest.slice(1))
-        if (!text) throw new Usage('sb answer <id> "<answer>"')
+        if (!text) throw new Usage('wstack answer <id> "<answer>"')
         const message = await call<Message>(settings(flags), 'POST', `/asks/${id}/answers`, { text })
-        emit(message, `answer sent on ${id} (revision ${message.revision}); a correction is another sb answer, and replaces it`)
+        emit(message, `answer sent on ${id} (revision ${message.revision}); a correction is another wstack answer, and replaces it`)
         return 0
       }
 
@@ -267,7 +267,7 @@ export async function main(argv: string[], print: (s: string) => void = s => con
         if (sub === 'add' && name) {
           const role = typeof flags.role === 'string' ? flags.role : 'client'
           const made = await call<{ name: string; role: string; key: string }>(s, 'POST', '/keys', { name: rest.slice(1).join(' '), role })
-          emit(made, `key for ${made.name} (${made.role}), shown only this once:\n${made.key}\n\nthey run: sb authenticate ${made.key} --url ${s.url}`)
+          emit(made, `key for ${made.name} (${made.role}), shown only this once:\n${made.key}\n\nthey run: wstack door authenticate ${made.key} --url ${s.url}`)
           return 0
         }
         if (sub === 'revoke' && name) {
@@ -276,11 +276,11 @@ export async function main(argv: string[], print: (s: string) => void = s => con
           emit({ revoked: name }, `revoked ${name}'s key`)
           return 0
         }
-        throw new Usage('sb keys list | sb keys add <name> [--role client|agent|admin] | sb keys revoke <name>')
+        throw new Usage('wstack door keys list | add <name> [--role client|agent|admin] | revoke <name>')
       }
 
       default:
-        throw new Usage(`no command ${JSON.stringify(command)}; sb help lists them`)
+        throw new Usage(`no command ${JSON.stringify(command)}; wstack help lists them`)
     }
   } catch (e) {
     if (e instanceof Usage) {
@@ -288,7 +288,7 @@ export async function main(argv: string[], print: (s: string) => void = s => con
       return 2
     }
     if (e instanceof Failure) {
-      if (e.message) console.error(`sb: ${e.message}`)
+      if (e.message) console.error(`wstack: ${e.message}`)
       return e.code
     }
     throw e

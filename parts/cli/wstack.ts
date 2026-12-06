@@ -1,0 +1,101 @@
+/**
+ * wstack: the office's command. Admin verbs go through the admin's kubeconfig (admin.ts); ask,
+ * wait, show, answer and door … go through the front door with a key (door.ts), for agents and
+ * people outside the office.
+ *
+ * Bundled into one file for Node 18+ (bun build --target=node): the front door hands it out, and
+ * the Nix package runs it.
+ */
+
+import { admin, kubectl, prompt, Failure, Usage, type Admin, type Flags } from './admin.ts'
+import { HELP as DOOR_HELP, main as door } from './door.ts'
+
+export const HELP = `wstack: the agentic office's command
+
+for admins, through your kubeconfig (kubectl on PATH):
+  wstack status                              every agent: its pod, its link, its session, what it has open
+  wstack logs <id> [-f] [--lines <n>]        an agent's log (100 lines if not said)
+  wstack say <id> "<text>" [--from <name>]   a message to an agent's session (a local one, from "admin")
+  wstack restart <id>                        restart it where it stands, keeping its conversation
+  wstack fresh <id> [--reason <why>]         start it afresh, with a new conversation
+  wstack stop <id>|all, wstack start <id>|all
+  wstack login <id> [--console]              sign its Claude Code in: a link, then the code its page shows
+  wstack signing-keys                        each agent's public signing key, as allowed_signers lines
+  wstack restore <id> --from <date> [--yes]  put an agent's home back from a backup (it is stopped meanwhile)
+  wstack restore <id> --list                 the backups there are of it
+
+  -n/--namespace <ns> (else WSTACK_NAMESPACE, else wstack), --context <kube context>, --json
+
+through the front door, with a key:
+  wstack ask | wait | show | answer ...      see wstack door help
+  wstack door authenticate|whoami|team|list|keys ...
+`
+
+const DOOR_VERBS = new Set(['ask', 'wait', 'show', 'answer'])
+const ADMIN_VERBS = new Set(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'say', 'login', 'signing-keys', 'restore'])
+
+/** Splits argv into words and flags: --x=y, --x y for the flags that take a value, -n y, -f, --x. */
+export function parse(argv: string[]): { words: string[]; flags: Flags } {
+  const takesValue = new Set(['namespace', 'context', 'lines', 'from', 'reason'])
+  const short: Record<string, string> = { n: 'namespace', f: 'f' }
+  const words: string[] = []
+  const flags: Flags = {}
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!
+    if (arg === '--') {
+      words.push(...argv.slice(i + 1))
+      break
+    }
+    if (arg.startsWith('--') && arg.length > 2) {
+      const [name, value] = arg.slice(2).split(/=(.*)/s, 2) as [string, string | undefined]
+      if (value !== undefined) flags[name] = value
+      else if (takesValue.has(name) && i + 1 < argv.length) flags[name] = argv[++i]!
+      else flags[name] = true
+    } else if (/^-[a-z]$/.test(arg) && short[arg[1]!]) {
+      const name = short[arg[1]!]!
+      if (takesValue.has(name) && i + 1 < argv.length) flags[name] = argv[++i]!
+      else flags[name] = true
+    } else words.push(arg)
+  }
+  return { words, flags }
+}
+
+export type Deps = { kube?: Admin['kube']; ask?: Admin['ask']; print?: (line: string) => void }
+
+export async function main(argv: string[], deps: Deps = {}): Promise<number> {
+  const print = deps.print ?? (s => console.log(s))
+  const [verb, ...rest] = argv
+  if (verb === undefined || verb === 'help' || verb === '--help' || verb === '-h') {
+    print(rest[0] === 'door' ? DOOR_HELP : HELP)
+    return verb === undefined ? 2 : 0
+  }
+  if (DOOR_VERBS.has(verb)) return door(argv, print)
+  if (verb === 'door') return door(rest.length ? rest : ['help'], print)
+  try {
+    if (!ADMIN_VERBS.has(verb)) throw new Usage(`no command ${JSON.stringify(verb)}; wstack help lists them`)
+    const { words, flags } = parse(rest)
+    const namespace = typeof flags.namespace === 'string' ? flags.namespace : process.env.WSTACK_NAMESPACE || 'wstack'
+    return await admin(
+      {
+        kube: deps.kube ?? kubectl(),
+        namespace,
+        ...(typeof flags.context === 'string' ? { context: flags.context } : {}),
+        print,
+        ask: deps.ask ?? prompt,
+      },
+      verb,
+      words,
+      flags,
+    )
+  } catch (e) {
+    if (e instanceof Usage) {
+      console.error(`usage: ${e.message}`)
+      return 2
+    }
+    if (e instanceof Failure) {
+      console.error(`wstack: ${e.message}`)
+      return e.code
+    }
+    throw e
+  }
+}
