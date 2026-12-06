@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { isAutomated } from "./github-adapter";
+import { comment, fakeGitHub, notification, testConfig } from "./fixtures";
+import { isAutomated, pollOnce } from "./github-adapter";
 
 describe("isAutomated", () => {
   test("bots are automated, people aren't", () => {
     expect(isAutomated({ __typename: "Bot", login: "cloudflare-pages" })).toBe(true);
     expect(isAutomated({ __typename: "User", login: "dependabot[bot]" })).toBe(true);
-    expect(isAutomated({ __typename: "User", login: "tom-ricci" })).toBe(false);
+    expect(isAutomated({ __typename: "User", login: "someone" })).toBe(false);
     expect(isAutomated(null)).toBe(false);
   });
 });
@@ -32,14 +33,31 @@ describe("stateChange", () => {
 });
 
 describe("inbox", () => {
-  test("trusted envelopes skip intake and are acked exactly once", () => {
+  test("trusted envelopes skip intake and are sent exactly once", () => {
     const s = new Store(":memory:");
     const id = s.addEnvelope("gh", "k1", { trusted: true }, { body: "" }, "trusted")!;
     s.addEnvelope("gh", "k2", { trusted: false }, { body: "" });
     expect(s.envelopes("new")).toHaveLength(1); // only the untrusted one goes to intake
     expect(s.inbox().map((e) => e.id)).toEqual([id]);
-    expect(s.ackInbox(id)).toBe(true);
-    expect(s.ackInbox(id)).toBe(false);
+    expect(s.markInboxSent(id)).toBe(true);
+    expect(s.markInboxSent(id)).toBe(false);
     expect(s.inbox()).toHaveLength(0);
+  });
+});
+
+describe("pollOnce", () => {
+  test("owners' comments go direct, others' to quarantine; other repos and our own activity are dropped", async () => {
+    const s = new Store(":memory:");
+    const { gh, calls } = fakeGitHub(
+      [notification("t1", "owner/repo", "c1"), notification("t2", "owner/repo", "c2"), notification("t3", "elsewhere/repo", "c3"), notification("t4", "owner/repo", "c4")],
+      { c1: comment(42, "owner", "do it"), c2: comment(7, "someone", "please"), c3: comment(7, "x", "x"), c4: comment(1, "bot", "mine") },
+    );
+    const r = await pollOnce(s, testConfig(), gh, () => {});
+    expect(r).toEqual({ created: 2, trusted: 1 });
+    expect(s.inbox().map((e) => (e.content as any).body)).toEqual(["do it"]);
+    expect(s.envelopes("new").map((e) => (e.provenance as any).author_login)).toEqual(["someone"]);
+    // every thread is marked read, kept or not
+    expect(calls.filter((c) => c.startsWith("PATCH")).sort()).toEqual(["t1", "t2", "t3", "t4"].map((t) => `PATCH notifications/threads/${t}`));
+    expect(s.get("github.poll_interval")).toBe("60");
   });
 });

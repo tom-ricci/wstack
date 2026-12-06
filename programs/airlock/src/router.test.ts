@@ -1,15 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { Config } from "./config";
+import { testConfig } from "./fixtures";
 import { ingest, route } from "./router";
 import { Store } from "./store";
 
-const cfg: Config = {
-  botUserId: 1,
-  repoAllowlist: ["owner/*"],
-  reasons: new Set(["mention"]),
-  ownerGithubIds: new Set([42]),
-  ownerDiscordIds: new Set(["100000000000000001"]),
-};
+const cfg = testConfig();
 
 describe("route", () => {
   test("trusted identity, unedited or only self-edited → direct", () => {

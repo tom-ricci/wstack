@@ -1,43 +1,19 @@
 // The isolated model runner and shared helpers.
 //
-// `runIsolated` is the ONE place a model process is started (DESIGN.md → "Isolation
-// recipe"): no tools, no MCP servers, its own HOME/config dir, a minimal environment,
-// a JSON schema for the output and a hard timeout. The intake agent (agent.ts) uses it
-// with a persistent session.
+// `runIsolated` is the ONE place a model process is started (DESIGN.md → "Isolation recipe"): no
+// tools, no MCP servers, its own HOME/config dir, a minimal environment, a JSON schema for the
+// output and a hard timeout. It runs only in the intake's own pod (intake-service.ts), which holds
+// the Claude login and nothing else.
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { configPath, stateDir } from "./config";
 
 export const KINDS = ["reply", "review_pr", "change_code", "open_issue", "other", "none"] as const;
 export type Kind = (typeof KINDS)[number];
-/** Credentials for the intake. Production: a dedicated long-lived token from
- *  `claude setup-token`, stored outside the repo. Never the main credentials file. */
-export function hasIntakeToken(): boolean {
-  try {
-    intakeToken();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function intakeToken(): string {
-  const file = join(configPath(), "..", "intake.token");
-  if (existsSync(file)) return readFileSync(file, "utf8").trim();
-  const env = process.env.AIRLOCK_INTAKE_TOKEN;
-  if (env) return env;
-  throw new Error(`airlock: no intake token (create ${file} with \`claude setup-token\`)`);
-}
 
 const RUN_TIMEOUT_MS = 120_000;
 
-/**
- * The ONE place an isolated model process is started (DESIGN.md → "Isolation recipe").
- * No tools, no MCP servers, empty HOME/config dir, minimal environment, a JSON schema
- * for the output, and a hard timeout that kills the process. Returns the raw
- * structured output — callers must validate it.
- */
 export interface SessionOpts {
   /** Persistent directory holding the session's HOME and config (never deleted). */
   dir: string;
@@ -53,6 +29,29 @@ export interface ImageInput {
   base64: string;
 }
 
+/** What reaches the model process from the service's environment: the login, and the way out. */
+function minimalEnv(home: string, cfgDir: string): Record<string, string> {
+  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN;
+  if (!token) throw new Error("intake: no CLAUDE_CODE_OAUTH_TOKEN (the Secret claude-login)");
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "/bin:/usr/bin",
+    HOME: home,
+    CLAUDE_CONFIG_DIR: cfgDir,
+    CLAUDE_CODE_OAUTH_TOKEN: token,
+    CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
+  };
+  // the egress proxy, when the office puts the intake behind one
+  for (const k of ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"]) {
+    const v = process.env[k];
+    if (v) env[k] = v;
+  }
+  return env;
+}
+
+/**
+ * The ONE place an isolated model process is started. Returns the raw structured output —
+ * callers must validate it.
+ */
 export async function runIsolated(
   prompt: string,
   schema: object,
@@ -61,7 +60,7 @@ export async function runIsolated(
   images: ImageInput[] = [],
 ): Promise<unknown> {
   // One-shot runs get a throwaway sandbox; session runs keep theirs so the conversation persists.
-  const sandbox = session?.dir ?? join(stateDir(), "intake-sandbox", crypto.randomUUID());
+  const sandbox = session?.dir ?? join(tmpdir(), `intake-${crypto.randomUUID()}`);
   const home = join(sandbox, "home");
   const cfgDir = join(sandbox, "cfg");
   mkdirSync(home, { recursive: true });
@@ -96,14 +95,8 @@ export async function runIsolated(
       ],
       {
         cwd: home,
-        // A minimal environment: no gh/Discord/SSH credentials reachable even via env.
-        env: {
-          PATH: process.env.PATH ?? "/bin:/usr/bin",
-          HOME: home,
-          CLAUDE_CONFIG_DIR: cfgDir,
-          CLAUDE_CODE_OAUTH_TOKEN: intakeToken(),
-          CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
-        },
+        // A minimal environment: nothing of the pod's reaches the model process but the login.
+        env: minimalEnv(home, cfgDir),
         stdin: new Blob([JSON.stringify(message) + "\n"]),
         stdout: "pipe",
         stderr: "pipe",
@@ -120,34 +113,53 @@ export async function runIsolated(
       proc.exited,
     ]).finally(() => clearTimeout(timer));
     if (timedOut) throw new Error(`intake timed out after ${RUN_TIMEOUT_MS / 1000}s`);
-    let result: any = null;
-    for (const line of out.split("\n")) {
-      if (!line.trim()) continue;
-      try {
-        const ev = JSON.parse(line);
-        if (ev.type === "system" && ev.subtype === "init") assertLockedDown(ev);
-        if (ev.type === "result") result = ev;
-      } catch (e) {
-        if (e instanceof LockdownError) throw e;
-      }
-    }
-    if (code !== 0 && !result) throw new Error(`intake exited ${code}: ${(err || out).slice(0, 300)}`);
-    if (!result) throw new Error("intake produced no result");
-    if (result.is_error) throw new Error(`intake error: ${String(result.result).slice(0, 300)}`);
-    return result.structured_output;
+    return readRun(out, code, err);
   } finally {
     if (!session) rmSync(sandbox, { recursive: true, force: true });
   }
 }
 
-class LockdownError extends Error {}
+/**
+ * The structured output of one run, from its stream-json output. The run's own init report must
+ * be there and show nothing beyond the schema tool: a run that doesn't prove its isolation is
+ * refused, whatever it answered.
+ */
+export function readRun(out: string, code: number, err = ""): unknown {
+  let result: any = null;
+  let checked = false;
+  for (const line of out.split("\n")) {
+    if (!line.trim()) continue;
+    let ev: any;
+    try {
+      ev = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (ev.type === "system" && ev.subtype === "init") {
+      assertLockedDown(ev);
+      checked = true;
+    }
+    if (ev.type === "result") result = ev;
+  }
+  if (code !== 0 && !result) throw new Error(`intake exited ${code}: ${(err || out).slice(0, 300)}`);
+  if (!result) throw new Error("intake produced no result");
+  if (!checked) throw new LockdownError("intake isolation unproven: the run sent no init report");
+  if (result.is_error) throw new Error(`intake error: ${String(result.result).slice(0, 300)}`);
+  return result.structured_output;
+}
+
+export class LockdownError extends Error {}
 
 /** Refuse to use a run whose own init report shows anything beyond the schema tool. */
-function assertLockedDown(init: any): void {
-  const tools: string[] = init.tools ?? [];
+export function assertLockedDown(init: any): void {
+  const tools: unknown = init.tools;
+  const mcp: unknown = init.mcp_servers ?? [];
+  if (!Array.isArray(tools) || !Array.isArray(mcp)) {
+    throw new LockdownError("intake isolation unproven: the init report lists no tools");
+  }
   const extra = tools.filter((t) => t !== "StructuredOutput");
-  if (extra.length || (init.mcp_servers ?? []).length) {
-    throw new LockdownError(`intake isolation violated: tools=${JSON.stringify(tools)} mcp=${JSON.stringify(init.mcp_servers)}`);
+  if (extra.length || mcp.length) {
+    throw new LockdownError(`intake isolation violated: tools=${JSON.stringify(tools)} mcp=${JSON.stringify(mcp)}`);
   }
 }
 

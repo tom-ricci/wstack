@@ -4,7 +4,7 @@
 // Everything in `provenance` comes from GitHub's API metadata, never from text a
 // user wrote; everything user-written goes in `content` and is untrusted.
 import { type Config, repoAllowed } from "./config";
-import * as gh from "./gh";
+import { GHError, type GHResponse, type GitHubApi } from "./gh";
 import { ingest } from "./router";
 import type { Store } from "./store";
 
@@ -92,7 +92,6 @@ export function stateChange(
   return null;
 }
 
-const markRead = (threadId: string) => gh.api(`notifications/threads/${threadId}`, { method: "PATCH" });
 
 export interface PollResult {
   created: number;
@@ -100,17 +99,18 @@ export interface PollResult {
 }
 
 /** One poll. Returns how many envelopes were stored, and how many of them are trusted. */
-export async function pollOnce(store: Store, cfg: Config, log = console.error): Promise<PollResult> {
+export async function pollOnce(store: Store, cfg: Config, gh: GitHubApi, log = console.error): Promise<PollResult> {
   const result: PollResult = { created: 0, trusted: 0 };
+  const markRead = (threadId: string) => gh.api(`notifications/threads/${threadId}`, { method: "PATCH" });
   const headers: Record<string, string> = {};
   const lastModified = store.get("github.last_modified");
   if (lastModified) headers["If-Modified-Since"] = lastModified;
 
-  let resp: gh.GHResponse;
+  let resp: GHResponse;
   try {
     resp = await gh.api("notifications", { headers });
   } catch (e) {
-    if (e instanceof gh.GHError && e.status === 304) return result;
+    if (e instanceof GHError && e.status === 304) return result;
     throw e;
   }
   if (resp.status === 304) return result;
@@ -197,16 +197,4 @@ export async function pollOnce(store: Store, cfg: Config, log = console.error): 
     await markRead(threadId);
   }
   return result;
-}
-
-export async function pollForever(store: Store, cfg: Config): Promise<never> {
-  for (;;) {
-    try {
-      await pollOnce(store, cfg);
-    } catch (e) {
-      console.error(`poll failed: ${e instanceof Error ? e.message : e}`);
-    }
-    const interval = Number(store.get("github.poll_interval") ?? 60);
-    await Bun.sleep(Math.max(interval, 60) * 1000);
-  }
 }

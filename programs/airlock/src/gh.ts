@@ -1,9 +1,7 @@
-// Thin wrapper around the `gh` CLI, so airlock never handles GitHub tokens itself.
-//
-// Calls run as gh's active account (the bot), with GH_TOKEN/GITHUB_TOKEN removed
-// from the environment so an inherited override can't change who airlock acts as.
+// A small GitHub API client over fetch. The token is the one the chart hands airlock's pod (the
+// Secret named by programs.airlock.github.secret); it is only ever sent to api.github.com.
 
-const API_PREFIX = "https://api.github.com/";
+const API = "https://api.github.com/";
 
 export interface GHResponse {
   status: number;
@@ -20,68 +18,74 @@ export class GHError extends Error {
   }
 }
 
-function env(): Record<string, string> {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && k !== "GH_TOKEN" && k !== "GITHUB_TOKEN") e[k] = v;
-  }
-  return e;
+export interface GitHubApi {
+  api(path: string, opts?: { method?: string; headers?: Record<string, string> }): Promise<GHResponse>;
+  graphql(query: string, variables: Record<string, string>): Promise<any>;
+  whoami(): Promise<{ login: string; id: number }>;
 }
 
-async function run(cmd: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  const proc = Bun.spawn(cmd, { env: env(), stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, stdout, stderr };
-}
-
-export async function api(
-  path: string,
-  opts: { method?: string; headers?: Record<string, string> } = {},
-): Promise<GHResponse> {
-  if (path.startsWith(API_PREFIX)) path = path.slice(API_PREFIX.length);
-  const method = opts.method ?? "GET";
-  const cmd = ["gh", "api", "-i", "-X", method, path];
-  for (const [k, v] of Object.entries(opts.headers ?? {})) cmd.push("-H", `${k}: ${v}`);
-
-  const { stdout, stderr } = await run(cmd);
-  if (!stdout.startsWith("HTTP/")) {
-    throw new GHError(`gh api ${method} ${path} failed: ${stderr.trim().slice(0, 300)}`);
+export class GitHub implements GitHubApi {
+  constructor(
+    private token: string,
+    private fetcher: typeof fetch = fetch,
+  ) {
+    if (!token) throw new Error("airlock: no GitHub token");
   }
-  const sep = stdout.includes("\r\n\r\n") ? "\r\n\r\n" : "\n\n";
-  const cut = stdout.indexOf(sep);
-  const head = cut === -1 ? stdout : stdout.slice(0, cut);
-  const rawBody = cut === -1 ? "" : stdout.slice(cut + sep.length);
-  const lines = head.split(/\r?\n/);
-  const status = Number(lines[0]?.split(" ")[1]);
-  const headers: Record<string, string> = {};
-  for (const line of lines.slice(1)) {
-    const i = line.indexOf(":");
-    if (i > 0) headers[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+
+  private headers(extra: Record<string, string> = {}): Record<string, string> {
+    return {
+      Authorization: `Bearer ${this.token}`,
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "wstack-airlock",
+      ...extra,
+    };
   }
-  let body: any = null;
-  if (rawBody.trim()) {
-    try {
-      body = JSON.parse(rawBody);
-    } catch {
-      body = rawBody;
+
+  /** A REST call. `path` is relative to the API, or a full api.github.com URL from a response. */
+  async api(path: string, opts: { method?: string; headers?: Record<string, string> } = {}): Promise<GHResponse> {
+    if (path.startsWith(API)) path = path.slice(API.length);
+    if (/^[a-z]+:/i.test(path)) throw new GHError(`not a GitHub API path: ${path.slice(0, 100)}`);
+    const method = opts.method ?? "GET";
+    const res = await this.fetcher(API + path.replace(/^\/+/, ""), {
+      method,
+      headers: this.headers(opts.headers),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const headers: Record<string, string> = {};
+    res.headers.forEach((v, k) => (headers[k.toLowerCase()] = v));
+    const text = await res.text();
+    let body: any = null;
+    if (text.trim()) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = text;
+      }
     }
+    if (res.status === 304) return { status: 304, headers, body: null };
+    if (res.status >= 400) {
+      throw new GHError(`GitHub ${method} ${path}: HTTP ${res.status}: ${JSON.stringify(body).slice(0, 300)}`, res.status);
+    }
+    return { status: res.status, headers, body };
   }
-  if (status >= 400) {
-    throw new GHError(`gh api ${method} ${path}: HTTP ${status}: ${JSON.stringify(body).slice(0, 300)}`, status);
-  }
-  return { status, headers, body };
-}
 
-export async function graphql(query: string, variables: Record<string, string>): Promise<any> {
-  const cmd = ["gh", "api", "graphql", "-f", `query=${query}`];
-  for (const [k, v] of Object.entries(variables)) cmd.push("-f", `${k}=${v}`);
-  const { code, stdout, stderr } = await run(cmd);
-  if (code !== 0) throw new GHError(`graphql failed: ${stderr.trim().slice(0, 300)}`);
-  const data = JSON.parse(stdout);
-  if (data.errors) throw new GHError(`graphql errors: ${JSON.stringify(data.errors)}`);
-  return data.data;
+  async graphql(query: string, variables: Record<string, string>): Promise<any> {
+    const res = await this.fetcher(`${API}graphql`, {
+      method: "POST",
+      headers: this.headers({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ query, variables }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const data: any = await res.json().catch(() => null);
+    if (!res.ok || !data) throw new GHError(`graphql failed: HTTP ${res.status}`, res.status);
+    if (data.errors) throw new GHError(`graphql errors: ${JSON.stringify(data.errors).slice(0, 300)}`);
+    return data.data;
+  }
+
+  /** The token's own account: it must be the one the values name. */
+  async whoami(): Promise<{ login: string; id: number }> {
+    const { body } = await this.api("user");
+    return { login: String(body.login), id: Number(body.id) };
+  }
 }

@@ -1,11 +1,11 @@
 // The front door's one routing rule.
 //
-// airlock is the single way things from outside reach Verity. Adapters only report
+// airlock is the single way things from outside reach its agent. Adapters only report
 // what happened and who did it (an identity verified by the platform). This router —
 // the only place trust is decided — picks the lane:
 //
-//   direct      → Verity's inbox, no card     (a trusted identity, unedited by others)
-//   quarantine  → intake → owner's card → Verity
+//   direct      → straight to the agent, no card   (a trusted identity, unedited by others)
+//   quarantine  → intake → admin's card → agent
 //
 // Adapters never pick a lane or write an envelope's status; they call `ingest`.
 import type { Config } from "./config";

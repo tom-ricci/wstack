@@ -1,21 +1,38 @@
-// Configuration and state locations. Both live outside the repo.
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+// airlock's configuration: one JSON file the chart writes (the ConfigMap airlock), read once at
+// start. Secrets are never in it: the GitHub token and the program token come in the environment.
+import { readFileSync } from "node:fs";
 
-export function configPath(): string {
-  const base = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-  return join(base, "airlock", "config.json");
-}
-
-export function stateDir(): string {
-  const base = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
-  const dir = join(base, "airlock");
-  mkdirSync(dir, { recursive: true });
-  return dir;
+/** The file as the chart writes it (chart/templates/airlock.yaml). */
+export interface ConfigFile {
+  /** The agent approved work goes to (its id in the office). */
+  agent: string;
+  /** How people call that agent; used in the intake's words and on cards. */
+  agentName?: string;
+  /** Where airlock keeps its database. */
+  dataDir: string;
+  /** The intake service, e.g. http://airlock-intake.office.svc:8767 */
+  intake: string;
+  /** Discord user ids of the office's admins: the only people who can decide on a card. */
+  admins: string[];
+  github: {
+    /** The account airlock reads notifications for (the token's own account). */
+    login: string;
+    /** GitHub user ids (numbers) whose own activity goes straight to the agent, with no card. */
+    owners?: number[];
+    /** Repositories airlock listens to ("owner/*" globs). Default: the account's own. */
+    repos?: string[];
+    /** Notification reasons airlock turns into events. */
+    reasons?: string[];
+  };
 }
 
 export interface Config {
+  agent: string;
+  agentName: string;
+  dataDir: string;
+  intakeUrl: string;
+  botLogin: string;
+  /** The GitHub account's numeric id, looked up from the token at start (0 until then). */
   botUserId: number;
   repoAllowlist: string[];
   reasons: Set<string>;
@@ -23,29 +40,44 @@ export interface Config {
   ownerDiscordIds: Set<string>;
 }
 
+export const DEFAULT_REASONS = [
+  "mention", "team_mention", "review_requested", "assign", "author", "comment",
+  "subscribed", "state_change", "security_alert", "ci_activity",
+];
+
 // Shell-style glob ("owner/*") → anchored RegExp. Only * and ? are special.
 function globToRegExp(glob: string): RegExp {
   const escaped = glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, ".");
   return new RegExp(`^${escaped}$`);
 }
 
-export function repoAllowed(cfg: Config, fullName: string): boolean {
+export function repoAllowed(cfg: Pick<Config, "repoAllowlist">, fullName: string): boolean {
   return cfg.repoAllowlist.some((pat) => globToRegExp(pat).test(fullName));
 }
 
-export function loadConfig(): Config {
-  const p = configPath();
-  if (!existsSync(p)) {
-    throw new Error(`airlock: missing config ${p} (see config.example.json)`);
-  }
-  const raw = JSON.parse(readFileSync(p, "utf8"));
-  const gh = raw.github;
-  const owners = raw.owners ?? {};
+export function parseConfig(raw: ConfigFile): Config {
+  const problems: string[] = [];
+  if (!raw.agent) problems.push("agent is not set");
+  if (!raw.dataDir) problems.push("dataDir is not set");
+  if (!raw.intake) problems.push("intake is not set");
+  if (!raw.github?.login) problems.push("github.login is not set");
+  if (!raw.admins?.length) problems.push("no admins: nobody could decide on a card");
+  if (problems.length) throw new Error(`airlock: ${problems.join("; ")}`);
+  const repos = raw.github.repos?.length ? raw.github.repos : [`${raw.github.login}/*`];
   return {
-    botUserId: Number(gh.bot_user_id),
-    repoAllowlist: [...gh.repo_allowlist],
-    reasons: new Set<string>(gh.reasons ?? ["mention"]),
-    ownerGithubIds: new Set<number>((owners.github_user_ids ?? []).map(Number)),
-    ownerDiscordIds: new Set<string>((owners.discord_user_ids ?? []).map(String)),
+    agent: raw.agent,
+    agentName: raw.agentName || raw.agent,
+    dataDir: raw.dataDir,
+    intakeUrl: raw.intake,
+    botLogin: raw.github.login,
+    botUserId: 0,
+    repoAllowlist: [...repos],
+    reasons: new Set(raw.github.reasons?.length ? raw.github.reasons : DEFAULT_REASONS),
+    ownerGithubIds: new Set((raw.github.owners ?? []).map(Number)),
+    ownerDiscordIds: new Set(raw.admins.map(String)),
   };
+}
+
+export function loadConfig(path: string): Config {
+  return parseConfig(JSON.parse(readFileSync(path, "utf8")) as ConfigFile);
 }

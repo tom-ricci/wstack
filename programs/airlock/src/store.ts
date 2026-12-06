@@ -1,7 +1,6 @@
-// SQLite store for envelopes and adapter state.
+// SQLite store: envelopes, proposals, asks, approval records and adapter state. It lives on
+// airlock's own volume; nothing else mounts it.
 import { Database } from "bun:sqlite";
-import { join } from "node:path";
-import { stateDir } from "./config";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS envelopes (
@@ -31,23 +30,26 @@ CREATE TABLE IF NOT EXISTS approvals (
   prompt_edited       INTEGER NOT NULL DEFAULT 0,
   decided_by_platform TEXT NOT NULL,
   decided_by_id       TEXT NOT NULL,
-  interaction_id      TEXT NOT NULL,
+  ask_id              TEXT NOT NULL,          -- the office bot's ask the decision came from
   decided_at          TEXT NOT NULL,
   record_hash         TEXT NOT NULL,
-  status              TEXT NOT NULL           -- queued | delivered | closed (deny)
+  status              TEXT NOT NULL,          -- queued | sent | closed (deny)
+  sent_at             TEXT                    -- when the post office took it for the agent
+);
+-- one card per proposal: the office bot's ask, and the hash it was asked for
+CREATE TABLE IF NOT EXISTS asks (
+  proposal_id TEXT PRIMARY KEY REFERENCES proposals(id),
+  ask_id      TEXT NOT NULL UNIQUE,
+  hash        TEXT NOT NULL,
+  asked_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS chat_messages (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel_id  TEXT NOT NULL,
+  admin_id    TEXT NOT NULL,
   role        TEXT NOT NULL,   -- owner | intake
   content     TEXT NOT NULL,
-  message_id  TEXT,            -- Discord message id, when known
+  dm_id       TEXT,            -- the relayed DM's id, when known
   created_at  TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS results (
-  approval_id TEXT PRIMARY KEY REFERENCES approvals(id),
-  finished_at TEXT NOT NULL,
-  note        TEXT NOT NULL    -- what the executor did, e.g. a PR link
 );
 CREATE TABLE IF NOT EXISTS kv (
   key   TEXT PRIMARY KEY,
@@ -80,12 +82,10 @@ export const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "
 export class Store {
   readonly db: Database;
 
-  constructor(path: string = join(stateDir(), "airlock.db")) {
+  constructor(path: string) {
     this.db = new Database(path, { create: true });
-    // The long-running bot and one-shot CLI commands share this file.
-    // WAL lets readers and a writer coexist; the busy timeout stays well under
-    // Discord's 3-second window for answering an interaction.
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 1000;");
+    // The running program and one-shot CLI commands (kubectl exec) share this file.
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;");
     this.db.exec(SCHEMA);
   }
 
@@ -101,49 +101,11 @@ export class Store {
       .run(key, value);
   }
 
-  // --- single-instance lease ---------------------------------------------
-  /**
-   * Take or renew a named lease. Succeeds if nobody holds it, it's ours, or the
-   * holder hasn't renewed within `ttlMs`. Works across containers sharing this
-   * database file (PIDs don't, which is why this isn't a PID file).
-   */
-  acquireLease(name: string, holder: string, ttlMs: number): boolean {
-    return this.db.transaction(() => {
-      const key = `lease:${name}`;
-      const cur = this.get(key);
-      const nowMs = Date.now();
-      if (cur) {
-        const { holder: h, at } = JSON.parse(cur) as { holder: string; at: number };
-        if (h !== holder && nowMs - at < ttlMs) return false;
-      }
-      this.set(key, JSON.stringify({ holder, at: nowMs }));
-      return true;
-    }).immediate();
-  }
-
-  /** Release a lease we hold (clean shutdown), so the next instance can start at once. */
-  releaseLease(name: string, holder: string): void {
-    const key = `lease:${name}`;
-    const cur = this.get(key);
-    if (cur && (JSON.parse(cur) as { holder: string }).holder === holder) {
-      this.db.query("DELETE FROM kv WHERE key = ?").run(key);
-    }
-  }
-
   // --- intake chat history -------------------------------------------------
-  addChatMessage(channelId: string, role: "owner" | "intake", content: string, messageId?: string): void {
+  addChatMessage(adminId: string, role: "owner" | "intake", content: string, dmId?: string): void {
     this.db
-      .query("INSERT INTO chat_messages(channel_id, role, content, message_id, created_at) VALUES(?, ?, ?, ?, ?)")
-      .run(channelId, role, content, messageId ?? null, now());
-  }
-
-  /** The last `n` messages of a channel, oldest first. */
-  recentChat(channelId: string, n: number): { role: string; content: string; created_at: string }[] {
-    return this.db
-      .query<{ role: string; content: string; created_at: string }, [string, number]>(
-        "SELECT role, content, created_at FROM (SELECT * FROM chat_messages WHERE channel_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id",
-      )
-      .all(channelId, n);
+      .query("INSERT INTO chat_messages(admin_id, role, content, dm_id, created_at) VALUES(?, ?, ?, ?, ?)")
+      .run(adminId, role, content, dmId ?? null, now());
   }
 
   // --- envelopes ---------------------------------------------------------
@@ -170,14 +132,14 @@ export class Store {
     return row ? toEnvelope(row) : null;
   }
 
-  /** Trusted events waiting for Verity (owner activity), oldest first. */
+  /** Trusted events (an owner's own activity) not yet sent to the agent, oldest first. */
   inbox(): Envelope[] {
     return this.envelopes("trusted");
   }
 
-  /** Mark one inbox item handled, exactly once. */
-  ackInbox(id: string): boolean {
-    return this.db.query("UPDATE envelopes SET status = 'acked' WHERE id = ? AND status = 'trusted'").run(id).changes === 1;
+  /** A trusted event was handed to the post office for the agent. */
+  markInboxSent(id: string): boolean {
+    return this.db.query("UPDATE envelopes SET status = 'sent' WHERE id = ? AND status = 'trusted'").run(id).changes === 1;
   }
 
   setEnvelopeStatus(id: string, status: string): void {
@@ -203,8 +165,33 @@ export class Store {
     return this.db.query<ProposalRow, [string]>("SELECT * FROM proposals WHERE id = ?").get(id);
   }
 
+  // --- asks (the office bot's cards) --------------------------------------
+  /** Pending proposals that have no card yet. */
+  unasked(): ProposalRow[] {
+    return this.db
+      .query<ProposalRow, []>(
+        "SELECT p.* FROM proposals p LEFT JOIN asks k ON k.proposal_id = p.id WHERE p.status = 'pending' AND k.ask_id IS NULL ORDER BY p.created_at",
+      )
+      .all();
+  }
+
+  addAsk(proposalId: string, askId: string, hash: string): void {
+    this.db
+      .query("INSERT OR IGNORE INTO asks(proposal_id, ask_id, hash, asked_at) VALUES(?, ?, ?, ?)")
+      .run(proposalId, askId, hash, now());
+  }
+
+  /** Cards still waiting for a decision. */
+  openAsks(): AskRow[] {
+    return this.db
+      .query<AskRow, []>(
+        "SELECT k.* FROM asks k JOIN proposals p ON p.id = k.proposal_id WHERE p.status = 'pending' ORDER BY k.asked_at",
+      )
+      .all();
+  }
+
   // --- approval records (read side; writes live in approval.ts) ------------
-  /** What the executor may consume: approved records not yet delivered. */
+  /** Approved work not yet handed to the post office for the agent. */
   approvedQueue(): ApprovalRow[] {
     return this.db
       .query<ApprovalRow, []>("SELECT * FROM approvals WHERE decision = 'approve' AND status = 'queued' ORDER BY decided_at")
@@ -215,19 +202,16 @@ export class Store {
     return this.db.query<ApprovalRow, []>("SELECT * FROM approvals ORDER BY decided_at").all();
   }
 
-  /** Executor reports a delivered item as finished, with a short note (e.g. a link). */
-  finishApproved(id: string, note: string): boolean {
-    return this.db.transaction(() => {
-      const res = this.db
-        .query("UPDATE approvals SET status = 'completed' WHERE id = ? AND decision = 'approve' AND status = 'delivered'")
-        .run(id);
-      if (res.changes !== 1) return false;
-      this.db.query("INSERT INTO results(approval_id, finished_at, note) VALUES(?, ?, ?)").run(id, now(), note);
-      return true;
-    })();
+  /** The post office took an approved item for the agent. */
+  markSent(id: string): boolean {
+    return (
+      this.db
+        .query("UPDATE approvals SET status = 'sent', sent_at = ? WHERE id = ? AND decision = 'approve' AND status = 'queued'")
+        .run(now(), id).changes === 1
+    );
   }
 
-  /** Recent proposals with their decision and result, newest first — for the intake's status block. */
+  /** Recent proposals with their decision, newest first — for the intake's status block. */
   recentActivity(n: number): {
     id: string;
     created_at: string;
@@ -235,27 +219,24 @@ export class Store {
     payload: string;
     decided_at: string | null;
     approval_status: string | null;
-    note: string | null;
+    sent_at: string | null;
   }[] {
     return this.db
       .query<any, [number]>(
-        `SELECT p.id, p.created_at, p.status, p.payload, a.decided_at, a.status AS approval_status, r.note
+        `SELECT p.id, p.created_at, p.status, p.payload, a.decided_at, a.status AS approval_status, a.sent_at
            FROM proposals p
            LEFT JOIN approvals a ON a.proposal_id = p.id
-           LEFT JOIN results r ON r.approval_id = a.id
           ORDER BY p.created_at DESC LIMIT ?`,
       )
       .all(n);
   }
+}
 
-  /** Executor takes an approved item: marks it delivered exactly once. */
-  takeApproved(id: string): ApprovalRow | null {
-    const res = this.db
-      .query("UPDATE approvals SET status = 'delivered' WHERE id = ? AND decision = 'approve' AND status = 'queued'")
-      .run(id);
-    if (res.changes !== 1) return null;
-    return this.db.query<ApprovalRow, [string]>("SELECT * FROM approvals WHERE id = ?").get(id);
-  }
+export interface AskRow {
+  proposal_id: string;
+  ask_id: string;
+  hash: string;
+  asked_at: string;
 }
 
 export interface ApprovalRow {
@@ -268,10 +249,11 @@ export interface ApprovalRow {
   prompt_edited: number;
   decided_by_platform: string;
   decided_by_id: string;
-  interaction_id: string;
+  ask_id: string;
   decided_at: string;
   record_hash: string;
   status: string;
+  sent_at: string | null;
 }
 
 export interface ProposalRow {
