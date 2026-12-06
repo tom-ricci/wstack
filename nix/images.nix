@@ -16,6 +16,7 @@
   - program: a program (programs/), with bun and wstack and nothing else.
   - proxy: the egress proxy (chart/templates/egress.yaml): tinyproxy, and nothing else; its config
     comes from the chart.
+  - backup: the backup program (programs/backup), with restic and ssh (for sftp repositories).
 
   The services run as root, as the old Dockerfile did: the chart drops every capability and
   forbids privilege escalation.
@@ -63,6 +64,7 @@
   ffmpeg-headless,
   poppler-utils,
   tinyproxy,
+  restic,
 }:
 let
   home = "/home/agent";
@@ -321,6 +323,22 @@ let
       "/config/tinyproxy.conf"
     ];
   };
+
+  # the backup program, as `wstack-backup` on the PATH (kubectl exec deploy/backup -- wstack-backup ...)
+  backupCommand = writeShellScript "wstack-backup" ''
+    exec ${bun}/bin/bun /opt/wstack/programs/backup/backup.ts "$@"
+  '';
+  backup = service {
+    name = "wstack-backup";
+    cmd = "/opt/wstack/programs/backup/backup.ts";
+    packages = [
+      restic
+      openssh
+    ];
+    extraCommands = ''
+      ln -s ${backupCommand} usr/local/bin/wstack-backup
+    '';
+  };
 in
 {
   inherit
@@ -330,6 +348,7 @@ in
     convert
     program
     proxy
+    backup
     ;
   agent = mkAgentImage { };
 }

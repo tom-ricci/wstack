@@ -16,6 +16,8 @@ $(nix build --print-out-paths .#manager-image) | docker load    # wstack-manager
   `nix shell` whatever it lacks.
 - **manager**: the manager, with Claude Code for the router's `claude -p` and nothing an agent
   needs.
+- **backup**: the backup program (`programs/backup`), with restic and ssh, and
+  `wstack-backup` on the PATH.
 
 More tools baked into the agent image:
 

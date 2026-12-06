@@ -40,6 +40,7 @@
           convert-image = b.images.convert;
           program-image = b.images.program;
           proxy-image = b.images.proxy;
+          backup-image = b.images.backup;
           default = b.wstack;
         }
       );
