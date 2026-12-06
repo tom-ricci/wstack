@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { Switchboard } from '@wstack/post-office/core.ts'
+import { Core } from '@wstack/post-office/core.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { channelTag, SessionHost, type Session, type UserMessage } from './session-host.ts'
 import { Store } from '@wstack/common/store.ts'
@@ -146,7 +146,7 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
     const s = fakeSession(host)
     const config = testConfig({ admins: ['admin1'], channels: ['general'], features: {} })
     const order: string[] = []
-    const core = new Switchboard({
+    const core = new Core({
       config, store, transport: new FakeTransport(server, server.users.get('agentA')!), now,
       emit: n => {
         order.push(`deliver ${n.content.split('\n').pop()}`)

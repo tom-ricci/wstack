@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { Switchboard } from './core.ts'
+import type { Core } from './core.ts'
 import { testConfig } from '@wstack/common/fake.ts'
 import { callTool, instructions, toolList } from './tools.ts'
 
@@ -22,7 +22,7 @@ test('the instructions, with everything on and with no router or forum', () => {
 test('each tool call reaches the harness with these arguments, and answers with what it says', async () => {
   const calls: unknown[] = []
   // a harness that only writes down what it is asked
-  const core = new Proxy({}, { get: (_, method) => (...args: unknown[]) => (calls.push([method, args]), `${String(method)} done`) }) as unknown as Switchboard
+  const core = new Proxy({}, { get: (_, method) => (...args: unknown[]) => (calls.push([method, args]), `${String(method)} done`) }) as unknown as Core
   const asked: [string, Record<string, unknown>?][] = [
     ['reply', { chat_id: 'c1', text: 'hello', reply_to: 'm1', files: ['/tmp/a.txt'] }],
     ['reply', { chat_id: 'c1', text: 'hello' }],
@@ -50,6 +50,6 @@ test('each tool call reaches the harness with these arguments, and answers with 
   expect(answers).toMatchSnapshot()
 
   // a harness that fails says so, as an error
-  const failing = new Proxy({}, { get: () => () => { throw new Error('the platform is down') } }) as unknown as Switchboard
+  const failing = new Proxy({}, { get: () => () => { throw new Error('the platform is down') } }) as unknown as Core
   expect(await callTool(failing, 'reply', { chat_id: 'c1', text: 'x' })).toEqual({ content: [{ type: 'text', text: 'reply failed: the platform is down' }], isError: true })
 })

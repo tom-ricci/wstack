@@ -1,4 +1,4 @@
-# The switchboard chart
+# The wstack chart
 
 Runs a team: the manager, one StatefulSet per agent with a volume for its home, and the rules
 that keep each of them to its own business. The values are the team file
@@ -10,13 +10,13 @@ kubectl create namespace workshop
 # manager's admin secret, without which nobody can order a stop or restart:
 kubectl -n workshop create secret generic agent-ada --from-literal=DISCORD_BOT_TOKEN=...
 kubectl -n workshop create secret generic claude-login --from-literal=CLAUDE_CODE_OAUTH_TOKEN=...
-kubectl -n workshop create secret generic manager-admin --from-literal=SWITCHBOARD_ADMIN_SECRET=...
+kubectl -n workshop create secret generic manager-admin --from-literal=WSTACK_ADMIN_SECRET=...
 
 helm install workshop . -n workshop -f team.json
 ```
 
 **The post office**: the manager holds every agent's Discord
-connection, record and delivery rules (`src/postoffice.ts`), so only the manager's pod reads the
+connection, record and delivery rules (`parts/post-office/postoffice.ts`), so only the manager's pod reads the
 bot tokens. Each agent signs in to it with a link token of its own, which the chart makes (the
 Secret `links`, one key per agent) and keeps across upgrades. The manager keeps the records on a
 volume of its own (`manager-data`, `managerStorage`), which uninstalling leaves in place. The

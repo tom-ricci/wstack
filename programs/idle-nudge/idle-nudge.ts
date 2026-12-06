@@ -8,8 +8,8 @@
  * and goes back to --idle as soon as it is seen working, so an agent with nothing to do is not
  * pinged at a fixed rate.
  *
- * One program for the whole team, in the post office: with SWITCHBOARD_POST_OFFICE and
- * SWITCHBOARD_PROGRAM_TOKEN, it asks GET /agents what each session is doing, and sends with
+ * One program for the whole team, in the post office: with WSTACK_POST_OFFICE and
+ * WSTACK_PROGRAM_TOKEN, it asks GET /agents what each session is doing, and sends with
  * POST /say, as the program its token names. Every agent there is nudged (or those named with
  * --agent); --idle-for ID=MIN gives one agent its own idle time.
  *
@@ -59,10 +59,10 @@ async function main(): Promise<void> {
   const dryRun = args.includes('--dry-run')
   const log = (line: string) => console.error(`idle-nudge: ${line}`)
 
-  const office = process.env.SWITCHBOARD_POST_OFFICE
-  const token = process.env.SWITCHBOARD_PROGRAM_TOKEN
+  const office = process.env.WSTACK_POST_OFFICE
+  const token = process.env.WSTACK_PROGRAM_TOKEN
   if (!office || !token) {
-    log('SWITCHBOARD_POST_OFFICE and SWITCHBOARD_PROGRAM_TOKEN are needed')
+    log('WSTACK_POST_OFFICE and WSTACK_PROGRAM_TOKEN are needed')
     process.exit(1)
   }
   const states = new Map<string, NudgeState>()

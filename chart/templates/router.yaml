@@ -1,5 +1,5 @@
 {{- $ns := .Release.Namespace -}}
-# the router service (src/decide.ts): the one part of switchboard that holds the Claude login. The
+# the router service (parts/router/decide.ts): the one part of wstack that holds the Claude login. The
 # manager asks it which agents a message is for; it keeps nothing and answers nothing else
 apiVersion: v1
 kind: ConfigMap
@@ -15,16 +15,16 @@ metadata:
   name: router
   namespace: {{ $ns }}
   labels:
-    {{- include "switchboard.labels" (dict "role" "router") | nindent 4 }}
+    {{- include "wstack.labels" (dict "role" "router") | nindent 4 }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      {{- include "switchboard.labels" (dict "role" "router") | nindent 6 }}
+      {{- include "wstack.labels" (dict "role" "router") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "switchboard.labels" (dict "role" "router") | nindent 8 }}
+        {{- include "wstack.labels" (dict "role" "router") | nindent 8 }}
       annotations:
         checksum/config: {{ (.Values.router | default dict).model | default "sonnet" | sha256sum }}
     spec:
@@ -33,9 +33,9 @@ spec:
         - name: router
           image: {{ .Values.routerImage | quote }}
           imagePullPolicy: IfNotPresent
-          command: [bun, /opt/switchboard/src/decide.ts]
+          command: [bun, /opt/wstack/parts/router/decide.ts]
           env:
-            - name: SWITCHBOARD_DECIDE_CONFIG
+            - name: WSTACK_DECIDE_CONFIG
               value: /config/decide.json
             - name: IS_SANDBOX
               value: "1"
@@ -64,7 +64,7 @@ metadata:
   namespace: {{ $ns }}
 spec:
   selector:
-    {{- include "switchboard.labels" (dict "role" "router") | nindent 4 }}
+    {{- include "wstack.labels" (dict "role" "router") | nindent 4 }}
   ports:
     - port: 8766
 ---
@@ -77,12 +77,12 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      switchboard/role: router
+      wstack/role: router
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
             matchLabels:
-              switchboard/role: manager
+              wstack/role: manager
       ports:
         - port: 8766

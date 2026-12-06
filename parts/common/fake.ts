@@ -17,7 +17,7 @@ import { idAfter } from './store.ts'
  */
 export function testConfig(over: Omit<Partial<Config>, 'timing' | 'features'> & { timing?: Partial<Timing>; features?: Partial<Features> } = {}): Config {
   return {
-    token: 'x', stateDir: '/tmp/switchboard-test', admins: [], members: [], memberRoles: [], agents: [], servers: [], channels: [],
+    token: 'x', stateDir: '/tmp/wstack-test', admins: [], members: [], memberRoles: [], agents: [], servers: [], channels: [],
     reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
     ...over,
     timing: { ...DEFAULT_TIMING, ...over.timing },

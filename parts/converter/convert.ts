@@ -14,7 +14,7 @@
  * once the file is done. Every file is checked here for kind and size again, and given 20 seconds
  * (a voice memo 45), and all of a message's files 90.
  *
- *   SWITCHBOARD_CONVERT_CONFIG=/path/convert.json bun src/convert.ts
+ *   WSTACK_CONVERT_CONFIG=/path/convert.json bun src/convert.ts
  */
 
 import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'fs'
@@ -156,9 +156,9 @@ export async function convert(config: ConvertConfig, files: FileIn[], now = Date
 }
 
 if (import.meta.main) {
-  const path = process.env.SWITCHBOARD_CONVERT_CONFIG
+  const path = process.env.WSTACK_CONVERT_CONFIG
   if (!path) {
-    console.error('SWITCHBOARD_CONVERT_CONFIG is not set')
+    console.error('WSTACK_CONVERT_CONFIG is not set')
     process.exit(1)
   }
   const config = JSON.parse(readFileSync(path, 'utf8')) as ConvertConfig
@@ -176,7 +176,7 @@ if (import.meta.main) {
         return Response.json({ error: String(e) }, { status: 400 })
       }
     }
-    return new Response('switchboard converter', { status: url.pathname === '/' ? 200 : 404 })
+    return new Response('wstack converter', { status: url.pathname === '/' ? 200 : 404 })
   }
   // ten files of 25 MB, base64
   const maxRequestBodySize = 400 * 1024 * 1024
@@ -187,5 +187,5 @@ if (import.meta.main) {
   } else {
     Bun.serve({ port: config.port ?? 8767, hostname: '127.0.0.1', maxRequestBodySize, fetch: handler })
   }
-  console.error(`switchboard converter: listening on ${config.socket ?? `127.0.0.1:${config.port ?? 8767}`}${config.whisperModel ? ', transcribing voice memos' : ''}`)
+  console.error(`wstack converter: listening on ${config.socket ?? `127.0.0.1:${config.port ?? 8767}`}${config.whisperModel ? ', transcribing voice memos' : ''}`)
 }

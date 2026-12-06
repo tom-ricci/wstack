@@ -9,7 +9,7 @@
 00:10 m2 Sam in #general: @Ada wait, keep the old API
 00:10 Ada's turn is interrupted (Escape) to make room for a follow-up
 00:10 → Ada is handed:
-    <channel source="discord" chat_id="general" message_id="m2" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:10.000Z" server="Workshop" mentions="you" interrupted="by switchboard, to hand you this follow-up">
+    <channel source="discord" chat_id="general" message_id="m2" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:10.000Z" server="Workshop" mentions="you" interrupted="by wstack, to hand you this follow-up">
     [Earlier in #general]
     09:00 Sam (admin) → you: @Ada refactor the parser
     

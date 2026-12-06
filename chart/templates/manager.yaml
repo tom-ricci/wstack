@@ -16,15 +16,15 @@
 -}}
 {{- $convert := (.Values.convert | default dict).enabled -}}
 {{- if $convert }}{{ $_ := set $config "convert" "/run/convert/convert.sock" }}{{ end -}}
-{{- $desks := list -}}
+{{- $mailboxes := list -}}
 {{- range .Values.agents -}}
-{{- $desks = append $desks (dict "id" .id "config" (printf "/config/desk-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
+{{- $mailboxes = append $mailboxes (dict "id" .id "config" (printf "/config/mailbox-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
 {{- end -}}
 {{- $programs := list -}}
 {{- $p := .Values.programs | default dict -}}
 {{- if gt (len (.Values.agents | default list)) 0 }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
 {{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
-{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "desks" $desks "programs" $programs) -}}
+{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "mailboxes" $mailboxes "programs" $programs) -}}
 {{- $door := (.Values.frontDoor | default dict).enabled -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
 {{- if $bot -}}
@@ -43,7 +43,7 @@
   "keysFile" "/secrets/front-door/keys.json"
   "webhookFile" "/secrets/front-door/webhook"
   "guild" (.Values.frontDoor.guild | default "")
-  "client" "/opt/switchboard/dist/sb.mjs") -}}
+  "client" "/opt/wstack/dist/sb.mjs") -}}
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap
@@ -58,8 +58,8 @@ data:
   convert.json: {{ dict "socket" "/run/convert/convert.sock" "whisperModel" "/opt/whisper/model.bin" | toPrettyJson | quote }}
   {{- end }}
   {{- range .Values.agents }}
-  # the agent's desk in the post office: its harness config, as the agent would have had it
-  desk-{{ .id }}.json: {{ include "switchboard.harness" (dict "root" $ "agent" .) | fromJson | toPrettyJson | quote }}
+  # the agent's mailbox in the post office: its harness config, as the agent would have had it
+  mailbox-{{ .id }}.json: {{ include "wstack.harness" (dict "root" $ "agent" .) | fromJson | toPrettyJson | quote }}
   {{- end }}
 ---
 apiVersion: v1
@@ -112,16 +112,16 @@ metadata:
   name: manager
   namespace: {{ $ns }}
   labels:
-    {{- include "switchboard.labels" (dict "role" "manager") | nindent 4 }}
+    {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      {{- include "switchboard.labels" (dict "role" "manager") | nindent 6 }}
+      {{- include "wstack.labels" (dict "role" "manager") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "switchboard.labels" (dict "role" "manager") | nindent 8 }}
+        {{- include "wstack.labels" (dict "role" "manager") | nindent 8 }}
       annotations:
         # a changed config restarts the manager
         checksum/config: {{ toPrettyJson $config | sha256sum }}
@@ -131,13 +131,13 @@ spec:
         - name: manager
           image: {{ .Values.managerImage | quote }}
           imagePullPolicy: IfNotPresent
-          command: [bun, /opt/switchboard/src/manager.ts]
+          command: [bun, /opt/wstack/parts/post-office/manager.ts]
           env:
-            - name: SWITCHBOARD_MANAGER_CONFIG
+            - name: WSTACK_MANAGER_CONFIG
               value: /config/manager.json
             - name: IS_SANDBOX
               value: "1"
-          # manager-admin holds SWITCHBOARD_ADMIN_SECRET, without which nobody can order a stop or restart.
+          # manager-admin holds WSTACK_ADMIN_SECRET, without which nobody can order a stop or restart.
           # the manager holds no model login: the router service does (router.yaml)
           envFrom:
             - secretRef:
@@ -156,11 +156,11 @@ spec:
             - name: secrets
               mountPath: /secrets
               readOnly: true
-            # the desks' records
+            # the mailboxes' records
             - name: data
               mountPath: /data
             # the admin socket, for deploys: kubectl exec deploy/manager -- bun
-            # /opt/switchboard/src/prepare.ts --socket /run/admin/admin.sock prepare --all
+            # /opt/wstack/parts/post-office/prepare.ts --socket /run/admin/admin.sock prepare --all
             - name: admin
               mountPath: /run/admin
             {{- if $convert }}
@@ -176,11 +176,11 @@ spec:
         # the converter: previews of the files people send (voice memos, documents, pdfs, videos),
         # made on this pod's own cpu, over a socket only the manager shares
         - name: convert
-          image: {{ .Values.convert.image | default "switchboard-convert:latest" | quote }}
+          image: {{ .Values.convert.image | default "wstack-convert:latest" | quote }}
           imagePullPolicy: IfNotPresent
-          command: [bun, /opt/switchboard/src/convert.ts]
+          command: [bun, /opt/wstack/parts/converter/convert.ts]
           env:
-            - name: SWITCHBOARD_CONVERT_CONFIG
+            - name: WSTACK_CONVERT_CONFIG
               value: /config/convert.json
           securityContext:
             allowPrivilegeEscalation: false
@@ -261,7 +261,7 @@ metadata:
   namespace: {{ $ns }}
 spec:
   selector:
-    {{- include "switchboard.labels" (dict "role" "manager") | nindent 4 }}
+    {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
   ports:
     - port: 8765
 ---
@@ -289,7 +289,7 @@ metadata:
   namespace: {{ $ns }}
 spec:
   selector:
-    {{- include "switchboard.labels" (dict "role" "manager") | nindent 4 }}
+    {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
   ports:
     - port: 8780
 {{- end }}

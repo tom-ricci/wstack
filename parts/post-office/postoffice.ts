@@ -2,14 +2,14 @@
  * The post office: every agent's Discord connection, record and delivery rules, in one process
  * (the manager's), with each agent's session reached over its link (link.ts).
  *
- * Each agent has a desk here: the harness (core.ts) exactly as it runs inside an agent's own
+ * Each agent has a mailbox here: the harness (core.ts) exactly as it runs inside an agent's own
  * container, with that agent's bot, record and config. What it hands to the session goes over the
  * link instead of into a local session, and the agent's tools come back over the link as calls. So
  * the rules for what reaches whom are unchanged; only where they run has moved. The agent's
  * process keeps the session and everything about it (handoffs, Remote Control, permission prompts,
  * its timers), and holds no Discord token.
  *
- * While an agent's link is down, its desk is parked: messages wait in the record with the parked
+ * While an agent's link is down, its mailbox is parked: messages wait in the record with the parked
  * reaction, and the bot says it is restarting. Anything handed over just before the link dropped
  * is kept until the agent acknowledges it, and sent again when it comes back.
  */
@@ -19,7 +19,7 @@ import { mkdirSync } from 'fs'
 import { join } from 'path'
 import { pollHandovers, routing, type ManagerService, type Orders } from './agent.ts'
 import type { Config } from '@wstack/common/config.ts'
-import { Switchboard } from './core.ts'
+import { Core } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from '@wstack/common/link.ts'
 import { Senders } from './senders.ts'
 import { stopGate } from '@wstack/common/stopgate.ts'
@@ -30,7 +30,7 @@ import type { Notification, PermissionRequest, SessionState, Transport, Upload }
 /** What the post office hands to an agent's session. */
 export type Delivery = { notification: Notification } | { say: { from: string; text: string } }
 
-export type DeskSpec = {
+export type MailboxSpec = {
   /** The agent's short id (the one its link token signs in as). */
   id: string
   /** Its harness config, with its bot token. stateDir is set by the post office. */
@@ -40,12 +40,12 @@ export type DeskSpec = {
 }
 
 export type PostOfficeOptions = {
-  desks: DeskSpec[]
-  /** Where each desk keeps its record and outbox: <dir>/<id>. */
+  mailboxes: MailboxSpec[]
+  /** Where each mailbox keeps its record and outbox: <dir>/<id>. */
   dir: string
   /** The agent's Discord connection; a fake in tests. */
   transportFor: (config: Config) => Transport
-  /** How long a link may be down before the desk parks (a reconnect is usually quicker). */
+  /** How long a link may be down before the mailbox parks (a reconnect is usually quicker). */
   awayAfterMs?: number
   /**
    * Programs that may send an agent a message (a watcher, the idle nudge, a schedule), each with
@@ -58,13 +58,13 @@ export type PostOfficeOptions = {
    */
   answer?: (askId: string, author: string, text: string) => string
   /**
-   * The manager this post office runs in: the desks ask its router and its supervisor by calling
-   * it. Without it, a desk asks the manager its config names (`router`) over HTTP, as a harness in
+   * The manager this post office runs in: the mailboxes ask its router and its supervisor by calling
+   * it. Without it, a mailbox asks the manager its config names (`router`) over HTTP, as a harness in
    * an agent's own container does.
    */
   manager?: ManagerService
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
-  onLongAway?: (desk: Desk, downForMs: number) => void
+  onLongAway?: (mailbox: Mailbox, downForMs: number) => void
   longAwayMs?: number
   log?: (line: string) => void
 }
@@ -91,9 +91,9 @@ export class SqliteOutbox implements Outbox {
 export const LOCAL_NOTE =
   '\n\nA <channel source="local"> message comes from a program on your own machine (a watcher or start script), not from Discord: act on it as its text says; it needs no outcome on Discord.'
 
-export class Desk {
+export class Mailbox {
   readonly store: Store
-  readonly core: Switchboard
+  readonly core: Core
   readonly link: AgentLink
   readonly transport: Transport
   private awayTimer: ReturnType<typeof setTimeout> | null = null
@@ -103,7 +103,7 @@ export class Desk {
   private ticker: ReturnType<typeof setInterval> | null = null
   private handovers: ReturnType<typeof setInterval> | null = null
   private started = false
-  /** The agent has signed in since this desk opened, so the desk knows what its session is doing. */
+  /** The agent has signed in since this mailbox opened, so the mailbox knows what its session is doing. */
   private signedIn = false
   /** The link has been down longer than a reconnect takes. */
   private away = false
@@ -127,7 +127,7 @@ export class Desk {
     const link = this.link
     this.manager = manager ?? null
     const startAfresh = (reason: string) => void link.call('start-afresh', { reason }).catch(e => log(`start afresh: ${e}`))
-    this.core = new Switchboard({
+    this.core = new Core({
       config,
       store: this.store,
       transport,
@@ -173,10 +173,10 @@ export class Desk {
     link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))
     link.handle('stop-gate', ({ alreadyBlocked }: { alreadyBlocked: boolean }) => stopGate(store, Date.now(), alreadyBlocked) ?? {})
     link.handle('fresh-start', ({ marker }: { marker: string }) => core.announceFreshStart(marker))
-    // the agent has handed off and parked for a deploy: the manager hears it from the desk, which knows who is speaking
+    // the agent has handed off and parked for a deploy: the manager hears it from the mailbox, which knows who is speaking
     link.handle('ready', ({ id, written }: { id: string; written: boolean }) => this.manager?.ready({ agent: this.transport.me().id, id, written }))
     // the session's state, whole: as an event whenever it changes, and as a call when the agent
-    // parks, so that it knows the desk has heard before it ends its session
+    // parks, so that it knows the mailbox has heard before it ends its session
     link.on('session', (state: SessionState) => this.heard(state))
     link.handle('session', (state: SessionState) => this.heard(state))
   }
@@ -223,7 +223,7 @@ export class Desk {
    * Why nothing is handed to this agent's session just now, or null: worked out from what is so,
    * never set. The agent said it is parked for a deploy (and it says so again each time it signs
    * in, so a link that drops or a post office that restarts does not forget it); it has not signed
-   * in yet since this desk opened; or its link has been down longer than a reconnect takes.
+   * in yet since this mailbox opened; or its link has been down longer than a reconnect takes.
    */
   hold(): string | null {
     if (this.parked) return 'Parked for a deploy: back soon'
@@ -256,7 +256,7 @@ export class Desk {
     }, this.longAwayMs)
   }
 
-  /** What the manager's bot shows of this desk. */
+  /** What the manager's bot shows of this mailbox. */
   state(): { linked: boolean; parked: boolean; open: number; session: string | null; limitedUntil?: number } {
     let session: string | null = null
     try {
@@ -280,7 +280,7 @@ export class Desk {
 }
 
 export class PostOffice {
-  readonly desks = new Map<string, Desk>()
+  readonly mailboxes = new Map<string, Mailbox>()
   readonly links = new Map<string, AgentLink>()
   readonly server: LinkServer
   private readonly log: (line: string) => void
@@ -289,30 +289,30 @@ export class PostOffice {
   constructor(options: PostOfficeOptions) {
     const log = (this.log = options.log ?? (() => {}))
     const senders = this.senders
-    for (const spec of options.desks) {
+    for (const spec of options.mailboxes) {
       const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
-      const deskLog = (line: string) => log(`${spec.id}: ${line}`)
-      const desk = new Desk(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, deskLog, options.answer, options.manager)
-      if (options.longAwayMs) desk.longAwayMs = options.longAwayMs
-      if (options.onLongAway) desk.onLongAway = ms => options.onLongAway!(desk, ms)
-      this.desks.set(spec.id, desk)
-      this.links.set(spec.id, desk.link)
+      const mailboxLog = (line: string) => log(`${spec.id}: ${line}`)
+      const mailbox = new Mailbox(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, mailboxLog, options.answer, options.manager)
+      if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs
+      if (options.onLongAway) mailbox.onLongAway = ms => options.onLongAway!(mailbox, ms)
+      this.mailboxes.set(spec.id, mailbox)
+      this.links.set(spec.id, mailbox.link)
       senders.add(spec.linkToken, { kind: 'agent', name: spec.id })
     }
     for (const p of options.programs ?? []) senders.add(p.token, { kind: 'program', name: p.name })
-    this.server = new LinkServer(this.links, token => senders.who(token, 'agent')?.name ?? null, log, (agent, up) => this.desks.get(agent)?.linkChanged(up))
+    this.server = new LinkServer(this.links, token => senders.who(token, 'agent')?.name ?? null, log, (agent, up) => this.mailboxes.get(agent)?.linkChanged(up))
   }
 
-  /** A deploy was ordered or released: every desk tells its agent. */
+  /** A deploy was ordered or released: every mailbox tells its agent. */
   ordersChanged(): void {
-    for (const desk of this.desks.values()) desk.tellOrders()
+    for (const mailbox of this.mailboxes.values()) mailbox.tellOrders()
   }
 
   /** For programs (GET /agents, with a program token): each agent and what its session is doing. */
   agents(request: Request): Response {
     if (!this.senders.bearer(request, 'program')) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
     return Response.json(
-      [...this.desks.values()].map(d => ({ id: d.id, name: d.transport.me().name || d.id, ...d.state() })),
+      [...this.mailboxes.values()].map(d => ({ id: d.id, name: d.transport.me().name || d.id, ...d.state() })),
     )
   }
 
@@ -325,25 +325,25 @@ export class PostOffice {
     const from = this.senders.bearer(request, 'program')?.name
     if (!from) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
     const body = (await request.json().catch(() => ({}))) as { agent?: string; text?: string }
-    const desk = body.agent ? this.desks.get(body.agent) : undefined
-    if (!desk) return Response.json({ error: `no agent ${JSON.stringify(body.agent ?? '')} here` }, { status: 404 })
+    const mailbox = body.agent ? this.mailboxes.get(body.agent) : undefined
+    if (!mailbox) return Response.json({ error: `no agent ${JSON.stringify(body.agent ?? '')} here` }, { status: 404 })
     if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
-    const seq = desk.link.deliver({ say: { from, text: body.text } } satisfies Delivery)
-    this.log(`${desk.id}: a message from ${from} as #${seq}${desk.link.connected ? '' : ' (kept until the agent is back)'}`)
-    return Response.json({ seq, delivered: desk.link.connected })
+    const seq = mailbox.link.deliver({ say: { from, text: body.text } } satisfies Delivery)
+    this.log(`${mailbox.id}: a message from ${from} as #${seq}${mailbox.link.connected ? '' : ' (kept until the agent is back)'}`)
+    return Response.json({ seq, delivered: mailbox.link.connected })
   }
 
   /**
-   * Starts every desk: its bot connects and reads what it missed. One that fails (Discord down, a
+   * Starts every mailbox: its bot connects and reads what it missed. One that fails (Discord down, a
    * bad token) is tried again a minute later, and leaves the others alone.
    */
   async start(): Promise<void> {
-    const attempt = (d: Desk): Promise<void> =>
+    const attempt = (d: Mailbox): Promise<void> =>
       d.start().catch(e => {
         this.log(`${d.id}: could not start (${e}); trying again in a minute`)
         if (!this.stopped) this.retries.push(setTimeout(() => void attempt(d), 60_000))
       })
-    await Promise.all([...this.desks.values()].map(attempt))
+    await Promise.all([...this.mailboxes.values()].map(attempt))
   }
 
   private stopped = false
@@ -352,6 +352,6 @@ export class PostOffice {
   async stop(): Promise<void> {
     this.stopped = true
     for (const r of this.retries) clearTimeout(r)
-    await Promise.all([...this.desks.values()].map(d => d.stop()))
+    await Promise.all([...this.mailboxes.values()].map(d => d.stop()))
   }
 }

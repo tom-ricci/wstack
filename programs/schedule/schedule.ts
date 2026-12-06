@@ -5,7 +5,7 @@
  * office hands each message to the agent's session as a local message from it, and keeps it until
  * the agent takes it.
  *
- *   SWITCHBOARD_POST_OFFICE=http://manager:8765 SWITCHBOARD_PROGRAM_TOKEN=... bun schedule.ts schedule.json [--state FILE]
+ *   WSTACK_POST_OFFICE=http://manager:8765 WSTACK_PROGRAM_TOKEN=... bun schedule.ts schedule.json [--state FILE]
  *
  * schedule.json: [{ "agent": "a", "at": "07:00", "tz": "America/New_York", "days": ["mon", ...], "text": "..." }]
  * days is optional (every day without it). A time is sent once a day, in its own time zone. One
@@ -65,11 +65,11 @@ async function main(): Promise<void> {
   const [file] = process.argv.slice(2).filter(a => !a.startsWith('--'))
   const i = process.argv.indexOf('--state')
   const stateFile = i >= 0 ? process.argv[i + 1]! : `${file}.state.json`
-  const office = process.env.SWITCHBOARD_POST_OFFICE
-  const token = process.env.SWITCHBOARD_PROGRAM_TOKEN
+  const office = process.env.WSTACK_POST_OFFICE
+  const token = process.env.WSTACK_PROGRAM_TOKEN
   const log = (line: string) => console.error(`schedule: ${line}`)
   if (!file || !office || !token) {
-    log('usage: SWITCHBOARD_POST_OFFICE=... SWITCHBOARD_PROGRAM_TOKEN=... bun schedule.ts schedule.json [--state FILE]')
+    log('usage: WSTACK_POST_OFFICE=... WSTACK_PROGRAM_TOKEN=... bun schedule.ts schedule.json [--state FILE]')
     process.exit(2)
   }
   const entries = JSON.parse(readFileSync(file, 'utf8')) as Entry[]

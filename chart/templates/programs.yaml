@@ -30,14 +30,14 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      switchboard/role: program
+      wstack/role: program
   policyTypes: [Ingress, Egress]
   ingress: []
   egress:
     - to:
         - podSelector:
             matchLabels:
-              switchboard/role: manager
+              wstack/role: manager
       ports:
         - port: 8765
     - to:
@@ -60,7 +60,7 @@ metadata:
   name: {{ $name }}
   namespace: {{ $ns }}
   labels:
-    {{- include "switchboard.labels" (dict "role" "program" "id" $name) | nindent 4 }}
+    {{- include "wstack.labels" (dict "role" "program" "id" $name) | nindent 4 }}
 spec:
   replicas: 1
   # one at a time: two would send everything twice
@@ -68,11 +68,11 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "switchboard.labels" (dict "role" "program" "id" $name) | nindent 6 }}
+      {{- include "wstack.labels" (dict "role" "program" "id" $name) | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "switchboard.labels" (dict "role" "program" "id" $name) | nindent 8 }}
+        {{- include "wstack.labels" (dict "role" "program" "id" $name) | nindent 8 }}
       {{- if eq $name "schedule" }}
       annotations:
         checksum/config: {{ toJson $p.schedule | sha256sum }}
@@ -84,14 +84,14 @@ spec:
           image: {{ $.Values.programImage | quote }}
           imagePullPolicy: IfNotPresent
           {{- if eq $name "idle-nudge" }}
-          command: [bun, /opt/switchboard/src/programs/idle-nudge.ts, --idle, {{ ($p.idleNudge.idle | default 30) | quote }}, --max-gap, {{ ($p.idleNudge.maxGap | default 240) | quote }}{{ range $a := $.Values.agents }}{{ with $a.idleNudge }}, --idle-for, {{ printf "%s=%v" $a.id . | quote }}{{ end }}{{ end }}]
+          command: [bun, /opt/wstack/programs/idle-nudge/idle-nudge.ts, --idle, {{ ($p.idleNudge.idle | default 30) | quote }}, --max-gap, {{ ($p.idleNudge.maxGap | default 240) | quote }}{{ range $a := $.Values.agents }}{{ with $a.idleNudge }}, --idle-for, {{ printf "%s=%v" $a.id . | quote }}{{ end }}{{ end }}]
           {{- else }}
-          command: [bun, /opt/switchboard/src/programs/schedule.ts, /config/schedule.json, --state, /data/schedule.state.json]
+          command: [bun, /opt/wstack/programs/schedule/schedule.ts, /config/schedule.json, --state, /data/schedule.state.json]
           {{- end }}
           env:
-            - name: SWITCHBOARD_POST_OFFICE
+            - name: WSTACK_POST_OFFICE
               value: http://manager.{{ $ns }}.svc:8765
-            - name: SWITCHBOARD_PROGRAM_TOKEN
+            - name: WSTACK_PROGRAM_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: programs

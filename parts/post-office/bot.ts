@@ -29,13 +29,13 @@ export interface Ops {
 }
 
 /** Per agent, what the post office knows: whether its link is up and what it has open. */
-export type DeskState = { name: string; linked: boolean; parked: boolean; open: number; session: string | null }
+export type MailboxState = { name: string; linked: boolean; parked: boolean; open: number; session: string | null }
 
 export type BotDeps = {
   ops: Ops
   admins: string[]
   /** The post office's view of each agent, by name, when there is one. */
-  desks?: () => DeskState[]
+  mailboxes?: () => MailboxState[]
 }
 
 export type Answer = { reply: string; /** a line for the ops channel */ log?: string }
@@ -76,9 +76,9 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
   switch (command) {
     case 'status': {
       const status = await deps.ops.status()
-      const desks = new Map((deps.desks?.() ?? []).map(d => [d.name, d]))
+      const mailboxes = new Map((deps.mailboxes?.() ?? []).map(d => [d.name, d]))
       const lines = status.map(a => {
-        const d = desks.get(a.name)
+        const d = mailboxes.get(a.name)
         const parts = [
           a.running ? 'running' : 'stopped',
           ...(d ? [d.linked ? 'linked' : 'link down', ...(d.parked ? ['parked'] : []), `session ${d.session ?? 'unknown'}`, `${d.open} open`] : []),

@@ -62,7 +62,7 @@ describe('the front door through the post office', () => {
     const config = testConfig({ stateDir: '', admins: ['admin1'], channels: ['bridge'], features: {} })
     const office = new PostOffice({
       dir: join(dir, 'office'),
-      desks: [{ id: 'ada', config, linkToken: 'ada-token-0123456789abcdef' }],
+      mailboxes: [{ id: 'ada', config, linkToken: 'ada-token-0123456789abcdef' }],
       transportFor: () => new FakeTransport(server, server.users.get('botA')!),
       answer: (id, author, text) => door.answer(id, author, text),
     })

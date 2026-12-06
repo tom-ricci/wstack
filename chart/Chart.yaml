@@ -1,6 +1,6 @@
 apiVersion: v2
-name: switchboard
-description: A team of Claude Code agents on Discord, run by switchboard. The values are the team file.
+name: wstack
+description: A team of Claude Code agents on Discord, the agentic office. The values describe the whole office.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

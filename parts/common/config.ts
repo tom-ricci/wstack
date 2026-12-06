@@ -1,9 +1,9 @@
 /**
- * Configuration. One JSON file (see config.example.json), found through SWITCHBOARD_CONFIG or
- * at ~/.config/switchboard/config.json. Secrets and ids live there, never in this repo.
+ * Configuration. One JSON file (see config.example.json), found through WSTACK_CONFIG or
+ * at ~/.config/wstack/config.json. Secrets and ids live there, never in this repo.
  */
 
-import { existsSync, readFileSync, realpathSync } from 'fs'
+import { existsSync, readFileSync, realpathSync, renameSync } from 'fs'
 import { homedir } from 'os'
 import { join, sep } from 'path'
 
@@ -109,10 +109,10 @@ export type Config = {
   /**
    * The post office's link address (ws://manager:8765/link), when the manager holds this agent's
    * Discord connection and record (postoffice.ts). The agent then holds no bot token: it signs in
-   * with SWITCHBOARD_LINK_TOKEN, and its session is all that runs here.
+   * with WSTACK_LINK_TOKEN, and its session is all that runs here.
    */
   postOffice?: string
-  /** The token the agent's link signs in with (from SWITCHBOARD_LINK_TOKEN or linkTokenFile). */
+  /** The token the agent's link signs in with (from WSTACK_LINK_TOKEN or linkTokenFile). */
   linkToken?: string
 }
 
@@ -150,10 +150,21 @@ function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []
 }
 
-/** The configuration, from a switchboard config file. */
+/**
+ * Where an agent keeps its state. Before wstack had its name this was ~/.local/state/switchboard;
+ * an agent that still has that folder gets it moved here once, so nothing it kept is lost.
+ */
+function defaultStateDir(): string {
+  const dir = join(homedir(), '.local', 'state', 'wstack')
+  const old = join(homedir(), '.local', 'state', 'switchboard')
+  if (!existsSync(dir) && existsSync(old)) renameSync(old, dir)
+  return dir
+}
+
+/** The configuration, from a wstack config file. */
 export function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
   const raw = readJson(path) as Record<string, unknown>
-  const stateDir = (raw.stateDir as string | undefined) ?? join(homedir(), '.local', 'state', 'switchboard')
+  const stateDir = (raw.stateDir as string | undefined) ?? defaultStateDir()
   const token = env.DISCORD_BOT_TOKEN ?? (raw.token as string | undefined) ?? ''
   return {
     token,
@@ -170,17 +181,17 @@ export function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     router: typeof raw.router === 'string' ? raw.router : undefined,
     paperCuts: typeof raw.paperCuts === 'string' ? raw.paperCuts : undefined,
     postOffice: typeof raw.postOffice === 'string' ? raw.postOffice : undefined,
-    linkToken: env.SWITCHBOARD_LINK_TOKEN ?? (typeof raw.linkTokenFile === 'string' && existsSync(raw.linkTokenFile) ? readFileSync(raw.linkTokenFile, 'utf8').trim() : undefined),
+    linkToken: env.WSTACK_LINK_TOKEN ?? (typeof raw.linkTokenFile === 'string' && existsSync(raw.linkTokenFile) ? readFileSync(raw.linkTokenFile, 'utf8').trim() : undefined),
     intents: { members: false, presence: false, ...((raw.intents as Partial<Config['intents']> | undefined) ?? {}) },
     protectedPaths: [path],
   }
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
-  const explicit = env.SWITCHBOARD_CONFIG
-  const standard = join(homedir(), '.config', 'switchboard', 'config.json')
+  const explicit = env.WSTACK_CONFIG
+  const standard = join(homedir(), '.config', 'wstack', 'config.json')
   const config = fromFile(explicit ?? standard, env)
-  if (env.SWITCHBOARD_STATE_DIR) config.stateDir = env.SWITCHBOARD_STATE_DIR
+  if (env.WSTACK_STATE_DIR) config.stateDir = env.WSTACK_STATE_DIR
   return config
 }
 
@@ -189,7 +200,7 @@ export function configProblems(config: Config): string[] {
   const problems: string[] = []
   if (config.postOffice) {
     // behind a post office, the manager holds the bot and the rest; the agent only signs in
-    if (!config.linkToken) problems.push('no link token for the post office (SWITCHBOARD_LINK_TOKEN, or "linkTokenFile")')
+    if (!config.linkToken) problems.push('no link token for the post office (WSTACK_LINK_TOKEN, or "linkTokenFile")')
     return problems
   }
   if (!config.token) problems.push('no bot token (DISCORD_BOT_TOKEN, or "token" in the config file)')
@@ -217,6 +228,6 @@ export function checkSendable(file: string, config: Pick<Config, 'stateDir' | 'p
     }
   }
   const inbox = within(join(config.stateDir, 'inbox'))
-  const guarded = [config.stateDir, join(homedir(), '.config', 'switchboard'), join(homedir(), '.claude', 'channels'), ...config.protectedPaths]
+  const guarded = [config.stateDir, join(homedir(), '.config', 'wstack'), join(homedir(), '.claude', 'channels'), ...config.protectedPaths]
   if (!inbox && guarded.some(within)) throw new Error(`refusing to send harness state or credentials: ${file}`)
 }

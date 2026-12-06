@@ -7,7 +7,7 @@ metadata:
   namespace: {{ $ns }}
 automountServiceAccountToken: false
 {{- range $agent := .Values.agents }}
-{{- $config := include "switchboard.harness" (dict "root" $ "agent" $agent) | fromJson -}}
+{{- $config := include "wstack.harness" (dict "root" $ "agent" $agent) | fromJson -}}
 {{- $_ := set $config "postOffice" (printf "ws://manager.%s.svc:8765/link" $ns) }}
 ---
 apiVersion: v1
@@ -29,17 +29,17 @@ metadata:
   name: agent-{{ $agent.id }}
   namespace: {{ $ns }}
   labels:
-    {{- include "switchboard.labels" (dict "role" "agent" "id" $agent.id) | nindent 4 }}
+    {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 4 }}
 spec:
   serviceName: agent-{{ $agent.id }}
   replicas: 1
   selector:
     matchLabels:
-      {{- include "switchboard.labels" (dict "role" "agent" "id" $agent.id) | nindent 6 }}
+      {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "switchboard.labels" (dict "role" "agent" "id" $agent.id) | nindent 8 }}
+        {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 8 }}
       annotations:
         # a changed config or CLAUDE.md restarts the agent
         checksum/config: {{ printf "%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") ($agent.policy | default $values.policy | default "") | sha256sum }}
@@ -53,14 +53,14 @@ spec:
           image: {{ $agent.image | default $values.image | quote }}
           imagePullPolicy: IfNotPresent
           env:
-            - name: SWITCHBOARD_CONFIG
+            - name: WSTACK_CONFIG
               value: /config/config.json
             - name: AGENT_INSTRUCTIONS
               value: /config/CLAUDE.md
             - name: IS_SANDBOX
               value: "1"
             {{- with $agent.remoteControl }}
-            - name: SWITCHBOARD_REMOTE_CONTROL
+            - name: WSTACK_REMOTE_CONTROL
               value: {{ . | quote }}
             {{- end }}
             # the team's settings, then the agent's own (ANTHROPIC_MODEL, CLAUDE_CODE_EFFORT_LEVEL...)
@@ -69,7 +69,7 @@ spec:
               value: {{ $v | quote }}
             {{- end }}
             # the agent holds no bot token, only its link token to the post office
-            - name: SWITCHBOARD_LINK_TOKEN
+            - name: WSTACK_LINK_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: links

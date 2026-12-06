@@ -2,15 +2,15 @@
   The images, built with dockerTools.streamLayeredImage: each package is a script that streams the
   image as a tarball (`$(nix build --print-out-paths .#agent-image) | docker load`).
 
-  - agent: an agent, as the chart runs it (deploy/agent-entrypoint.sh). Claude Code, switchboard
-    at /opt/switchboard, and the tools an agent reaches for. It carries Nix and its database, so an
+  - agent: an agent, as the chart runs it (parts/desk/agent-entrypoint.sh). Claude Code, wstack
+    at /opt/wstack, and the tools an agent reaches for. It carries Nix and its database, so an
     agent can still `nix shell` whatever it lacks. mkAgentImage { extraPackages } bakes in more.
-  - manager: the manager (src/manager.ts), with bun and nothing an agent needs. It holds every bot
+  - manager: the manager (parts/post-office/manager.ts), with bun and nothing an agent needs. It holds every bot
     token, so it carries no git, ssh, nix or model login.
-  - router: the router service (src/decide.ts), with Claude Code for its `claude -p` calls.
-  - convert: the converter (src/convert.ts), with whisper.cpp and its speech model, MarkItDown,
+  - router: the router service (parts/router/decide.ts), with Claude Code for its `claude -p` calls.
+  - convert: the converter (parts/converter/convert.ts), with whisper.cpp and its speech model, MarkItDown,
     ffmpeg and poppler, for the previews of the files people send.
-  - program: a program (src/programs/), with bun and switchboard and nothing else.
+  - program: a program (programs/), with bun and wstack and nothing else.
 
   Both run as root, as the old Dockerfile did: the chart drops every capability and forbids privilege
   escalation, and IS_SANDBOX=1 is what lets Claude Code skip permission prompts as root there.
@@ -20,7 +20,7 @@
   lib,
   dockerTools,
   writeShellScript,
-  switchboard,
+  wstack,
   claude-code,
   bun,
   nodejs,
@@ -53,12 +53,12 @@
 let
   home = "/home/agent";
 
-  # switchboard where the chart and the entrypoint look for it, and the entrypoint on the PATH
+  # wstack where the chart and the entrypoint look for it, and the entrypoint on the PATH
   layout = ''
     mkdir -p opt usr/local/bin tmp .${home}
     chmod 1777 tmp
-    ln -s ${switchboard}/lib/switchboard opt/switchboard
-    ln -s ${switchboard}/lib/switchboard/deploy/agent-entrypoint.sh usr/local/bin/agent-entrypoint
+    ln -s ${wstack}/lib/wstack opt/wstack
+    ln -s ${wstack}/lib/wstack/parts/desk/agent-entrypoint.sh usr/local/bin/agent-entrypoint
   '';
 
   # nix as root in a container: no build users to hand builds to, and no sandbox (it needs
@@ -93,14 +93,14 @@ let
 
   mkAgentImage =
     {
-      name ? "switchboard-agent",
+      name ? "wstack-agent",
       tag ? "latest",
       extraPackages ? [ ],
     }:
     dockerTools.streamLayeredImage {
       inherit name tag;
       contents = base ++ [
-        switchboard
+        wstack
         claude-code
         bun
         # the entrypoint uses node to edit Claude Code's settings
@@ -138,7 +138,7 @@ let
       };
     };
 
-  # an image for one of switchboard's services: bun, switchboard, and what the service needs
+  # an image for one of wstack's services: bun, wstack, and what the service needs
   service =
     {
       name,
@@ -186,26 +186,26 @@ let
   );
 
   manager = service {
-    name = "switchboard-manager";
+    name = "wstack-manager";
     packages = [ coreutils ];
-    cmd = "/opt/switchboard/src/manager.ts";
+    cmd = "/opt/wstack/parts/post-office/manager.ts";
   };
 
   router = service {
-    name = "switchboard-router";
+    name = "wstack-router";
     packages = [ claude-code ];
-    cmd = "/opt/switchboard/src/decide.ts";
+    cmd = "/opt/wstack/parts/router/decide.ts";
   };
 
   convert = service {
-    name = "switchboard-convert";
+    name = "wstack-convert";
     packages = [
       whisper
       markitdown
       ffmpeg-headless
       poppler-utils
     ];
-    cmd = "/opt/switchboard/src/convert.ts";
+    cmd = "/opt/wstack/parts/converter/convert.ts";
     # where the chart's convert.json looks for the model
     extraCommands = ''
       mkdir -p opt/whisper
@@ -213,7 +213,7 @@ let
     '';
   };
 
-  program = service { name = "switchboard-program"; };
+  program = service { name = "wstack-program"; };
 in
 {
   inherit

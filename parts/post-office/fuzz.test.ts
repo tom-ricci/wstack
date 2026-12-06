@@ -8,7 +8,7 @@
 
 import { describe, expect, test } from 'bun:test'
 import type { Features, Timing } from '@wstack/common/config.ts'
-import { Switchboard } from './core.ts'
+import { Core } from './core.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { createRouter, type RouterConfig } from '@wstack/router/router.ts'
 import { SessionHost } from '@wstack/desk/session-host.ts'
@@ -71,7 +71,7 @@ async function run(seed: number): Promise<Run> {
     return said
   }, 0)
 
-  type Agent = { id: string; core: Switchboard; store: Store; got: Notification[]; todo: Notification[]; logs: string[]; host?: SessionHost; turn?: { running: string | null; waiting: string[] } }
+  type Agent = { id: string; core: Core; store: Store; got: Notification[]; todo: Notification[]; logs: string[]; host?: SessionHost; turn?: { running: string | null; waiting: string[] } }
   const agents: Record<string, Agent> = {}
   const deliveredTo = new Map<string, Set<string>>() // message id -> agents it was the message of
   const handedTo = new Map<string, string[]>() // message id -> agents it was passed to
@@ -98,12 +98,12 @@ async function run(seed: number): Promise<Run> {
 
   const make = (id: string, store: Store, agent?: Agent) => {
     const config = testConfig({
-      stateDir: '/tmp/switchboard-fuzz', admins: ['admin1'], members: ['member1'], agents: AGENTS.filter(a => a !== id), channels: CHANNELS, timing, features,
+      stateDir: '/tmp/wstack-fuzz', admins: ['admin1'], members: ['member1'], agents: AGENTS.filter(a => a !== id), channels: CHANNELS, timing, features,
     })
     const got: Notification[] = agent?.got ?? []
     const logs: string[] = agent?.logs ?? []
     // the session is continued across a restart (claude --continue), so what it had in hand it still has
-    agent ??= { id, core: null as unknown as Switchboard, store, got, todo: [], logs }
+    agent ??= { id, core: null as unknown as Core, store, got, todo: [], logs }
     const self = agent
     // a hosted session keeps going across a restart of the harness, as a continued session does
     if (hosted && !self.host) {
@@ -111,7 +111,7 @@ async function run(seed: number): Promise<Run> {
       self.turn = { running: null, waiting: [] }
     }
     sinceStart.set(id, new Set())
-    self.core = new Switchboard({
+    self.core = new Core({
       config, store, transport: new FakeTransport(server, server.users.get(id)!), now,
       log: line => logs.push(line),
       emit: n => {

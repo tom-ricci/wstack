@@ -170,7 +170,7 @@ export class Handover {
       this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
     // Claude Code marks the stopped turn "[Request interrupted by user]": say who it was, or an agent
     // can take it for a person telling it to stop and hold everything after (seen with Haiku)
-    if (followUp && (await this.interruptTurn(row))) meta.interrupted = 'by switchboard, to hand you this follow-up'
+    if (followUp && (await this.interruptTurn(row))) meta.interrupted = 'by wstack, to hand you this follow-up'
     // the files, as the router was shown them; download_attachment has the files themselves
     const previews = note.previews
     let files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''

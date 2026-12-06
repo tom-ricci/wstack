@@ -6,12 +6,12 @@
  * does not change what people or agents see.
  *
  * A scenario is YAML (see test/scenarios/README.md). Of the harness, the kit uses only what
- * host.ts uses: the Switchboard constructor, the tools (callTool) and the router.
+ * host.ts uses: the Core constructor, the tools (callTool) and the router.
  */
 
 import { callTool } from '../tools.ts'
 import type { Features, Timing } from '@wstack/common/config.ts'
-import { Switchboard, type Passer, type Selector } from '../core.ts'
+import { Core, type Passer, type Selector } from '../core.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { createRouter, type RouterConfig } from '@wstack/router/router.ts'
 import { channelTag } from '@wstack/desk/session-host.ts'
@@ -55,7 +55,7 @@ export type Scenario = {
  */
 export type Step = Record<string, unknown>
 
-type Agent = { id: string; name: string; core: Switchboard; store: Store; transport: FakeTransport; up: boolean }
+type Agent = { id: string; name: string; core: Core; store: Store; transport: FakeTransport; up: boolean }
 
 const START = Date.UTC(2026, 0, 5, 9, 0, 0)
 
@@ -198,7 +198,7 @@ export async function run(scenario: Scenario): Promise<string> {
     const id = idOf(def.name)
     const config = testConfig({
       token: 'scenario',
-      stateDir: '/tmp/switchboard-scenario',
+      stateDir: '/tmp/wstack-scenario',
       admins: people.filter(([, r]) => r === 'admin').map(([n]) => idOf(n)),
       members: people.filter(([, r]) => r === 'member').map(([n]) => idOf(n)),
       agents: agentDefs.map(a => idOf(a.name)).filter(x => x !== id),
@@ -216,8 +216,8 @@ export async function run(scenario: Scenario): Promise<string> {
       store.setFact = (key, value) => (key === 'session' && value.includes('"hook":false') ? undefined : setFact(key, value))
     }
     if (store.getFact('session') === null) setSession(store, 'idle', clock.now())
-    const agent: Agent = { id, name: def.name, core: null as unknown as Switchboard, store, transport, up: false }
-    agent.core = new Switchboard({
+    const agent: Agent = { id, name: def.name, core: null as unknown as Core, store, transport, up: false }
+    agent.core = new Core({
       config,
       store,
       transport,

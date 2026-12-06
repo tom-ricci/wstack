@@ -49,7 +49,7 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
   const open = async (port = 0) => {
     const office = new PostOffice({
       dir: join(dir, 'office'),
-      desks: [{ id: 'ada', config, linkToken: 'ada-token-0123456789abcdef' }],
+      mailboxes: [{ id: 'ada', config, linkToken: 'ada-token-0123456789abcdef' }],
       transportFor: () => transport,
       awayAfterMs: options.awayAfterMs ?? 200,
       programs: [{ name: 'idle-nudge', token: 'nudge-token-0123456789abcdef' }],
@@ -92,8 +92,8 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
     get office() {
       return office
     },
-    get desk() {
-      return office.desks.get('ada')!
+    get mailbox() {
+      return office.mailboxes.get('ada')!
     },
     interrupts: () => interrupts,
     setParked: (p: boolean) => void (parked = p),
@@ -119,7 +119,7 @@ describe('the post office', () => {
     expect(side.instructions()).toContain('source="local"')
   })
 
-  test('a desk given the manager asks its router by calling it, with no address to ask at', async () => {
+  test('a mailbox given the manager asks its router by calling it, with no address to ask at', async () => {
     const asked: string[] = []
     const manager: ManagerService = {
       select: async request => (asked.push(request.message.text), { wake: ['botA'], reading: 'a hello to the room' }),
@@ -133,8 +133,8 @@ describe('the post office', () => {
     const w = await world({ manager, features: {} })
     const { side } = w.agent()
     await side.start()
-    await until(() => w.desk.link.connected)
-    // the pass tool comes with a router to pass through, though the desk's config names none
+    await until(() => w.mailbox.link.connected)
+    // the pass tool comes with a router to pass through, though the mailbox's config names none
     expect(side.tools().map(t => t.name)).toContain('pass')
     w.server.post(ADMIN, GENERAL, 'hello all')
     await until(() => w.got.length === 1)
@@ -146,7 +146,7 @@ describe('the post office', () => {
     const w = await world()
     const { side } = w.agent()
     await side.start()
-    await until(() => w.desk.link.connected)
+    await until(() => w.mailbox.link.connected)
     const dm = w.server.addChannel({ id: `dm-${ADMIN}-botA`, kind: 'dm', name: 'Sam', dmUserId: ADMIN })
     w.server.post(ADMIN, dm.id, 'hello there')
     await until(() => w.got.length === 1)
@@ -178,10 +178,10 @@ describe('the post office', () => {
     await side.start()
     side.facts.setFact('session', JSON.stringify({ state: 'working', at: 5, hook: true }))
     side.facts.setFact('crons', '[]')
-    await until(() => w.desk.store.getFact('session') !== null)
-    expect(JSON.parse(w.desk.store.getFact('session')!).state).toBe('working')
+    await until(() => w.mailbox.store.getFact('session') !== null)
+    expect(JSON.parse(w.mailbox.store.getFact('session')!).state).toBe('working')
     // only the session's facts go there
-    expect(w.desk.store.getFact('crons')).toBeNull()
+    expect(w.mailbox.store.getFact('crons')).toBeNull()
   })
 
   test('the stop gate asks the post office, where the open messages are', async () => {
@@ -191,13 +191,13 @@ describe('the post office', () => {
     expect(await side.stopGate(false)).toEqual({})
   })
 
-  test('with the link down the desk parks and messages wait; back up, they are handed over', async () => {
+  test('with the link down the mailbox parks and messages wait; back up, they are handed over', async () => {
     const w = await world({ awayAfterMs: 100 })
     const first = w.agent()
     await first.side.start()
     await first.side.stop()
-    await until(() => !w.desk.link.connected)
-    await until(() => w.desk.core.isParked())
+    await until(() => !w.mailbox.link.connected)
+    await until(() => w.mailbox.core.isParked())
     expect(w.server.presences.get('botA')?.text).toBe('Restarting: back soon')
     w.server.post(ADMIN, GENERAL, '<@botA> are you there?')
     await Bun.sleep(1500)
@@ -206,7 +206,7 @@ describe('the post office', () => {
     await second.side.start()
     await until(() => w.got.length === 1)
     expect(w.got[0]!.content).toContain('are you there?')
-    expect(w.desk.core.isParked()).toBe(false)
+    expect(w.mailbox.core.isParked()).toBe(false)
   })
 
   test("a deploy's orders reach the agent over its link, its ready goes back the same way, and so does the release", async () => {
@@ -244,15 +244,15 @@ describe('the post office', () => {
 
   // an agent parked for a deploy has ended its session and waits for its container to restart. It
   // says so each time it signs in, so neither a link that drops nor a post office that restarts
-  // has the desk hand messages to a session that is not there
+  // has the mailbox hand messages to a session that is not there
   const parkedAgent = async () => {
     const w = await world({ awayAfterMs: 100 })
     const { side } = w.agent()
     await side.start()
-    await until(() => w.desk.link.connected)
+    await until(() => w.mailbox.link.connected)
     w.setParked(true)
     await side.park()
-    expect(w.desk.core.isParked()).toBe(true)
+    expect(w.mailbox.core.isParked()).toBe(true)
     return { w, side }
   }
   const stillParkedThenRestarted = async (w: Awaited<ReturnType<typeof world>>, side: Side, askedId: string) => {
@@ -266,15 +266,15 @@ describe('the post office', () => {
     await w.agent().side.start()
     await until(() => w.got.length === 1)
     expect(w.got[0]!.meta.message_id).toBe(askedId)
-    expect(w.desk.core.isParked()).toBe(false)
+    expect(w.mailbox.core.isParked()).toBe(false)
   }
 
-  test('a desk parked for a deploy is still parked after its link drops and comes back', async () => {
+  test('a mailbox parked for a deploy is still parked after its link drops and comes back', async () => {
     const { w, side } = await parkedAgent()
     const asked = w.server.post(ADMIN, GENERAL, '<@botA> are you there?')
     w.cut()
-    await until(() => !w.desk.link.connected)
-    await until(() => w.desk.link.connected)
+    await until(() => !w.mailbox.link.connected)
+    await until(() => w.mailbox.link.connected)
     await stillParkedThenRestarted(w, side, asked.id)
   })
 
@@ -282,7 +282,7 @@ describe('the post office', () => {
     const { w, side } = await parkedAgent()
     await w.reopen()
     const asked = w.server.post(ADMIN, GENERAL, '<@botA> are you there?')
-    await until(() => w.desk.link.connected)
+    await until(() => w.mailbox.link.connected)
     await stillParkedThenRestarted(w, side, asked.id)
   })
 
@@ -291,18 +291,18 @@ describe('the post office', () => {
     const first = w.agent()
     await first.side.start()
     // the agent hands it to its session, but its acknowledgement is lost with the connection
-    const onAck = w.desk.link.onAck
-    w.desk.link.onAck = null
+    const onAck = w.mailbox.link.onAck
+    w.mailbox.link.onAck = null
     w.server.post(ADMIN, GENERAL, '<@botA> one')
     await until(() => w.got.length === 1)
     await first.side.stop()
-    await until(() => !w.desk.link.connected)
-    w.desk.link.onAck = onAck
-    expect(w.desk.link.pendingCount()).toBe(1)
+    await until(() => !w.mailbox.link.connected)
+    w.mailbox.link.onAck = onAck
+    expect(w.mailbox.link.pendingCount()).toBe(1)
     // back: the post office sends it again, and the agent knows it already has it
     const second = w.agent()
     await second.side.start()
-    await until(() => w.desk.link.pendingCount() === 0)
+    await until(() => w.mailbox.link.pendingCount() === 0)
     expect(w.got).toHaveLength(1)
   })
 
@@ -312,15 +312,15 @@ describe('the post office', () => {
     await first.side.start()
     w.setParked(true)
     w.server.post(ADMIN, GENERAL, '<@botA> one')
-    await until(() => w.desk.link.pendingCount() === 1)
+    await until(() => w.mailbox.link.pendingCount() === 1)
     await Bun.sleep(100)
-    expect(w.desk.link.pendingCount()).toBe(1)
+    expect(w.mailbox.link.pendingCount()).toBe(1)
     w.setParked(false)
     await first.side.stop()
     const second = w.agent()
     await second.side.start()
     await until(() => w.got.length === 1)
-    await until(() => w.desk.link.pendingCount() === 0)
+    await until(() => w.mailbox.link.pendingCount() === 0)
   })
 
   test('a wrong token never signs in', async () => {
@@ -328,7 +328,7 @@ describe('the post office', () => {
     const { side } = w.agent('wrong')
     const started = await Promise.race([side.start().then(() => 'started'), Bun.sleep(500).then(() => 'not')])
     expect(started).toBe('not')
-    expect(w.desk.link.connected).toBe(false)
+    expect(w.mailbox.link.connected).toBe(false)
   })
 
   test('downloads are fetched on the agent side from where the post office says', async () => {
@@ -371,7 +371,7 @@ describe('the post office', () => {
     const { side } = w.agent()
     await side.start()
     side.facts.setFact('session', JSON.stringify({ state: 'working', at: 1, hook: true }))
-    await until(() => w.desk.store.getFact('session') !== null)
+    await until(() => w.mailbox.store.getFact('session') !== null)
     expect(await ask('nudge-token-0123456789abcdef').json()).toEqual([{ id: 'ada', name: 'Ada', linked: true, parked: false, open: 0, session: 'working' }])
   })
 })

@@ -4,7 +4,7 @@
  * typed into its terminal. Two ways:
  *
  * - through the post office, from any machine, with a program token of its own
- *   (SWITCHBOARD_POST_OFFICE=http://manager:8765, SWITCHBOARD_PROGRAM_TOKEN=...): the token says
+ *   (WSTACK_POST_OFFICE=http://manager:8765, WSTACK_PROGRAM_TOKEN=...): the token says
  *   which program it is, and --agent which agent it is for. The post office keeps the message until
  *   the agent takes it.
  * - to the agent's own host on the same machine, through its socket (the default)
@@ -17,7 +17,7 @@
 
 import { join } from 'path'
 
-const state = process.env.SWITCHBOARD_STATE_DIR ?? join(process.env.HOME ?? '', '.local/state/switchboard')
+const state = process.env.WSTACK_STATE_DIR ?? join(process.env.HOME ?? '', '.local/state/wstack')
 const unix = join(state, 'host.sock')
 const args = process.argv.slice(2)
 
@@ -28,8 +28,8 @@ function take(flag: string): string | undefined {
   return value
 }
 
-const office = process.env.SWITCHBOARD_POST_OFFICE
-const token = process.env.SWITCHBOARD_PROGRAM_TOKEN
+const office = process.env.WSTACK_POST_OFFICE
+const token = process.env.WSTACK_PROGRAM_TOKEN
 
 if (args[0] === '--status') {
   const response = await fetch('http://host/status', { unix })
@@ -38,7 +38,7 @@ if (args[0] === '--status') {
   const agent = take('--agent')
   take('--from')
   if (!agent) {
-    console.error('which agent? --agent <id> (the post office knows agents by their desk id)')
+    console.error('which agent? --agent <id> (the post office knows agents by their id)')
     process.exit(2)
   }
   const response = await fetch(new URL('/say', office), {

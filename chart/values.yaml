@@ -1,17 +1,17 @@
 # The team file. Every field is described in values.schema.json; deploy/team.example.json is a
 # whole example. Secrets are never values: each agent's bot token is the Secret agent-<id>
 # (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN), and
-# the manager's admin secret is the optional Secret manager-admin (SWITCHBOARD_ADMIN_SECRET).
+# the manager's admin secret is the optional Secret manager-admin (WSTACK_ADMIN_SECRET).
 
 # the agents' image (big: the tools an agent works with)
-image: switchboard-agent:latest
-# the manager's image: switchboard and bun, and nothing an agent needs (it holds no model login)
-managerImage: switchboard-manager:latest
-# the router service's image: switchboard and Claude Code. It holds the Secret claude-login and only
+image: wstack-agent:latest
+# the manager's image: wstack and bun, and nothing an agent needs (it holds no model login)
+managerImage: wstack-manager:latest
+# the router service's image: wstack and Claude Code. It holds the Secret claude-login and only
 # decides which agents a message is for
-routerImage: switchboard-router:latest
-# the programs' image: switchboard and bun
-programImage: switchboard-program:latest
+routerImage: wstack-router:latest
+# the programs' image: wstack and bun
+programImage: wstack-program:latest
 # Discord user ids of the people who run the team
 admins: []
 # Discord user ids of other people the agents may talk to
@@ -24,7 +24,7 @@ channels: []
 memberRoles: []
 # a forum where agents log paper cuts (what tripped them up) with the paper_cut tool; "" for none
 paperCuts: ""
-# the harness's settings for every agent, as src/config.ts names them, e.g.
+# the harness's settings for every agent, as parts/common/config.ts names them, e.g.
 #   features: { handoff: true }          start fresh from a handoff before a conversation gets long
 #   timing: { digestMs: 600000 }         hand over what they weren't woken for every 10 minutes
 #   reactions: { seen: "👀" }            the reactions people see; "" turns one off
@@ -37,14 +37,14 @@ intents: {}
 # a frame of a video. Runs beside the manager, offline, with no way out
 convert:
   enabled: true
-  image: switchboard-convert:latest
+  image: wstack-convert:latest
 router:
   model: sonnet
 # the manager holds every agent's Discord connection and record (the post office), and each agent
 # signs in to it with a link token (made by the chart, in the Secret links)
 managerStorage: 1Gi
 # the front door: agents outside the team ask over HTTPS with an API key
-# and get one answer back (src/sb). Its port, 8780, is the Service front-door: point a tunnel or an
+# and get one answer back (parts/front-door). Its port, 8780, is the Service front-door: point a tunnel or an
 # ingress there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to)
 # and keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])
 # programs (they need the post office): each sends agents messages with a token of its own, which

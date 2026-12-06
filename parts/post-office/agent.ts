@@ -4,7 +4,7 @@
  * orders. What an agent is told and the tools it gets are in tools.ts.
  */
 
-import type { CoreOptions, Switchboard } from './core.ts'
+import type { CoreOptions, Core } from './core.ts'
 import type { Handover, PassRequest, SelectRequest } from '@wstack/router/router.ts'
 import { FILE_LIMITS, fileKind, unread, type AttachmentInfo, type FileIn } from '@wstack/common/attachments.ts'
 
@@ -30,7 +30,7 @@ export async function fetchFiles(attachments: AttachmentInfo[], fetcher: typeof 
 
 /**
  * What a harness asks of the manager: the router's decisions and passes, previews of a message's
- * files, and the supervisor. A desk in the post office is in the manager's own process and is
+ * files, and the supervisor. A mailbox in the post office is in the manager's own process and is
  * given the manager itself.
  */
 export type ManagerService = {
@@ -116,7 +116,7 @@ export function routing(manager: ManagerService, me: () => string, startAfresh: 
 }
 
 /** Messages other agents passed to this one wait at the router until collected. */
-export function pollHandovers(core: Switchboard, manager: ManagerService, me: () => string, log: (line: string) => void): ReturnType<typeof setInterval> {
+export function pollHandovers(core: Core, manager: ManagerService, me: () => string, log: (line: string) => void): ReturnType<typeof setInterval> {
   return setInterval(() => {
     void within(5000, async signal => manager.handovers(me(), signal))
       .then(async list => {

@@ -72,7 +72,7 @@ export type CoreOptions = {
   log?: (line: string) => void
 }
 
-export class Switchboard {
+export class Core {
   /** Who a message is from, whom it is for, and what happens to it first (classify.ts). */
   readonly who: Classifier
   /** What the session is doing, and whether it is away (watch.ts). */
@@ -511,7 +511,7 @@ export class Switchboard {
     }
     this.emit({
       content: `[Edited. It now reads:]\n${bodyText(fresh, this.channelName)}`,
-      meta: { ...this.handover.metaOf(fresh, channel), edited: 'true', kind: 'edit', ...(stopped ? { interrupted: 'by switchboard, to hand you this edit' } : {}) },
+      meta: { ...this.handover.metaOf(fresh, channel), edited: 'true', kind: 'edit', ...(stopped ? { interrupted: 'by wstack, to hand you this edit' } : {}) },
     })
     this.watch.active()
   }

@@ -40,7 +40,7 @@ const harness: Omit<Config, 'stateDir' | 'token'> = {
 }
 const office = new PostOffice({
   dir: join(dir, 'office'),
-  desks: [{ id: 'ada', config: { ...harness, token: 'x', stateDir: '' }, linkToken: 'ada-link-0123456789abcdef' }],
+  mailboxes: [{ id: 'ada', config: { ...harness, token: 'x', stateDir: '' }, linkToken: 'ada-link-0123456789abcdef' }],
   transportFor: () => new Recording(server, server.users.get('botA')!),
   log: line => console.log(`[post office] ${line}`),
 })
@@ -58,12 +58,12 @@ writeFileSync(join(work, 'fruit.txt'), 'a fruit file')
 const agent = Bun.spawn(['bun', join(import.meta.dir, 'host.ts')], {
   cwd: work,
   // none of this machine's own agent settings: no Remote Control under its name, no state dir of its own
-  env: { ...process.env, SWITCHBOARD_REMOTE_CONTROL: '', SWITCHBOARD_STATE_DIR: state, SWITCHBOARD_CONFIG: configFile, SWITCHBOARD_LINK_TOKEN: 'ada-link-0123456789abcdef', DISCORD_BOT_TOKEN: '', ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL ?? 'haiku', IS_SANDBOX: '1' },
+  env: { ...process.env, WSTACK_REMOTE_CONTROL: '', WSTACK_STATE_DIR: state, WSTACK_CONFIG: configFile, WSTACK_LINK_TOKEN: 'ada-link-0123456789abcdef', DISCORD_BOT_TOKEN: '', ANTHROPIC_MODEL: process.env.ANTHROPIC_MODEL ?? 'haiku', IS_SANDBOX: '1' },
   stdout: 'inherit',
   stderr: 'inherit',
 })
 
-const desk = office.desks.get('ada')!
+const mailbox = office.mailboxes.get('ada')!
 const until = async (what: string, check: () => boolean, ms: number) => {
   const end = Date.now() + ms
   while (!check()) {
@@ -75,7 +75,7 @@ const until = async (what: string, check: () => boolean, ms: number) => {
 
 let failed = false
 try {
-  await until('the agent signed in', () => desk.link.connected, 60_000)
+  await until('the agent signed in', () => mailbox.link.connected, 60_000)
   server.post('admin1', 'general1', '<@botA> What is 6 times 7? Answer with just the number, using the reply tool.')
   await until('the answer came back out as the bot', () => server.messages.some(m => m.authorId === 'botA' && m.content.includes('42')), 180_000)
   server.post('admin1', 'general1', `<@botA> Please send me the file ${join(work, 'fruit.txt')} as an attachment with the reply tool (files parameter).`)

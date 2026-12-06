@@ -16,7 +16,7 @@
       "properties": { "model": { "type": "string" } },
       "additionalProperties": false
     },
-    "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in src/config.ts)" },
+    "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in parts/common/config.ts)" },
     "routerImage": { "type": "string", "minLength": 1, "description": "the router service's image (nix .#router-image)" },
     "memberRoles": {
       "type": "array",
@@ -30,7 +30,7 @@
       "properties": { "enabled": { "type": "boolean" }, "image": { "type": "string", "minLength": 1 } },
       "additionalProperties": false
     },
-    "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in src/config.ts)" },
+    "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in parts/common/config.ts)" },
     "env": { "type": "object", "additionalProperties": { "type": "string" } },
     "policy": { "type": "string" },
     "volumes": { "type": "array" },

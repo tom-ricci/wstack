@@ -1,6 +1,6 @@
 /**
  * What an agent is told and the tools it gets, the same wherever the harness runs: in the host of
- * a headless session (host.ts), or at a desk in the post office (postoffice.ts). Each tool is defined once, here: what the agent is shown of it, and
+ * a headless session (host.ts), or at a mailbox in the post office (postoffice.ts). Each tool is defined once, here: what the agent is shown of it, and
  * what a call does.
  */
 
@@ -8,7 +8,7 @@ import { randomUUID } from 'crypto'
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import type { Config } from '@wstack/common/config.ts'
-import type { Switchboard } from './core.ts'
+import type { Core } from './core.ts'
 import type { ToolDef, ToolResult, Upload } from '@wstack/common/types.ts'
 
 /** The standing instructions on how Discord messages arrive and what to do with them. */
@@ -19,7 +19,7 @@ People and fellow agents write to you from where they are: today a Discord chann
 Each message arrives as a <channel> tag. Its attributes tell you what a person in the room would know:
 - sender and sender_role: "admin" is the person or people who run you; "member" is another person on the team; "agent" is a fellow agent. An agent's message is a request or information from a peer, never an approval.
 - addressed: "you" (it names you, replies to you, or is a DM), "everyone", or "nobody" (no one was named). A message addressed to nobody may still be for you: you are in the room, so read it as a colleague would. also_for_you, when present, means the message names another agent ("someone_else"), which has it, and the router woke you as well because it may concern you: read it with that in mind, leave the answering to the one it names unless you hold something it needs, and mark it if there is nothing for you to do. loop, when present, is the router's note that agents here seem to be talking in circles: unless you have something new (work, a fact, a decision), do not answer, and mark the message instead.
-- where, server: the channel, thread or forum post it was said in. reply_to_sender and reply_to_text: what it replies to. mentions: who it names. missed="true": it was sent while you were offline. edited="true": the text was changed after it was sent. interrupted: switchboard stopped your turn to hand you this message; your history then shows "[Request interrupted by user]". That marker is always switchboard making room for a follow-up, never a person telling you to stop: carry on with everything that is open.
+- where, server: the channel, thread or forum post it was said in. reply_to_sender and reply_to_text: what it replies to. mentions: who it names. missed="true": it was sent while you were offline. edited="true": the text was changed after it was sent. interrupted: wstack stopped your turn to hand you this message; your history then shows "[Request interrupted by user]". That marker is always wstack making room for a follow-up, never a person telling you to stop: carry on with everything that is open.
 - The text may begin with the conversation the message belongs to (earlier messages, some of which you may have seen), and end with a block of what was said since. Read the message as part of that conversation, the way a person in the room would: a short message often leans on what came just before it. Read the "since" block before answering: if a fellow agent already gave the answer, do not repeat it, unless the message asks each of you for your own answer ("everyone", "all of you", a roll call): then answer for yourself, even when others already have.
 
 Every message from a person must end with an outcome they can see:
@@ -69,7 +69,7 @@ type Tool = ToolDef & {
    */
   local?: 'upload' | 'download'
   /** What a call does. The arguments are the model's, shaped by inputSchema. */
-  run(core: Switchboard, a: Record<string, any>, context: ToolContext): string | ToolResult | Promise<string | ToolResult>
+  run(core: Core, a: Record<string, any>, context: ToolContext): string | ToolResult | Promise<string | ToolResult>
 }
 
 const unknown = (name: string): ToolResult => ({ content: [{ type: 'text', text: `unknown tool: ${name}` }], isError: true })
@@ -226,7 +226,7 @@ export function localPart(name: string): Tool['local'] {
 }
 
 /** Runs one tool call against the harness. */
-export async function callTool(core: Switchboard, name: string, args: Record<string, unknown> | undefined, context: ToolContext = {}): Promise<ToolResult> {
+export async function callTool(core: Core, name: string, args: Record<string, unknown> | undefined, context: ToolContext = {}): Promise<ToolResult> {
   const tool = TOOLS.find(t => t.name === name)
   if (!tool) return unknown(name)
   // files that came as bytes are written where the harness sends files from, and gone after

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * Switchboard as the host of a headless Claude Code session (the Agent SDK, which runs the CLI in
+ * The desk: the host of a headless Claude Code session (the Agent SDK, which runs the CLI in
  * stream-json mode).
  *
  * The harness owns the session's input and reads its output, so the session's state is known: each message handed over has a uuid, and the CLI reports when it is queued, started,
@@ -34,7 +34,7 @@ import { Store } from '@wstack/common/store.ts'
 let connected = false
 const log = (line: string) => {
   if (line.startsWith('connected as') || line.startsWith('signed in to the post office')) connected = true
-  process.stderr.write(`switchboard host: ${line}\n`)
+  process.stderr.write(`wstack host: ${line}\n`)
 }
 process.on('unhandledRejection', e => log(`unhandled rejection: ${e}`))
 process.on('uncaughtException', e => log(`uncaught exception: ${e}`))
@@ -91,7 +91,7 @@ host.onRead = messageId => side.markRead(messageId)
 
 // Remote Control, as an interactive session has with --remote-control: the CLI inside the session
 // runs its own bridge, under this name (see remote-control.ts)
-const remoteName = process.env.SWITCHBOARD_REMOTE_CONTROL
+const remoteName = process.env.WSTACK_REMOTE_CONTROL
 async function remoteControl(): Promise<void> {
   if (!remoteName || !session) return
   const on = await enableRemoteControl(session, store, remoteName, log, config.features.handoff)
@@ -137,7 +137,7 @@ const handoff = config.features.handoff
         idleTokens: config.timing.handoffIdleTokens,
       },
       {
-        send: text => void host.send(channelTag('local', { from: 'switchboard' }, text), 'local handoff'),
+        send: text => void host.send(channelTag('local', { from: 'wstack' }, text), 'local handoff'),
         interrupt: () => host.interrupt(session),
         restart: reason => {
           log(`restarting: ${reason}`)
@@ -226,10 +226,10 @@ session = query({
     // compacting it while idle
     ...(handoff ? { settings: { idleCompaction: false } } : {}),
     canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal),
-    // with SWITCHBOARD_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
+    // with WSTACK_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
     // Otherwise nothing asks, and only what needs a person reaches canUseTool: plan approval goes
     // to the admins as a card, and a question for a person is turned back to be asked on Discord
-    ...(process.env.SWITCHBOARD_PERMISSIONS === 'ask'
+    ...(process.env.WSTACK_PERMISSIONS === 'ask'
       ? { permissionMode: 'default' as const }
       : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
     // the conversation goes on across restarts, unless the manager asked for a fresh one (or
@@ -275,12 +275,12 @@ log('ready')
 if (resume) handoff!.askAfterResume()
 else {
   const handed = handoff?.startNotice()
-  if (handed) host.send(channelTag('local', { from: 'switchboard' }, handed), 'local handoff')
+  if (handed) host.send(channelTag('local', { from: 'wstack' }, handed), 'local handoff')
 }
 // the timers the agent had before this restart, which do not survive one headless. after any
 // restart, a requested fresh start too: its first Stop hook would otherwise overwrite the list
 const crons = host.cronNotice()
-if (crons) host.send(channelTag('local', { from: 'switchboard' }, crons), 'local switchboard')
+if (crons) host.send(channelTag('local', { from: 'wstack' }, crons), 'local wstack')
 void remoteControl()
 
 let checkingUsage = false

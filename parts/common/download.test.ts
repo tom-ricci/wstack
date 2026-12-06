@@ -6,7 +6,7 @@ import { saveTo } from './download.ts'
 
 const dirs: string[] = []
 function scratch(): string {
-  const dir = mkdtempSync(join(tmpdir(), 'switchboard-download-'))
+  const dir = mkdtempSync(join(tmpdir(), 'wstack-download-'))
   dirs.push(dir)
   return dir
 }

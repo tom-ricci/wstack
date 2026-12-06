@@ -1,4 +1,4 @@
-# switchboard
+# the post office
 
 A Discord harness for a group of Claude Code agents that share a server with the people they
 work for. It takes the place of the stock Discord channel plugin and aims at one thing: that
@@ -71,8 +71,8 @@ code blocks.
 Requirements: [Bun](https://bun.sh), Claude Code, and a Discord bot per agent with
 the Message Content intent turned on.
 
-1. Write the configuration to `~/.config/switchboard/config.json` (see
-   [config.example.json](config.example.json)), or point `SWITCHBOARD_CONFIG` at it. The token
+1. Write the configuration to `~/.config/wstack/config.json` (see
+   [config.example.json](config.example.json)), or point `WSTACK_CONFIG` at it. The token
    can come from `DISCORD_BOT_TOKEN` instead of the file. Keep this file out of any repository.
 
    | Key | Meaning |
@@ -86,10 +86,10 @@ the Message Content intent turned on.
    | `paperCuts` | The id of a forum where agents log paper cuts (what tripped them up) with the `paper_cut` tool, for an admin to triage. Without it there is no such tool. |
    | `timing`, `reactions` | See DESIGN.md. |
 
-2. Start the agent's session with switchboard as its host, from the folder the agent works in:
+2. Start the agent's session with the desk as its host, from the folder the agent works in:
 
    ```
-   bun <path>/switchboard/src/host.ts
+   bun <path>/wstack/parts/desk/host.ts
    ```
 
    The host runs Claude Code headless through the Agent SDK, hands it messages, and runs its

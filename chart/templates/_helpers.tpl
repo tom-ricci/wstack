@@ -1,17 +1,17 @@
 {{/* The labels every object of a component carries: (dict "role" "agent" "id" "ada"). */}}
-{{- define "switchboard.labels" -}}
-app.kubernetes.io/part-of: switchboard
-switchboard/role: {{ .role }}
+{{- define "wstack.labels" -}}
+app.kubernetes.io/part-of: wstack
+wstack/role: {{ .role }}
 {{- with .id }}
-switchboard/agent: {{ . }}
+wstack/agent: {{ . }}
 {{- end }}
 {{- end }}
 
 {{/*
-One agent's harness config, as JSON: (dict "root" $ "agent" $agent). It is the agent's desk in the
+One agent's harness config, as JSON: (dict "root" $ "agent" $agent). It is the agent's mailbox in the
 post office, and the agent's own config adds where the post office is.
 */}}
-{{- define "switchboard.harness" -}}
+{{- define "wstack.harness" -}}
 {{- $values := .root.Values -}}
 {{- $agent := .agent -}}
 {{- $others := list -}}

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_FEATURES, DEFAULT_TIMING, type Config, type Features, type Timing } from '@wstack/common/config.ts'
 import { instructions, toolList } from './tools.ts'
-import { Switchboard, type Passer, type Selector } from './core.ts'
+import { Core, type Passer, type Selector } from './core.ts'
 import { createManager, curedByFreshStart, mayRestart, type ManagedAgent, type Runner } from './manager.ts'
 import { createRouter, parse, type RouterConfig } from '@wstack/router/router.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
@@ -13,7 +13,7 @@ const ADMIN = 'admin1'
 const MEMBER = 'member1'
 const GENERAL = 'general'
 
-type Agent = { id: string; core: Switchboard; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
+type Agent = { id: string; core: Core; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
 type Extra = { hold?: (id: string) => string | null; config?: Partial<Config>; features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
@@ -38,7 +38,7 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, e
     const transport = new FakeTransport(server, server.users.get(id)!)
     const got: Notification[] = []
     const permissions: [string, boolean][] = []
-    const core = new Switchboard({
+    const core = new Core({
       config, store, transport, now: clock.now,
       emit: n => got.push(n),
       selector,
@@ -833,7 +833,7 @@ describe('things a review found', () => {
 
   test('the agent cannot upload its own state or the file its token came from', async () => {
     const { mkdirSync, writeFileSync, rmSync } = await import('fs')
-    const dir = '/tmp/switchboard-test'
+    const dir = '/tmp/wstack-test'
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir + '/inbox', { recursive: true })
     writeFileSync(dir + '/record.sqlite', 'x')
@@ -1317,7 +1317,7 @@ describe('interrupting a turn for a follow-up', () => {
     // and the follow-up says who stopped the turn: Claude Code's "[Request interrupted by user]" alone
     // was once read by an agent as the person telling it to stop and hold everything
     const got = w.agents.agentA!.got as { meta: Record<string, string> }[]
-    expect(got[1]!.meta.interrupted).toContain('switchboard')
+    expect(got[1]!.meta.interrupted).toContain('wstack')
     expect(got[0]!.meta.interrupted).toBeUndefined()
     // a message from someone else does not interrupt
     w.server.post(MEMBER, GENERAL, '<@agentA> unrelated')

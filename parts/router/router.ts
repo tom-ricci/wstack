@@ -6,7 +6,7 @@
  * picks still receive the whole message with its context, straight from their own harness, and
  * answer for themselves. The agents it does not pick keep the message as context.
  *
- * Each agent's harness asks it: a desk in the post office by calling the manager it runs in, a
+ * Each agent's harness asks it: a mailbox in the post office by calling the manager it runs in, a
  * harness in an agent's own container over HTTP (POST /select on the manager). The first to ask
  * about a message starts the decision; the others, asking about the same message, wait for the same
  * answer, so every agent hears the same thing. The decision is made by a small, fast model: here, through

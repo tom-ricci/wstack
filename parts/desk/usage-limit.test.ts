@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { DEFAULT_REACTIONS } from '@wstack/common/config.ts'
-import { Switchboard } from '@wstack/post-office/core.ts'
+import { Core } from '@wstack/post-office/core.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { SessionHost, type UserMessage } from './session-host.ts'
 import { Store } from '@wstack/common/store.ts'
@@ -84,7 +84,7 @@ describe('the harness, out of usage', () => {
     const config = testConfig({ stateDir: '/tmp/limit-test', admins: ['admin1'], channels: ['general1'], features: {} })
     const store = new Store(':memory:')
     const got: Notification[] = []
-    const core = new Switchboard({ config, store, transport: new FakeTransport(server, server.users.get('botA')!), now: () => t, emit: n => void got.push(n) })
+    const core = new Core({ config, store, transport: new FakeTransport(server, server.users.get('botA')!), now: () => t, emit: n => void got.push(n) })
     await core.start()
     store.setFact('limited_until', String(t + 3_600_000))
     const msg = server.post('admin1', 'general1', '<@botA> hello?')

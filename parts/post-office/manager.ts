@@ -15,7 +15,7 @@
  * How an agent is started and stopped is behind a small Runner: each agent restarting itself, or
  * pods in Kubernetes.
  *
- *   SWITCHBOARD_MANAGER_CONFIG=/path/manager.json bun src/manager.ts
+ *   WSTACK_MANAGER_CONFIG=/path/manager.json bun src/manager.ts
  */
 
 import { appendFileSync, chmodSync, readFileSync, rmSync } from 'fs'
@@ -49,12 +49,12 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
   adminSocket?: string
   /**
    * The post office (postoffice.ts): agents whose Discord connection, record and delivery rules run
-   * here, each reaching its session over a link at /link. Each desk names the agent's harness
+   * here, each reaching its session over a link at /link. Each mailbox names the agent's harness
    * config (as the agent would have it), and the files holding its bot token and its link token.
    */
   postOffice?: {
     dir: string
-    desks: { id: string; config: string; botTokenFile: string; linkTokenFile: string }[]
+    mailboxes: { id: string; config: string; botTokenFile: string; linkTokenFile: string }[]
     /** Programs that may send agents messages (POST /say), each with the file holding its token. */
     programs?: { name: string; tokenFile: string }[]
   }
@@ -319,7 +319,7 @@ export function createManager(
 
     /**
      * A deploy's orders for one agent: one to get ready for, and when parked agents were last
-     * released. A desk in the post office passes them on over the agent's link; a harness in an
+     * released. A mailbox in the post office passes them on over the agent's link; a harness in an
      * agent's own container polls for them.
      */
     orders(agentId: string): { prepare: { id: string; reason?: string; notes?: string; others: string[] } | null; releasedAt: number } {
@@ -413,34 +413,34 @@ export function createManager(
 }
 
 if (import.meta.main) {
-  const path = process.env.SWITCHBOARD_MANAGER_CONFIG
+  const path = process.env.WSTACK_MANAGER_CONFIG
   if (!path) {
-    console.error('SWITCHBOARD_MANAGER_CONFIG is not set')
+    console.error('WSTACK_MANAGER_CONFIG is not set')
     process.exit(1)
   }
   const config = { port: 8765, model: 'sonnet', ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<ManagerConfig>) } as ManagerConfig
   const logFile = config.log?.replace(/decisions\.jsonl$/, 'manager.jsonl')
   const runner = config.runner === 'kubernetes' ? kubernetesRunner(config.namespace ?? 'default') : selfRunner
   // the orders that stop and restart agents are only taken with this secret. agents never have it
-  const adminSecret = process.env.SWITCHBOARD_ADMIN_SECRET
+  const adminSecret = process.env.WSTACK_ADMIN_SECRET
   // the manager's bot and the post office both come after the manager; the hooks reach them late
   let bot: ManagerBot | null = null
   let office: PostOffice | null = null
-  const deskOf = (agent: ManagedAgent) => (office ? [...office.desks.values()].find(d => d.transport.me().id === agent.id) : undefined)
+  const mailboxOf = (agent: ManagedAgent) => (office ? [...office.mailboxes.values()].find(d => d.transport.me().id === agent.id) : undefined)
   const manager = createManager(
     config,
     runner,
     entry => {
       const line = JSON.stringify({ at: new Date().toISOString(), ...entry })
-      console.error(`switchboard manager: ${line}`)
+      console.error(`wstack manager: ${line}`)
       if (logFile) appendFileSync(logFile, line + '\n')
     },
     {
       // behind the post office, an agent is told to start afresh over its link
       askFresh: async (agent, reason) => {
-        const desk = deskOf(agent)
-        if (!desk?.link.connected) return false
-        await desk.link.call('start-afresh', { reason })
+        const mailbox = mailboxOf(agent)
+        if (!mailbox?.link.connected) return false
+        await mailbox.link.call('start-afresh', { reason })
         return true
       },
       notice: n => void bot?.post(n.text, { name: n.name, actions: n.actions }),
@@ -465,7 +465,7 @@ if (import.meta.main) {
     return null
   }
   const ADMIN_PATHS = /^\/(restart|stop-all|start-all|prepare|release)(\/|$)/
-  const officeLog = (line: string) => console.error(`switchboard post office: ${line}`)
+  const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
   // the front door: its own listener, so a tunnel to it reaches nothing else of the manager's
   const door = config.frontDoor
     ? createFrontDoor(
@@ -480,23 +480,23 @@ if (import.meta.main) {
         {
           store: new AskStore(config.frontDoor.db, config.frontDoor.keysFile ? readKeysFile(config.frontDoor.keysFile) : []),
           discord: config.frontDoor.webhookFile ? new Webhook({ webhook: readFileSync(config.frontDoor.webhookFile, 'utf8').trim(), guild: config.frontDoor.guild }) : undefined,
-          log: line => console.error(`switchboard front door: ${line}`),
+          log: line => console.error(`wstack front door: ${line}`),
         },
       )
     : null
   office = config.postOffice
     ? new PostOffice({
-        onLongAway: (desk, ms) => {
-          const name = desk.transport.me().name || desk.id
+        onLongAway: (mailbox, ms) => {
+          const name = mailbox.transport.me().name || mailbox.id
           void bot?.post(`${name}'s session has been gone for ${Math.round(ms / 60_000)} minutes: messages for it are waiting.`, { name, actions: ['restart'] })
         },
         answer: door ? (askId, author, text) => door.answer(askId, author, text) : undefined,
         dir: config.postOffice.dir,
         log: officeLog,
-        // the desks run in this process: they ask the router and the supervisor by calling them,
+        // the mailboxes run in this process: they ask the router and the supervisor by calling them,
         // whatever address the agent's own config names
         manager,
-        desks: config.postOffice.desks.map(d => {
+        mailboxes: config.postOffice.mailboxes.map(d => {
           const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
           return {
             id: d.id,
@@ -520,18 +520,18 @@ if (import.meta.main) {
       if (request.method === 'POST' && url.pathname === '/say' && office) return office.say(request)
       if (request.method === 'GET' && url.pathname === '/agents' && office) return office.agents(request)
       try {
-        // agents reach the router and the supervisor only through their desks, signed in over the
+        // agents reach the router and the supervisor only through their mailboxes, signed in over the
         // link: there is no route here that takes a caller's word for which agent it is
         if (url.pathname === '/status') return Response.json(await manager.status())
         if (ADMIN_PATHS.test(url.pathname)) {
-          if (!adminSecret || request.headers.get('x-switchboard-admin') !== adminSecret) return new Response('forbidden', { status: 403 })
+          if (!adminSecret || request.headers.get('x-wstack-admin') !== adminSecret) return new Response('forbidden', { status: 403 })
           const answer = await admin(request, url)
           if (answer) return answer
         }
       } catch (e) {
         return Response.json({ error: String(e) }, { status: 400 })
       }
-      return new Response('switchboard manager', { status: url.pathname === '/' ? 200 : 404 })
+      return new Response('wstack manager', { status: url.pathname === '/' ? 200 : 404 })
     },
   })
   // the admin socket: whoever can open it is an admin (on a host, root), so it needs no secret.
@@ -552,30 +552,30 @@ if (import.meta.main) {
     })
     chmodSync(config.adminSocket, 0o600)
   }
-  console.error(`switchboard manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
+  console.error(`wstack manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
   if (door && config.frontDoor) {
     Bun.serve({ port: config.frontDoor.port, hostname: config.frontDoor.host ?? '0.0.0.0', idleTimeout: MAX_WAIT_SECONDS + 20, fetch: door.fetch })
-    console.error(`switchboard front door: listening on ${config.frontDoor.host ?? '0.0.0.0'}:${config.frontDoor.port}`)
+    console.error(`wstack front door: listening on ${config.frontDoor.host ?? '0.0.0.0'}:${config.frontDoor.port}`)
   }
   if (office) {
     await office.start()
-    officeLog(`${office.desks.size} desks open`)
+    officeLog(`${office.mailboxes.size} mailboxes open`)
   }
   if (config.bot) {
-    const desks = office
+    const mailboxes = office
     bot = new ManagerBot({
       token: readFileSync(config.bot.tokenFile, 'utf8').trim(),
       admins: config.bot.admins,
       servers: config.bot.servers,
       opsChannel: config.bot.opsChannel,
       ops: manager,
-      desks: desks
-        ? () => [...desks.desks.values()].map(d => ({ name: config.agents.find(a => a.id === d.transport.me().id)?.name ?? d.id, ...d.state() }))
+      mailboxes: mailboxes
+        ? () => [...mailboxes.mailboxes.values()].map(d => ({ name: config.agents.find(a => a.id === d.transport.me().id)?.name ?? d.id, ...d.state() }))
         : undefined,
-      log: line => console.error(`switchboard bot: ${line}`),
+      log: line => console.error(`wstack bot: ${line}`),
     })
     await bot.start().catch(e => {
-      console.error(`switchboard bot: could not start: ${e}`)
+      console.error(`wstack bot: could not start: ${e}`)
       bot = null
     })
   }

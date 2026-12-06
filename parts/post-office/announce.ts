@@ -1,7 +1,7 @@
 /**
  * A deploy's patch notes, for people: posted to a Discord channel through a webhook. The agents
  * get the same notes in their fresh-session notice (handoff.ts); this is the operator's copy.
- * `switchboard-prepare announce` runs it on the host, which can reach Discord; the manager can't.
+ * `wstack-prepare announce` runs it on the host, which can reach Discord; the manager can't.
  */
 
 import { chunk } from '@wstack/common/format.ts'

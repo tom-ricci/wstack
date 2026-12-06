@@ -1,16 +1,18 @@
 #!/bin/sh
-# Runs one agent: switchboard hosts its Claude Code session through the Agent SDK (src/host.ts).
+# Runs one agent: the desk hosts its Claude Code session through the Agent SDK (parts/desk/host.ts).
 # The container lives as long as the host does, so the host exiting restarts the agent under the
 # container's restart policy. That is also how an agent gets a fresh conversation: the host
 # leaves a marker and exits, and the next start sees the marker.
 #
 # Expects:
-#   SWITCHBOARD_CONFIG   path to this agent's switchboard config (a mounted file)
+#   WSTACK_CONFIG   path to this agent's wstack config (a mounted file)
 #   AGENT_INSTRUCTIONS   optional path to a CLAUDE.md for this agent (a mounted file)
 set -eu
 
 work="$HOME/work"
-state="$HOME/.local/state/switchboard"
+state="$HOME/.local/state/wstack"
+# the folder had its old name (switchboard) before: move it once, so nothing kept there is lost
+if [ -d "$HOME/.local/state/switchboard" ] && [ ! -e "$state" ]; then mv "$HOME/.local/state/switchboard" "$state"; fi
 mkdir -p "$work" "$state"
 cd "$work"
 [ -n "${AGENT_INSTRUCTIONS:-}" ] && cp "$AGENT_INSTRUCTIONS" "$work/CLAUDE.md"
@@ -37,7 +39,7 @@ fs.writeFileSync(path, JSON.stringify(config, null, 2))
 
 # a refused request ends the turn with an error instead of opening a dialog nobody would answer
 export CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1
-export SWITCHBOARD_STATE_DIR="$state"
+export WSTACK_STATE_DIR="$state"
 # the harness's tools are in the session from the start: deferred, a model reaches only for the
 # ones it already knows (found live: with passing on, no agent ever loaded the pass tool)
 export ENABLE_TOOL_SEARCH=false
@@ -54,4 +56,4 @@ start_own() {
 }
 
 start_own
-exec bun /opt/switchboard/src/host.ts
+exec bun /opt/wstack/parts/desk/host.ts

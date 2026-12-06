@@ -7,7 +7,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      switchboard/role: agent
+      wstack/role: agent
   policyTypes: [Ingress, Egress]
   # nothing reaches an agent
   ingress: []
@@ -15,7 +15,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              switchboard/role: manager
+              wstack/role: manager
       ports:
         - port: 8765
     # the internet, but not the cluster's own addresses, so not each other and not the API server
@@ -42,16 +42,16 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      switchboard/role: manager
+      wstack/role: manager
   policyTypes: [Ingress]
   ingress:
     - from:
         - podSelector:
             matchLabels:
-              switchboard/role: agent
+              wstack/role: agent
         - podSelector:
             matchLabels:
-              switchboard/role: program
+              wstack/role: program
       ports:
         - port: 8765
     {{- if (.Values.frontDoor | default dict).enabled }}

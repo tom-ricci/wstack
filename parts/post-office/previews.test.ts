@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { Switchboard } from './core.ts'
+import { Core } from './core.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { Store } from '@wstack/common/store.ts'
 import type { Notification } from '@wstack/common/types.ts'
@@ -16,7 +16,7 @@ function world(previewer?: (a: { name: string }[]) => Promise<string | null>) {
   const config = testConfig({ stateDir: '/tmp/previews-test', admins: ['admin1'], channels: ['general1'], features: {} })
   const got: Notification[] = []
   const asked: string[][] = []
-  const core = new Switchboard({
+  const core = new Core({
     config, store: new Store(':memory:'), transport: new FakeTransport(server, server.users.get('botA')!), emit: n => void got.push(n),
     ...(previewer ? { previewer: async a => (asked.push(a.map(x => x.name)), previewer(a)) } : {}),
   })

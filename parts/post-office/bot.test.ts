@@ -20,7 +20,7 @@ function fakeOps() {
   const deps: BotDeps = {
     ops,
     admins: ['admin1'],
-    desks: () => [{ name: 'Ada', linked: true, parked: false, open: 2, session: 'working' }],
+    mailboxes: () => [{ name: 'Ada', linked: true, parked: false, open: 2, session: 'working' }],
   }
   return { deps, done }
 }

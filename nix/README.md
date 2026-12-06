@@ -4,12 +4,12 @@ Built with Nix (`dockerTools.streamLayeredImage`), one per component. Each packa
 that streams the image as a tarball:
 
 ```sh
-$(nix build --print-out-paths .#agent-image) | docker load      # switchboard-agent:latest
-$(nix build --print-out-paths .#manager-image) | docker load    # switchboard-manager:latest
+$(nix build --print-out-paths .#agent-image) | docker load      # wstack-agent:latest
+$(nix build --print-out-paths .#manager-image) | docker load    # wstack-manager:latest
 ```
 
 - **agent**: an agent as the chart runs it (`switchboard/deploy/agent-entrypoint.sh`): Claude
-  Code, switchboard at `/opt/switchboard`, and the tools an agent reaches for (git, curl, jq,
+  Code, switchboard at `/opt/wstack`, and the tools an agent reaches for (git, curl, jq,
   ripgrep, tmux, node, bun...). It carries Nix and its database, so an agent can still
   `nix shell` whatever it lacks.
 - **manager**: the manager, with Claude Code for the router's `claude -p` and nothing an agent

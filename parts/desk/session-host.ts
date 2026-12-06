@@ -255,7 +255,7 @@ export class SessionHost {
     const at = new Date(this.limitedUntil).toISOString().slice(11, 16)
     const note = channelTag(
       'local',
-      { from: 'switchboard' },
+      { from: 'wstack' },
       `Your last turn stopped because the team's Claude plan ran out of usage (${error.slice(0, 200)}). It reset at ${at} UTC. ` +
         (again.length ? 'Here again is what you were handling when it stopped; carry on with it.' : 'Carry on with what you were doing.'),
     )

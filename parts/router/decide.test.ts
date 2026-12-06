@@ -171,7 +171,7 @@ describe('an agent asking the router about a message with files', () => {
     expect((await fetchFiles(attachments, (async (url: string) => cdn(url)) as unknown as typeof fetch)).map(f => [f.index, f.name])).toEqual([[0, 'memo.ogg'], [1, 'report.pdf']])
   })
 
-  // a desk asks the manager it runs in; the files come from the CDN
+  // a mailbox asks the manager it runs in; the files come from the CDN
   const selectorOver = (select: ManagerService['select'], fetcher: typeof fetch) => routing({ select } as ManagerService, () => 'agentA', () => {}, () => {}, fetcher).selector
 
   test('sends them only when asked for them, and never where they are', async () => {
@@ -179,7 +179,7 @@ describe('an agent asking the router about a message with files', () => {
     let fetched = 0
     const fetcher = (async (url: string) => (fetched++, cdn(url))) as unknown as typeof fetch
     const select = selectorOver(async request => {
-      // what a desk hands the manager is what would have gone over the wire
+      // what a mailbox hands the manager is what would have gone over the wire
       sent.push(JSON.parse(JSON.stringify(request)))
       return sent.length === 1 ? { need: 'files' } : { wake: ['agentA'], attachments: 'Attachments (5)…' }
     }, fetcher)

@@ -12,7 +12,7 @@ sb ask "..."  ───────────►  stores the ask  ──webhoo
 sb wait <id>  ◄─────────── the answer      ◄────────────  an agent's reply to the ask
 ```
 
-It runs inside switchboard's manager, beside the post office (`../postoffice.ts`), on a port of its
+It runs inside the manager, beside the post office (`../post-office/postoffice.ts`), on a port of its
 own: that port is the only one meant to be reached from outside (a tunnel to it).
 
 Only a reply to the ask goes back. Whatever else the agents say in the post stays in Discord, so the

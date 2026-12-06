@@ -3,7 +3,7 @@
  * Gets agents ready for a deploy, through the manager's admin socket, and waits until they are:
  * each one writes a handoff and parks, so a restart loses nothing.
  *
- *   bun src/prepare.ts --socket /run/switchboard-admin/admin.sock prepare (--all | AGENT...)
+ *   bun src/prepare.ts --socket /run/wstack-admin/admin.sock prepare (--all | AGENT...)
  *       [--reason TEXT] [--notes-file FILE] [--timeout SECONDS]
  *   bun src/prepare.ts --socket ... release
  *   bun src/prepare.ts announce --notes-file FILE [--reason TEXT] [--webhook-file FILE]
@@ -29,7 +29,7 @@ function take(flag: string): string | undefined {
   const [, value] = args.splice(i, 2)
   return value
 }
-const socket = take('--socket') ?? '/run/switchboard-admin/admin.sock'
+const socket = take('--socket') ?? '/run/wstack-admin/admin.sock'
 const reason = take('--reason')
 const notesFile = take('--notes-file')
 const webhookFile = take('--webhook-file')
@@ -46,7 +46,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<{ 
   return { status: response.status, data: (await response.json().catch(() => ({}))) as T }
 }
 
-const say = (line: string) => console.log(`switchboard-prepare: ${line}`)
+const say = (line: string) => console.log(`wstack-prepare: ${line}`)
 
 if (command === 'release') {
   const { data } = await call<{ released: string[] }>('POST', '/release')

@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * The router service: the one part of switchboard that holds a model login. It is given a
+ * The router service: the one part of wstack that holds a model login. It is given a
  * message written out with the roster of agents (as router.ts writes them), the ids it may name,
  * and the images that go with the message, and answers with the ids of the agents to wake.
  *
@@ -8,7 +8,7 @@
  * the model, so it cannot be used to ask the model anything else, and it keeps nothing: every
  * request is decided on its own. The images are checked here again for type and size.
  *
- *   SWITCHBOARD_DECIDE_CONFIG=/path/decide.json bun src/decide.ts
+ *   WSTACK_DECIDE_CONFIG=/path/decide.json bun src/decide.ts
  */
 
 import { readFileSync } from 'fs'
@@ -73,9 +73,9 @@ export async function decide(config: DecideConfig, request: DecideRequest, ask =
 }
 
 if (import.meta.main) {
-  const path = process.env.SWITCHBOARD_DECIDE_CONFIG
+  const path = process.env.WSTACK_DECIDE_CONFIG
   if (!path) {
-    console.error('SWITCHBOARD_DECIDE_CONFIG is not set')
+    console.error('WSTACK_DECIDE_CONFIG is not set')
     process.exit(1)
   }
   const config = { port: 8766, model: 'sonnet', ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<DecideConfig>) } as DecideConfig
@@ -93,8 +93,8 @@ if (import.meta.main) {
           return Response.json({ error: String(e) }, { status: 502 })
         }
       }
-      return new Response('switchboard router service', { status: url.pathname === '/' ? 200 : 404 })
+      return new Response('wstack router service', { status: url.pathname === '/' ? 200 : 404 })
     },
   })
-  console.error(`switchboard router service: listening on ${config.host ?? '127.0.0.1'}:${config.port}, deciding with ${config.model}`)
+  console.error(`wstack router service: listening on ${config.host ?? '127.0.0.1'}:${config.port}, deciding with ${config.model}`)
 }
