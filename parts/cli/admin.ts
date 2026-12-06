@@ -200,7 +200,7 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
     case 'restore': {
       const id = agentId(words, 'wstack restore <id> --from <date> [--yes] | wstack restore <id> --list')
       const backup = [...where(a), 'exec', BACKUP.deployment, '-c', BACKUP.container, '--', BACKUP.command]
-      if (flags.list === true) return (await a.kube.run([...backup, 'list', id], { inherit: true })).code === 0 ? 0 : 1
+      if (flags.list === true) return (await a.kube.run([...backup, 'snapshots', id], { inherit: true })).code === 0 ? 0 : 1
       const from = flags.from
       if (typeof from !== 'string' || !from) throw new Usage('wstack restore <id> --from <date> (a date, a snapshot id, or latest)')
       if (flags.yes !== true) {

@@ -77,7 +77,7 @@ describe.skipIf(!helm)('airlock in the chart', () => {
     })
     // the post office knows its token, so its messages to the agent come from "airlock"
     const manager = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
-    expect(manager.postOffice.programs).toContainEqual({ name: 'airlock', tokenFile: '/secrets/programs/airlock' })
+    expect(manager.postOffice.programs).toContainEqual({ name: 'airlock', tokenFile: '/secrets/programs/airlock', dms: true })
     expect(Object.keys(find(docs, 'Secret', 'programs').data!)).toContain('airlock')
     // a token kept elsewhere
     const other = render({ ...office, programs: { airlock: { ...office.programs.airlock, github: { login: 'ada-bot', secret: 'agent-ada-github' } } } })
@@ -90,7 +90,15 @@ describe.skipIf(!helm)('airlock in the chart', () => {
     expect(container(intake).image).toBe('wstack-router:latest')
     expect(container(intake).command).toEqual(['bun', '/opt/wstack/programs/airlock/src/intake-service.ts'])
     expect(container(intake).envFrom).toEqual([{ secretRef: { name: 'claude-login' } }])
-    expect(container(intake).env).toEqual([{ name: 'WSTACK_INTAKE_CONFIG', value: '/config/intake.json' }])
+    expect(container(intake).env).toEqual([
+      { name: 'WSTACK_INTAKE_CONFIG', value: '/config/intake.json' },
+      { name: 'IS_SANDBOX', value: '1' },
+      // its only way out is the egress proxy, to Anthropic, like the router's
+      { name: 'HTTPS_PROXY', value: 'http://egress-proxy.crew.svc:3128' },
+      { name: 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', value: '1' },
+    ])
+    expect(intake.spec.template.metadata.labels['wstack/egress']).toBe('anthropic')
+    expect(intake.spec.template.spec.priorityClassName).toBe('wstack-essential')
     expect(pod(intake).automountServiceAccountToken).toBe(false)
     expect(pod(intake).enableServiceLinks).toBe(false)
     expect(container(intake).securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })

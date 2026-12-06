@@ -230,6 +230,8 @@ essentials:
   # the converter, beside the manager: whisper and ffmpeg are slower on less cpu
   convert: { cpu: "1", memory: 1Gi }
   router: { cpu: 500m, memory: 1Gi }
+  # airlock's intake (programs.airlock), a model service like the router
+  intake: { cpu: 250m, memory: 512Mi }
   # each program
   program: { cpu: 50m, memory: 128Mi }
   proxy: { cpu: 50m, memory: 64Mi }

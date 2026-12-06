@@ -46,7 +46,7 @@ Deployment's container:
 
 ```
 kubectl -n <ns> exec deploy/backup -c backup -- wstack-backup restore <id> --from <date>
-kubectl -n <ns> exec deploy/backup -c backup -- wstack-backup list <id>
+kubectl -n <ns> exec deploy/backup -c backup -- wstack-backup snapshots <id>
 ```
 
 `<id>` is an agent's id (its home), or whatever else the backup program keeps (`shared`,

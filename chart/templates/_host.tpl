@@ -155,9 +155,12 @@ means privileged in the pod's user namespace: rootless docker needs to make name
       mountPath: /etc/subgid
       subPath: subgid
       readOnly: true
-    # the agent's home at the same path, so `docker run -v ~/work:/work` finds the agent's files
+    # the agent's home and /shared at the same paths, so `docker run -v ~/work:/work` (or
+    # -v /shared/x:/x) finds the agent's files
     - name: home
       mountPath: /home/claude
+    - name: shared
+      mountPath: /shared
 {{- end }}
 {{- end }}
 

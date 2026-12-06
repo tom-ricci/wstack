@@ -176,14 +176,17 @@ spec:
     metadata:
       labels:
         {{- include "wstack.labels" (dict "role" "airlock-intake") | nindent 8 }}
-        # a model service: its way out is Anthropic's API only, like the router's
+        # a model service: its way out is Anthropic's API only, through the egress proxy, like the
+        # router's
         wstack/model-service: "true"
+        wstack/egress: anthropic
       annotations:
         checksum/config: {{ toJson $intake | sha256sum }}
     spec:
       automountServiceAccountToken: false
       # no environment about the cluster's services: the intake has no business with them
       enableServiceLinks: false
+      priorityClassName: wstack-essential
       containers:
         - name: intake
           image: {{ .Values.routerImage | quote }}
@@ -192,11 +195,15 @@ spec:
           env:
             - name: WSTACK_INTAKE_CONFIG
               value: /config/intake.json
+            - name: IS_SANDBOX
+              value: "1"
+            {{- include "wstack.anthropicEgress" $ | nindent 12 }}
           envFrom:
             - secretRef:
                 name: claude-login
           ports:
             - containerPort: 8767
+          {{- include "wstack.essential" (dict "root" $ "part" "intake") | nindent 10 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

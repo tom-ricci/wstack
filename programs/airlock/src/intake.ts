@@ -40,8 +40,9 @@ function minimalEnv(home: string, cfgDir: string): Record<string, string> {
     CLAUDE_CODE_OAUTH_TOKEN: token,
     CLAUDE_CODE_DISABLE_ADVISOR_TOOL: "1",
   };
-  // the egress proxy, when the office puts the intake behind one
-  for (const k of ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"]) {
+  // the egress proxy, when the office puts the intake behind one; Claude Code's own switches for
+  // running as root in a container (IS_SANDBOX) and for asking nothing but the API
+  for (const k of ["HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "IS_SANDBOX", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]) {
     const v = process.env[k];
     if (v) env[k] = v;
   }

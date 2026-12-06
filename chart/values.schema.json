@@ -214,6 +214,7 @@
       "type": "object",
       "properties": {
         "manager": { "$ref": "#/definitions/size" },
+        "intake": { "$ref": "#/definitions/size" },
         "convert": { "$ref": "#/definitions/size" },
         "router": { "$ref": "#/definitions/size" },
         "program": { "$ref": "#/definitions/size" },

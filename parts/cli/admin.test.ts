@@ -138,7 +138,7 @@ describe('the wstack CLI, for admins', () => {
   test('restore --list asks the backup program', async () => {
     const { kube, calls } = fakeKube()
     await run(['restore', 'ada', '--list'], kube)
-    expect(calls).toEqual(['(through) -n wstack exec deploy/backup -c backup -- wstack-backup list ada'])
+    expect(calls).toEqual(['(through) -n wstack exec deploy/backup -c backup -- wstack-backup snapshots ada'])
   })
 
   test('help, and what is not a command', async () => {
