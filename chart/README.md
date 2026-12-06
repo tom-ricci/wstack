@@ -70,7 +70,8 @@ needs the Secret `front-door` with `WEBHOOK` (a webhook into the forum the asks 
 **Agents moving in from elsewhere** keep what they had: an agent can have its own `image` (more
 tools baked in, `mkAgentImage`), `model`, `effort` and `env` (over the office's), `policy` (over
 the office's), a `home` that already exists on the node (`home.hostPath`, owned by uid 1500, in
-place of a new volume), and more `volumes`, `volumeMounts` and `ports` (raw Kubernetes).
+place of a new volume), and more `volumes` and `volumeMounts` (raw Kubernetes). Every agent also
+runs the executables in its own `~/.config/agent-start.d` at each start.
 
 What the rules enforce:
 
@@ -78,8 +79,10 @@ What the rules enforce:
   cluster, its siblings included.
 - The manager may get, delete and (to stop them) scale the agents named in the values, and
   nothing else. Deleting a pod is how one is restarted: its StatefulSet starts it again.
-- Agents can reach the internet and the manager. They can't reach each other, and nothing but
-  the agents can reach the manager.
+- Agents can reach the internet and the manager, and (with `network.coworkers`) each other. Only
+  agents and programs reach the manager, and only the manager reaches the router.
+- The router reaches nothing but the egress proxy, which lets through api.anthropic.com and
+  nothing else.
 
 A changed config or CLAUDE.md restarts the pods it belongs to (a checksum annotation). An agent
 taken out of the values is stopped, and its volume is kept: Helm leaves a StatefulSet's volumes
@@ -87,3 +90,80 @@ in place, so deleting one is done by hand.
 
 `test/chart.test.ts` renders the chart and checks what it makes (it runs when helm is on PATH). The chart started as a port of the old `deploy/k8s.ts`, checked
 object for object before that script was removed.
+
+## How the agents sit on the machine
+
+Each of these is a setting for the whole office that an agent can have its own of, key by key
+(`devices: { kvm: true }` for the office and `devices: { kvm: false }` on one agent leaves that
+one without it).
+
+**Devices** (`devices: { kvm, gpu }`, both off). `kvm` gives the agent `/dev/kvm`, shared: the
+chart runs the [generic device plugin](https://github.com/squat/generic-device-plugin) on every
+node, which offers it as `devic.es/kvm` (`devicePlugins.kvm.shares` of them a node). The node's
+`/dev/kvm` must be readable and writable by everyone (mode 0666, systemd's default), because the
+agent is not root and, with docker, not even a user the node knows. `gpu` gives the agent a time
+slice of an NVIDIA GPU: the chart runs the [NVIDIA device plugin](https://github.com/NVIDIA/k8s-device-plugin)
+with time slicing (`devicePlugins.gpu.slices` agents to a GPU, taking turns, with no memory limit
+each), and the agent's pod uses the runtime class `nvidia`. The node needs:
+
+- the NVIDIA driver, and the [NVIDIA container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/)
+  (`nvidia-container-runtime` on the PATH k3s starts with);
+- k3s finds the runtime when it starts and adds it to its containerd config
+  (`grep nvidia /var/lib/rancher/k3s/agent/etc/containerd/config.toml`), and makes the
+  RuntimeClass `nvidia`. Elsewhere, make one, or set `devicePlugins.gpu.runtimeClassName: ""`
+  when nvidia is the node's default runtime.
+
+A cluster that already runs either plugin sets `devicePlugins.<kvm|gpu>.install: false`; the
+agents still ask for `devic.es/kvm` and `nvidia.com/gpu`.
+
+**Docker** (`docker`, off). The agent gets a docker daemon of its own: rootless docker
+(`dockerImage`, pinned) in a second container of its pod, with the socket in a folder only the two
+share (`DOCKER_HOST=unix:///run/docker/docker.sock`). The pod gets a user namespace of its own
+(`hostUsers: false`), so root in it is nobody on the node, and the daemon is not even that: it
+runs as the user `rootless` and is root only in a user namespace inside the pod's. The daemon's
+container is privileged, which in a user namespace means privileged over that namespace only:
+rootless docker needs to make namespaces and mounts. The agent's home is mounted in the daemon's
+container at the same path, so `docker run -v ~/work:/work` sees the agent's files. Images and
+containers go with the pod (an `emptyDir`). The node needs Linux 6.3 or later, a filesystem with
+idmapped mounts (ext4, xfs, btrfs, tmpfs; ZFS from 2.2) under `/var/lib/kubelet` and the agents' homes, and
+containerd 2.0 or later (Kubernetes 1.33 or later; k3s has both).
+
+**Network** (`network: { coworkers: true, lan: false }`). Every agent reaches the post office, DNS
+and the internet. With `coworkers`, it reaches the other agents with coworkers on, on any port,
+and they it. Without `lan`, it can't reach private addresses (10/8, 172.16/12, 192.168/16): not
+the LAN, not the cluster's pods and Services, not the API server. 100.64/10 stays reachable, for
+meshes like Tailscale. The rules are NetworkPolicies picking pods by labels the settings give them
+(`wstack/coworkers`, `wstack/lan`); they need a network policy controller (k3s has one built in).
+
+**The egress proxy.** The router holds the Claude login, so its only way out is `egress-proxy`, a
+tinyproxy (the `wstack-proxy` image) that lets through CONNECT to the hosts in `egressProxy.allow`
+(api.anthropic.com) on 443 and nothing else; plain http is refused, to those hosts too. The router
+finds it by `HTTPS_PROXY`, and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` keeps Claude Code from
+trying anywhere else. Any other model service does the same: the label `wstack/egress: anthropic`
+on its pod (whose NetworkPolicy, `anthropic-only`, lets it reach the proxy and DNS only) and the
+template `wstack.anthropicEgress` in its env.
+
+**Served ports** (`agents[].ports: [{ port, from: [CIDR…], protocol? }]`). Each port is a
+LoadBalancer Service, `agent-<id>-<port>`, open only to `from` (`loadBalancerSourceRanges`). On
+k3s, ServiceLB holds the port on every node's address and lets in only those ranges (its pods
+drop the rest before forwarding). A port can be served by one agent only, since the node has one
+of each. The agent's NetworkPolicy lets in the same ranges and the ServiceLB pods, which forward
+with their own address. For everyone, say `from: [0.0.0.0/0]`.
+
+**Resources.** The office's essential parts (the manager and converter, the router, the programs,
+the egress proxy, the device plugins) get exactly what `essentials` gives them (requests equal to
+limits: Guaranteed, the last pods a node takes memory from) and the PriorityClass
+`wstack-essential`, so on a full node they push out an agent, never the other way round. Agents get
+`wstack-agent`, ask for next to nothing (10m of cpu, 64Mi), and have no limit unless `resources:
+{ cpu, memory }` gives one (each container of the pod: the agent, and its docker).
+
+Leave room for the node itself: by default the kubelet lets pods have all of it, and a busy agent
+can starve the system. Reserve some for the system and Kubernetes, and evict before memory runs
+out, with the kubelet's flags (k3s: `--kubelet-arg`, or in `/etc/rancher/k3s/config.yaml`):
+
+```yaml
+kubelet-arg:
+  - system-reserved=cpu=500m,memory=1Gi
+  - kube-reserved=cpu=250m,memory=512Mi
+  - eviction-hard=memory.available<500Mi,nodefs.available<10%
+```
