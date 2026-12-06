@@ -29,7 +29,7 @@ state="$HOME/.local/state/wstack"
 if [ -d "$HOME/.local/state/switchboard" ] && [ ! -e "$state" ]; then mv "$HOME/.local/state/switchboard" "$state"; fi
 mkdir -p "$work" "$state"
 cd "$work"
-if [ -n "${AGENT_INSTRUCTIONS:-}" ] && [ -f "$AGENT_INSTRUCTIONS" ]; then cp "$AGENT_INSTRUCTIONS" "$work/CLAUDE.md"; fi
+if [ -n "${AGENT_INSTRUCTIONS:-}" ] && [ -f "$AGENT_INSTRUCTIONS" ]; then install -m 0644 "$AGENT_INSTRUCTIONS" "$work/CLAUDE.md"; fi
 
 # a home that has never run Claude Code would stop at its first-run questions (theme, and the
 # warning about running without permission prompts), which nobody is there to answer
@@ -108,10 +108,11 @@ EOF
   git config --global --replace-all credential.https://github.com.helper '!gh auth git-credential'
 fi
 
-# find-skills, as the image pins it. Written on every start, so a stale or edited copy is replaced
+# find-skills, as the image pins it. Written on every start, so a stale or edited copy is replaced.
+# install, not cp: the image's copy is read-only (it is in the nix store), and cp would give the
+# home's copy its mode, so the next start couldn't write over it
 if [ -f "$etc/skills/find-skills/SKILL.md" ]; then
-  mkdir -p "$HOME/.claude/skills/find-skills"
-  cp "$etc/skills/find-skills/SKILL.md" "$HOME/.claude/skills/find-skills/SKILL.md"
+  install -D -m 0644 "$etc/skills/find-skills/SKILL.md" "$HOME/.claude/skills/find-skills/SKILL.md"
 fi
 
 # a refused request ends the turn with an error instead of opening a dialog nobody would answer

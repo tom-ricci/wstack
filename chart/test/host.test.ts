@@ -100,7 +100,7 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     // dockerd itself, not the image's entrypoint (which wants a cgroup of its own), as the pod's root
     expect(docker.command).toEqual(['dockerd', '--host=unix:///socket/docker.sock', '--group=1500'])
     expect(docker.args).toBeUndefined()
-    expect(docker.securityContext).toEqual({ privileged: true })
+    expect(docker.securityContext).toEqual({ privileged: true, runAsUser: 0, runAsGroup: 0, runAsNonRoot: false })
     expect(docker.volumeMounts).toContainEqual({ name: 'docker-data', mountPath: '/var/lib/docker' })
     expect(docker.volumeMounts).toContainEqual({ name: 'docker-socket', mountPath: '/socket' })
     expect(docker.volumeMounts).toContainEqual({ name: 'home', mountPath: '/home/claude' })

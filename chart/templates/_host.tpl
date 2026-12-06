@@ -139,8 +139,12 @@ to the agent's group (1500), so only the agent uses it.
   imagePullPolicy: IfNotPresent
   # dockerd itself: no TCP port, only this socket
   command: [dockerd, --host=unix:///socket/docker.sock, --group=1500]
+  # root of the pod's user namespace, which the pod's own user (1500, never root) would otherwise be
   securityContext:
     privileged: true
+    runAsUser: 0
+    runAsGroup: 0
+    runAsNonRoot: false
   {{- include "wstack.agentResources" (dict "host" $h "devices" false) | nindent 2 }}
   volumeMounts:
     - name: docker-socket

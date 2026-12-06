@@ -41,7 +41,7 @@ function office() {
   }
   const gitConfig = (key: string) => Bun.spawnSync(['git', 'config', '--global', key], { env: { HOME: home, PATH: process.env.PATH } }).stdout.toString().trim()
   const ran = () => readFileSync(join(home, 'desk-ran'), 'utf8')
-  return { root, home, run, start, gitConfig, ran }
+  return { root, home, run, etc, start, gitConfig, ran }
 }
 
 describe.skipIf(!needs)("the agent's entrypoint", () => {
@@ -98,6 +98,19 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     const log = join(home, '.local', 'state', 'agent-start.log')
     for (let i = 0; i < 50 && !(existsSync(log) && readFileSync(log, 'utf8').includes('watching')); i++) await Bun.sleep(20)
     expect(readFileSync(log, 'utf8')).toBe('watching\n')
+  })
+
+  test('a second start writes over find-skills, though the image keeps it read-only', () => {
+    const { home, etc, start } = office()
+    const pinned = join(etc, 'skills', 'find-skills', 'SKILL.md')
+    chmodSync(pinned, 0o444)
+    start()
+    // an image with a newer copy
+    chmodSync(pinned, 0o644)
+    writeFileSync(pinned, 'find skills, newer\n')
+    chmodSync(pinned, 0o444)
+    start()
+    expect(readFileSync(join(home, '.claude', 'skills', 'find-skills', 'SKILL.md'), 'utf8')).toBe('find skills, newer\n')
   })
 
   test('the office token, unless Remote Control has a full login in the home', () => {
