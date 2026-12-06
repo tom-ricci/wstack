@@ -18,11 +18,13 @@
  *   WSTACK_MANAGER_CONFIG=/path/manager.json bun src/manager.ts
  */
 
-import { appendFileSync, chmodSync, readFileSync, rmSync } from 'fs'
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync } from 'fs'
+import { join } from 'path'
 import { fromFile } from '@wstack/common/config.ts'
 import { DiscordTransport } from './discord.ts'
 import { ManagerBot } from './bot.ts'
 import { PostOffice } from './postoffice.ts'
+import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
 import { Store as AskStore } from '@wstack/front-door/asks.ts'
 import { createApp as createFrontDoor, readKeysFile } from '@wstack/front-door/frontdoor.ts'
 import { Discord as Webhook } from '@wstack/front-door/webhook.ts'
@@ -60,8 +62,12 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
   postOffice?: {
     dir: string
     mailboxes: { id: string; config: string; botTokenFile: string; linkTokenFile: string }[]
-    /** Programs that may send agents messages (POST /say), each with the file holding its token. */
-    programs?: { name: string; tokenFile: string }[]
+    /**
+     * Programs that may send agents messages (POST /say) and ask people through the office bot
+     * (people.ts), each with the file holding its token. `dms`: it also takes what admins DM the
+     * office bot.
+     */
+    programs?: { name: string; tokenFile: string; dms?: boolean }[]
   }
   /**
    * The front door (sb/frontdoor.ts): agents outside the team ask it over HTTPS with an API key,
@@ -86,8 +92,8 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     client?: string
   }
   /**
-   * The manager's own bot (bot.ts): slash commands for the admins, and notices with buttons in the
-   * ops channel. A bot of its own, not one of the agents'.
+   * The office bot (bot.ts): /wstack for the admins, notices with buttons in the ops channel, and
+   * programs' cards and DM conversations (people.ts). A bot of its own, not one of the agents'.
    */
   bot?: {
     tokenFile: string
@@ -652,9 +658,24 @@ if (import.meta.main) {
           new DiscordTransport({ token: c.token, servers: c.servers, channels: c.channels, intents: c.intents, log: line => officeLog(line) }),
       })
     : null
+  // programs asking people, through the office bot: its API is the post office's, for programs
+  if (office) mkdirSync(config.postOffice!.dir, { recursive: true })
+  const people = office
+    ? new People({
+        db: join(config.postOffice!.dir, 'people.sqlite'),
+        admins: config.bot?.admins ?? [],
+        opsChannel: config.bot?.opsChannel || undefined,
+        dmPrograms: (config.postOffice!.programs ?? []).filter(p => p.dms).map(p => p.name),
+        program: request => office!.program(request),
+        noBot: !config.bot,
+        log: officeLog,
+      })
+    : null
   Bun.serve({
     port: config.port,
     hostname: config.host ?? '127.0.0.1',
+    // a program may wait for an answer this long (people.ts)
+    idleTimeout: PEOPLE_WAIT_SECONDS + 20,
     // the agents' links: a reply's files come along as bytes
     websocket: { ...(office?.server.websocket ?? { message() {} }), maxPayloadLength: 400 * 1024 * 1024, idleTimeout: 120 },
     async fetch(request, server) {
@@ -662,6 +683,8 @@ if (import.meta.main) {
       if (url.pathname === '/link') return office ? office.server.upgrade(request, server) : new Response('no post office here', { status: 404 })
       if (request.method === 'POST' && url.pathname === '/say' && office) return office.say(request)
       if (request.method === 'GET' && url.pathname === '/agents' && office) return office.agents(request)
+      const asked = await people?.fetch(request)
+      if (asked) return asked
       try {
         // agents reach the router and the supervisor only through their mailboxes, signed in over the
         // link: there is no route here that takes a caller's word for which agent it is
@@ -705,16 +728,13 @@ if (import.meta.main) {
     officeLog(`${office.mailboxes.size} mailboxes open`)
   }
   if (config.bot) {
-    const mailboxes = office
     bot = new ManagerBot({
       token: readFileSync(config.bot.tokenFile, 'utf8').trim(),
       admins: config.bot.admins,
       servers: config.bot.servers,
       opsChannel: config.bot.opsChannel,
       ops: manager,
-      mailboxes: mailboxes
-        ? () => [...mailboxes.mailboxes.values()].map(d => ({ name: config.agents.find(a => a.id === d.transport.me().id)?.name ?? d.id, ...d.state() }))
-        : undefined,
+      people: people ?? undefined,
       log: line => console.error(`wstack bot: ${line}`),
     })
     await bot.start().catch(e => {

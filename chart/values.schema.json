@@ -163,7 +163,7 @@
     },
     "bot": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean" }, "opsChannel": { "type": "string" } },
+      "properties": { "enabled": { "type": "boolean" }, "opsChannel": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where notices, what admins did, and programs' cards that name no one go" } },
       "additionalProperties": false
     },
     "frontDoor": {

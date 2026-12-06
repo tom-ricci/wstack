@@ -1,20 +1,28 @@
 /**
- * The manager's own Discord bot: a plain program, not an agent. It works when the agents, or
- * Claude itself, do not, and its levers cannot be reached by talking a model into them.
+ * The office bot (wstack): the manager's own Discord bot, a plain program, not an agent. It works
+ * when the agents, or Claude itself, do not, and its levers cannot be reached by talking a model
+ * into them.
  *
- * - Slash commands for the admins, checked here and logged in the ops channel: /status, and
- *   /restart, /fresh, /stop, /start for one agent (or all, for /stop and /start).
+ * - One slash command for the admins, /wstack, answered only to whoever used it (ephemeral),
+ *   checked here and logged in the ops channel: status, restart, fresh, stop, start, logs, login
+ *   and signing-keys.
  * - Notices in the ops channel when an agent may need an admin (a turn failed, a link has been down
  *   a while), with buttons for what can be done: Restart, Fresh start.
+ * - The one way programs ask people anything (people.ts): their cards, with buttons and a Review
+ *   form, and what admins DM it, passed on to the programs that take it.
  *
- * It does not chat. What it does is in `respond` and `press`, which take plain values, so tests
- * drive them without Discord; ManagerBot only wires them to a discord.js client.
+ * What it does is in `respond`, `press`, `form` and `submit`, which take plain values, so tests drive
+ * them without Discord; ManagerBot only wires them to a discord.js client.
  */
 
 import {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, Client, GatewayIntentBits, MessageFlags,
-  type ChatInputCommandInteraction, type ButtonInteraction, type Interaction,
+  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, GatewayIntentBits, LabelBuilder,
+  MessageFlags, ModalBuilder, Partials, TextInputBuilder, TextInputStyle,
+  type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction,
 } from 'discord.js'
+import { chunk } from '@wstack/common/format.ts'
+import type { AgentStatus } from './manager.ts'
+import type { Button, Card, CardRef, OfficeChat, People, Where } from './people.ts'
 
 /** What the bot can have done: the manager's own operations. */
 export interface Ops {
@@ -25,60 +33,74 @@ export interface Ops {
   start(name: string): Promise<{ action: string }>
   stopAll(): Promise<{ action: string; stopped: string[] }>
   startAllAgain(): Promise<void>
-  status(): Promise<{ name: string; running: boolean; lastReport: { event: string; at: number } | null; freshStarts: number }[]>
+  status(): Promise<AgentStatus[]>
+  logs(name: string, lines?: number): Promise<{ action: string; name?: string; text?: string }>
+  login(name: string): Promise<{ action: string; name?: string; url?: string }>
+  loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }>
+  signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]>
 }
-
-/** Per agent, what the post office knows: whether its link is up and what it has open. */
-export type MailboxState = { name: string; linked: boolean; parked: boolean; open: number; session: string | null }
 
 export type BotDeps = {
   ops: Ops
   admins: string[]
-  /** The post office's view of each agent, by name, when there is one. */
-  mailboxes?: () => MailboxState[]
 }
 
-export type Answer = { reply: string; /** a line for the ops channel */ log?: string }
+/** What the admin is shown (only they see it), and a line for the ops channel. */
+export type Answer = {
+  reply: string
+  log?: string
+  /** A file to go with the reply: a log, the signing keys. */
+  file?: { name: string; text: string }
+  /** Buttons under the reply: [custom id, label]. */
+  buttons?: [string, string][]
+}
 
-/** The commands, as Discord registers them. */
-export function commands(agents: { name: string }[]) {
+/** A form the bot opens for a button: what it asks for, and where the answer goes. */
+export type Form = { id: string; title: string; label: string; description?: string; value?: string; short?: boolean }
+
+const NOT_ADMIN = 'Only the admins can use these commands.'
+/** Lines of log /wstack logs gives when not told. */
+const LOG_LINES = 100
+
+/** The one command, as Discord registers it. */
+export function commands(agents: { id: string; name: string }[]) {
   const agent = (all: boolean) => ({
     type: 3, // string
     name: 'agent',
     description: all ? 'Which agent, or all of them' : 'Which agent',
     required: true,
-    choices: [...agents.map(a => ({ name: a.name, value: a.name })), ...(all ? [{ name: 'all', value: 'all' }] : [])].slice(0, 25),
+    choices: [...agents.map(a => ({ name: a.name, value: a.id })), ...(all ? [{ name: 'all', value: 'all' }] : [])].slice(0, 25),
   })
+  const sub = (name: string, description: string, options: object[] = []) => ({ type: 1, name, description, options })
   return [
-    { name: 'status', description: 'What every agent is doing' },
-    { name: 'restart', description: 'Restart an agent where it stands, keeping its conversation', options: [agent(false)] },
     {
-      name: 'fresh',
-      description: 'Start an agent afresh, with a new conversation',
-      options: [agent(false), { type: 3, name: 'reason', description: 'Why (the agent is told)', required: false }],
+      name: 'wstack',
+      description: 'The office: its agents, their logs and their logins (admins only)',
+      options: [
+        sub('status', 'What every agent is doing'),
+        sub('restart', 'Restart an agent where it stands, keeping its conversation', [agent(false)]),
+        sub('fresh', 'Start an agent afresh, with a new conversation', [agent(false), { type: 3, name: 'reason', description: 'Why (the agent is told)', required: false }]),
+        sub('stop', 'Stop an agent (or all) until started again', [agent(true)]),
+        sub('start', 'Start a stopped agent (or all) again', [agent(true)]),
+        sub('logs', "An agent's last log lines, as a file", [agent(false), { type: 4, name: 'lines', description: `How many (${LOG_LINES} if not said)`, required: false, min_value: 1, max_value: 5000 }]),
+        sub('login', "Sign an agent's Claude Code in: a link, then the code its page shows", [agent(false)]),
+        sub('signing-keys', "Every agent's public key for signing commits"),
+      ],
     },
-    { name: 'stop', description: 'Stop an agent (or all) until started again', options: [agent(true)] },
-    { name: 'start', description: 'Start a stopped agent (or all) again', options: [agent(true)] },
   ]
 }
-
-const NOT_ADMIN = 'Only the admins can use these commands.'
 
 function ago(at: number, now: number): string {
   const s = Math.round((now - at) / 1000)
   return s < 90 ? `${s}s ago` : s < 5400 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`
 }
 
-/** A slash command from userId. */
-export async function respond(deps: BotDeps, userId: string, userName: string, command: string, options: Record<string, string>, now = Date.now()): Promise<Answer> {
-  if (!deps.admins.includes(userId)) return { reply: NOT_ADMIN }
-  const target = options.agent ?? ''
-  switch (command) {
-    case 'status': {
-      const status = await deps.ops.status()
-      const mailboxes = new Map((deps.mailboxes?.() ?? []).map(d => [d.name, d]))
-      const lines = status.map(a => {
-        const d = mailboxes.get(a.name)
+/** One line per agent, for /wstack status. */
+export function statusLines(status: AgentStatus[], now = Date.now()): string {
+  return (
+    status
+      .map(a => {
+        const d = a.mailbox
         const parts = [
           a.running ? 'running' : 'stopped',
           ...(d ? [d.linked ? 'linked' : 'link down', ...(d.parked ? ['parked'] : []), `session ${d.session ?? 'unknown'}`, `${d.open} open`] : []),
@@ -87,38 +109,83 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
         ]
         return `**${a.name}**: ${parts.join(', ')}`
       })
-      return { reply: lines.join('\n') || 'No agents.' }
-    }
-    case 'restart': {
-      const r = await deps.ops.restart(target)
-      return { reply: `${target}: ${r.action}`, log: `${userName} restarted ${target}: ${r.action}` }
-    }
-    case 'fresh': {
-      const r = await deps.ops.fresh(target, options.reason ? `${userName}: ${options.reason}` : `${userName} asked for a fresh start`)
-      return { reply: `${target}: ${r.action}`, log: `${userName} started ${target} afresh${options.reason ? ` (${options.reason})` : ''}: ${r.action}` }
-    }
-    case 'stop': {
-      if (target === 'all') {
-        const r = await deps.ops.stopAll()
-        return { reply: `${r.action}: ${r.stopped.join(', ') || 'none'}`, log: `${userName} stopped every agent` }
+      .join('\n') || 'No agents.'
+  )
+}
+
+/** A /wstack subcommand from userId. */
+export async function respond(deps: BotDeps, userId: string, userName: string, command: string, options: Record<string, string>, now = Date.now()): Promise<Answer> {
+  if (!deps.admins.includes(userId)) return { reply: NOT_ADMIN }
+  const target = options.agent ?? ''
+  try {
+    switch (command) {
+      case 'status':
+        return { reply: statusLines(await deps.ops.status(), now) }
+      case 'restart': {
+        const r = await deps.ops.restart(target)
+        return { reply: `${target}: ${r.action}`, log: `${userName} restarted ${target}: ${r.action}` }
       }
-      const r = await deps.ops.stop(target)
-      return { reply: `${target}: ${r.action}`, log: `${userName} stopped ${target}: ${r.action}` }
-    }
-    case 'start': {
-      if (target === 'all') {
-        await deps.ops.startAllAgain()
-        return { reply: 'started every agent', log: `${userName} started every agent` }
+      case 'fresh': {
+        const r = await deps.ops.fresh(target, options.reason ? `${userName}: ${options.reason}` : `${userName} asked for a fresh start`)
+        return { reply: `${target}: ${r.action}`, log: `${userName} started ${target} afresh${options.reason ? ` (${options.reason})` : ''}: ${r.action}` }
       }
-      const r = await deps.ops.start(target)
-      return { reply: `${target}: ${r.action}`, log: `${userName} started ${target}: ${r.action}` }
+      case 'stop': {
+        if (target === 'all') {
+          const r = await deps.ops.stopAll()
+          return { reply: `${r.action}: ${r.stopped.join(', ') || 'none'}`, log: `${userName} stopped every agent` }
+        }
+        const r = await deps.ops.stop(target)
+        return { reply: `${target}: ${r.action}`, log: `${userName} stopped ${target}: ${r.action}` }
+      }
+      case 'start': {
+        if (target === 'all') {
+          await deps.ops.startAllAgain()
+          return { reply: 'started every agent', log: `${userName} started every agent` }
+        }
+        const r = await deps.ops.start(target)
+        return { reply: `${target}: ${r.action}`, log: `${userName} started ${target}: ${r.action}` }
+      }
+      case 'logs': {
+        const lines = Number(options.lines ?? LOG_LINES) || LOG_LINES
+        const r = await deps.ops.logs(target, lines)
+        if (r.text === undefined) return { reply: `${target}: ${r.action}` }
+        if (!r.text.trim()) return { reply: `${r.name}'s log is empty.` }
+        return {
+          reply: `The last ${lines} lines of ${r.name}'s log:`,
+          file: { name: `${target}.log`, text: r.text },
+          log: `${userName} read ${r.name}'s log`,
+        }
+      }
+      case 'login': {
+        const r = await deps.ops.login(target)
+        if (!r.url) return { reply: `${target}: ${r.action}` }
+        return {
+          reply:
+            `Open this link and sign in with the account ${r.name} should use:\n${r.url}\n\n` +
+            'The page then shows a code: press **Enter code** and paste it. The sign-in waits ten minutes for it.',
+          buttons: [[`login-code:${target}`, 'Enter code']],
+          log: `${userName} started a sign-in for ${r.name}`,
+        }
+      }
+      case 'signing-keys': {
+        const keys = await deps.ops.signingKeys()
+        const lines = keys.map(k => `**${k.name}** (${k.id}): ${k.key ? `\`${k.key}\`` : k.error ? `not asked: ${k.error}` : 'no key yet (it is made on the first start)'}`)
+        const text = lines.join('\n') || 'No agents.'
+        const file = keys.filter(k => k.key).map(k => `${k.id} ${k.key}`).join('\n')
+        return {
+          reply: text.length <= 1900 ? text : `${keys.filter(k => k.key).length} keys, in the file.`,
+          ...(file ? { file: { name: 'signing-keys.txt', text: file + '\n' } } : {}),
+        }
+      }
+      default:
+        return { reply: `no command ${command}` }
     }
-    default:
-      return { reply: `no command ${command}` }
+  } catch (e) {
+    return { reply: `${target ? `${target}: ` : ''}could not: ${e instanceof Error ? e.message : e}` }
   }
 }
 
-/** A button on a notice: "restart:<agent name>" or "fresh:<agent name>". */
+/** A button on a notice: "restart:<agent>" or "fresh:<agent>". */
 export async function press(deps: BotDeps, userId: string, userName: string, customId: string): Promise<Answer> {
   if (!deps.admins.includes(userId)) return { reply: NOT_ADMIN }
   const [action, ...rest] = customId.split(':')
@@ -126,6 +193,47 @@ export async function press(deps: BotDeps, userId: string, userName: string, cus
   if (action === 'restart') return respond(deps, userId, userName, 'restart', { agent: name })
   if (action === 'fresh') return respond(deps, userId, userName, 'fresh', { agent: name })
   return { reply: 'That button no longer does anything.' }
+}
+
+/**
+ * The form a button opens, decided at once (Discord wants it within three seconds): the code for a
+ * sign-in, or a card's Review. Null: the button opens none.
+ */
+export function form(deps: BotDeps, userId: string, customId: string, people?: Pick<People, 'review'> | null): Form | null {
+  if (!deps.admins.includes(userId)) return null
+  const login = /^login-code:(.+)$/.exec(customId)
+  if (login) return { id: customId, title: `Sign ${login[1]} in`.slice(0, 45), label: 'The code from the sign-in page', short: true }
+  const review = /^ask-review:(.+)$/.exec(customId)
+  const r = review && people?.review(review[1]!)
+  if (r) {
+    return {
+      id: customId,
+      title: (r.title ?? 'Review').slice(0, 45),
+      label: (r.field ?? 'Edit it if you like, then send').slice(0, 45),
+      ...(r.text ? { value: r.text } : {}),
+    }
+  }
+  return null
+}
+
+/** A sent form: the code for a sign-in. (A card's Review goes to People.) */
+export async function submit(deps: BotDeps, userId: string, userName: string, customId: string, text: string): Promise<Answer> {
+  if (!deps.admins.includes(userId)) return { reply: NOT_ADMIN }
+  const login = /^login-code:(.+)$/.exec(customId)
+  if (!login) return { reply: 'That form no longer does anything.' }
+  const target = login[1]!
+  try {
+    const r = await deps.ops.loginCode(target, text.trim())
+    if (r.ok) {
+      return {
+        reply: `${target} is signed in (${r.message}). Its session uses the new login once it starts again: \`/wstack restart agent:${target}\`.`,
+        log: `${userName} signed ${target} in`,
+      }
+    }
+    return { reply: `${target}: ${r.message ?? r.action}` }
+  } catch (e) {
+    return { reply: `${target}: could not: ${e instanceof Error ? e.message : e}` }
+  }
 }
 
 /** The buttons for a notice's actions. */
@@ -143,22 +251,52 @@ export function buttons(name: string, actions: ('restart' | 'fresh')[]) {
   ]
 }
 
+const STYLES = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger }
+const COLORS = { open: 0x5865f2, answered: 0x57f287, withdrawn: 0x99aab5 }
+
+/** A program's card, as a Discord message: an embed, and its buttons while it is open (links always). */
+export function cardMessage(card: Card) {
+  const embed = new EmbedBuilder()
+    .setTitle(card.title.slice(0, 256))
+    .setColor(COLORS[card.status])
+    .setFooter({ text: card.id })
+  const description = [card.body, card.outcome].filter(Boolean).join('\n\n')
+  if (description) embed.setDescription(description.slice(0, 4096))
+  const shown: ButtonBuilder[] = []
+  for (const b of card.buttons as Button[]) {
+    if ('url' in b) shown.push(new ButtonBuilder().setLabel(b.label).setStyle(ButtonStyle.Link).setURL(b.url))
+    else if (card.status === 'open') shown.push(new ButtonBuilder().setCustomId(`ask:${card.id}:${b.id}`).setLabel(b.label).setStyle(STYLES[b.style ?? 'secondary']))
+  }
+  if (card.review && card.status === 'open') {
+    shown.push(new ButtonBuilder().setCustomId(`ask-review:${card.id}`).setLabel(card.review.label ?? 'Review').setStyle(STYLES[card.review.style ?? 'primary']))
+  }
+  return {
+    embeds: [embed],
+    components: shown.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...shown)] : [],
+    allowedMentions: { parse: [] as [] },
+  }
+}
+
 export type BotOptions = BotDeps & {
   token: string
-  /** The servers to register the commands in (they show at once there; global ones take an hour). */
+  /** The servers to register the command in (it shows at once there; a global one takes an hour). */
   servers: string[]
   /** Where notices and the log of what admins did go. */
   opsChannel?: string
+  /** Programs asking people (people.ts): their cards and the admins' DMs go through this bot. */
+  people?: People
   log?: (line: string) => void
 }
 
-export class ManagerBot {
+export class ManagerBot implements OfficeChat {
   private client: Client
   private ready = false
 
   constructor(private readonly options: BotOptions) {
-    this.client = new Client({ intents: [GatewayIntentBits.Guilds] })
+    // DMs come with their text without the privileged message content intent
+    this.client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages], partials: [Partials.Channel] })
     this.client.on('interactionCreate', i => void this.onInteraction(i).catch(e => this.log(`interaction failed: ${e}`)))
+    this.client.on('messageCreate', m => void this.onMessage(m).catch(e => this.log(`a DM failed: ${e}`)))
   }
 
   private log(line: string): void {
@@ -174,15 +312,18 @@ export class ManagerBot {
     for (const server of this.options.servers) {
       try {
         const guild = await this.client.guilds.fetch(server)
+        // set replaces the whole list: the old /status, /restart... go
         await guild.commands.set(defs)
       } catch (e) {
         this.log(`could not register the commands in ${server}: ${e}`)
       }
     }
-    this.log(`ready as ${this.client.user?.tag}, commands in ${this.options.servers.length} server(s)`)
+    this.options.people?.attach(this)
+    this.log(`ready as ${this.client.user?.tag}, /wstack in ${this.options.servers.length} server(s)`)
   }
 
   async stop(): Promise<void> {
+    this.options.people?.attach(null)
     await this.client.destroy()
   }
 
@@ -198,24 +339,131 @@ export class ManagerBot {
     }
   }
 
+  // OfficeChat: what programs asking people need of the bot
+
+  private async channelFor(where: Where) {
+    if ('user' in where) return (await this.client.users.fetch(where.user)).createDM()
+    const channel = await this.client.channels.fetch(where.channel)
+    if (!channel?.isSendable()) throw new Error(`channel ${where.channel} can't be posted in`)
+    return channel
+  }
+
+  async postCard(to: Where, card: Card): Promise<CardRef> {
+    const channel = await this.channelFor(to)
+    const message = await channel.send(cardMessage(card))
+    return { channel: message.channelId, message: message.id }
+  }
+
+  async editCard(ref: CardRef, card: Card): Promise<void> {
+    const channel = await this.client.channels.fetch(ref.channel)
+    if (!channel?.isTextBased()) throw new Error(`channel ${ref.channel} is gone`)
+    const message = await channel.messages.fetch(ref.message)
+    await message.edit(cardMessage(card))
+  }
+
+  async dm(user: string, text: string, replyTo?: string): Promise<string[]> {
+    const channel = await this.channelFor({ user })
+    const sent: string[] = []
+    for (const [i, part] of chunk(text).entries()) {
+      const m = await channel.send({
+        content: part,
+        allowedMentions: { parse: [] },
+        ...(i === 0 && replyTo ? { reply: { messageReference: replyTo, failIfNotExists: false } } : {}),
+      })
+      sent.push(m.id)
+    }
+    return sent
+  }
+
+  async typing(user: string): Promise<void> {
+    await (await this.channelFor({ user })).sendTyping()
+  }
+
+  // Discord's side
+
+  private async onMessage(m: Message): Promise<void> {
+    if (m.guildId || m.author.bot || !this.options.people) return
+    const answer = this.options.people.dmIn({
+      user: { id: m.author.id, name: m.author.displayName },
+      channel: m.channelId,
+      message: m.id,
+      text: m.content,
+      attachments: [...m.attachments.values()].map(a => ({ name: a.name, type: a.contentType ?? '', size: a.size, url: a.url })),
+      at: m.createdTimestamp,
+    })
+    if (answer) await m.reply({ content: answer, allowedMentions: { parse: [] } })
+  }
+
   private async onInteraction(interaction: Interaction): Promise<void> {
-    if (interaction.isChatInputCommand()) return this.onCommand(interaction)
+    if (interaction.isChatInputCommand() && interaction.commandName === 'wstack') return this.onCommand(interaction)
     if (interaction.isButton()) return this.onButton(interaction)
+    if (interaction.isModalSubmit()) return this.onForm(interaction)
+  }
+
+  private async answer(i: ChatInputCommandInteraction | ButtonInteraction | ModalSubmitInteraction, answer: Answer): Promise<void> {
+    await i.editReply({
+      content: answer.reply.slice(0, 2000),
+      files: answer.file ? [new AttachmentBuilder(Buffer.from(answer.file.text), { name: answer.file.name })] : [],
+      components: answer.buttons?.length
+        ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...answer.buttons.map(([id, label]) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(ButtonStyle.Primary)))]
+        : [],
+    })
+    if (answer.log) await this.post(answer.log)
   }
 
   private async onCommand(i: ChatInputCommandInteraction): Promise<void> {
     const options: Record<string, string> = {}
-    for (const o of i.options.data) if (typeof o.value === 'string') options[o.name] = o.value
+    const sub = i.options.data[0]
+    for (const o of sub?.options ?? []) if (o.value !== undefined && o.value !== null) options[o.name] = String(o.value)
     await i.deferReply({ flags: MessageFlags.Ephemeral })
-    const answer = await respond(this.options, i.user.id, i.user.displayName, i.commandName, options)
-    await i.editReply(answer.reply.slice(0, 2000))
-    if (answer.log) await this.post(answer.log)
+    await this.answer(i, await respond(this.options, i.user.id, i.user.displayName, sub?.name ?? '', options))
   }
 
   private async onButton(i: ButtonInteraction): Promise<void> {
+    const opened = form(this.options, i.user.id, i.customId, this.options.people)
+    if (opened) {
+      const input = new TextInputBuilder()
+        .setCustomId('text')
+        .setStyle(opened.short ? TextInputStyle.Short : TextInputStyle.Paragraph)
+        .setRequired(true)
+        .setMaxLength(4000)
+      if (opened.value) input.setValue(opened.value.slice(0, 4000))
+      const modal = new ModalBuilder().setCustomId(opened.id).setTitle(opened.title)
+      modal.addLabelComponents(new LabelBuilder().setLabel(opened.label).setTextInputComponent(input))
+      await i.showModal(modal)
+      return
+    }
+    const ask = /^ask:([^:]+):(.+)$/.exec(i.customId)
+    if (ask && this.options.people) {
+      // the card itself shows the answer once it is redrawn; only a refusal is said
+      await i.deferUpdate()
+      const said = await this.options.people.press(ask[1]!, ask[2]!, { id: i.user.id, name: i.user.displayName })
+      if (said) await i.followUp({ content: said, flags: MessageFlags.Ephemeral })
+      return
+    }
     await i.deferReply({ flags: MessageFlags.Ephemeral })
-    const answer = await press(this.options, i.user.id, i.user.displayName, i.customId)
-    await i.editReply(answer.reply.slice(0, 2000))
-    if (answer.log) await this.post(answer.log)
+    const answer = i.customId.startsWith('ask-review:')
+      ? { reply: this.options.admins.includes(i.user.id) ? 'That card is answered already, or no longer known.' : NOT_ADMIN }
+      : await press(this.options, i.user.id, i.user.displayName, i.customId)
+    await this.answer(i, answer)
+  }
+
+  private async onForm(i: ModalSubmitInteraction): Promise<void> {
+    const text = i.fields.getTextInputValue('text')
+    const review = /^ask-review:(.+)$/.exec(i.customId)
+    if (review && this.options.people) {
+      const people = this.options.people
+      const card = people.review(review[1]!)
+      if (i.isFromMessage()) await i.deferUpdate()
+      else await i.deferReply({ flags: MessageFlags.Ephemeral })
+      const said = card
+        ? await people.press(review[1]!, card.choice ?? 'review', { id: i.user.id, name: i.user.displayName }, text)
+        : 'That card is answered already, or no longer known.'
+      if (said) await i.followUp({ content: said, flags: MessageFlags.Ephemeral })
+      else if (!i.isFromMessage()) await i.editReply('Sent.')
+      return
+    }
+    await i.deferReply({ flags: MessageFlags.Ephemeral })
+    await this.answer(i, await submit(this.options, i.user.id, i.user.displayName, i.customId, text))
   }
 }

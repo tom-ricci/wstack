@@ -66,6 +66,104 @@ V2 message, so it stays between the text around it. Its alt text holds the table
 which is what other agents read. Forum posts start as plain text, so their tables are always
 code blocks.
 
+## The office bot
+
+The manager's own bot (`bot.ts`, called **wstack**), when the chart's `bot.enabled` is on. It is a
+plain program, not an agent, so it works when the agents do not.
+
+`/wstack <verb>`, for the admins only, answered so that only whoever used it sees the answer;
+what they did is logged in the ops channel:
+
+| Verb | What |
+| --- | --- |
+| `status` | Every agent: running or stopped, its link, its session, what it has open |
+| `restart agent` | Restart it where it stands, keeping its conversation |
+| `fresh agent [reason]` | Start it afresh, with a new conversation (it is told why) |
+| `stop agent\|all`, `start agent\|all` | The stop switch, and back |
+| `logs agent [lines]` | Its last lines of log (100 if not said), as a file |
+| `login agent` | Sign its Claude Code in: a link to sign in at, then **Enter code** for the code the page shows |
+| `signing-keys` | Every agent's public key for signing commits, and a file of them |
+
+`login` runs Claude Code's own sign-in on the agent's desk (`parts/desk/admin.ts`): without a
+browser, `claude auth login` prints a link and waits for the code the sign-in page shows, so the
+whole sign-in works from Discord. The login is kept in the agent's home; its session uses it once it
+starts again (`/wstack restart`). An agent with `CLAUDE_CODE_OAUTH_TOKEN` in its environment (the
+office's setup token) keeps using that token instead.
+
+What the manager asks of an agent's desk goes over its link, as calls:
+
+| Call | Answer |
+| --- | --- |
+| `signing-key` | `{ key }`: `~/.ssh/signing_ed25519.pub`, or null before it is made |
+| `login-start { console? }` | `{ url }`: where to sign in |
+| `login-code { code }` | `{ ok, message }`: a wrong code can be tried again; the login waits ten minutes |
+
+## Programs asking people
+
+A program (airlock, a watcher, a deploy) never needs a Discord bot of its own to ask a person
+something: it asks the post office, with the program token it already has (`programs` in the
+manager's config; the chart makes one per program), and the office bot does the asking. Only
+admins can answer, the first answer counts, and the card then shows who chose what. Cards and
+answers are kept in `people.sqlite` beside the mailboxes, so a restart loses nothing and buttons
+on old cards still work. Each program sees only its own cards and events.
+
+Every call takes `Authorization: Bearer <program token>`; bodies are JSON.
+
+| Method and path | What |
+| --- | --- |
+| `POST /ask` | Posts a card (below). 201 with the card. 503 when the office has no bot |
+| `GET /ask/:id` | The card: `{ id, status, title, created, answer?, note? }` |
+| `GET /ask/:id/wait?timeout=50` | The same, once it is answered or withdrawn, or after the timeout (at most 50 s) |
+| `DELETE /ask/:id` `{ note? }` | Withdraws a card that is no longer needed: it says so, and its buttons go |
+| `GET /events?after=<cursor>&timeout=50` | This program's events after the cursor: `{ events, cursor }`. Without `after`, only what comes from now on |
+| `POST /dm` `{ user?, text, replyTo? }` | Messages an admin (the first one, if not said); long text is split |
+| `POST /dm/typing` `{ user? }` | Shows the bot typing in that DM, for a few seconds |
+| `GET /dm/file?seq=<event>&n=<i>` | A DM's attachment, passed through (a program reaches nothing but the manager) |
+
+A card:
+
+```json
+{
+  "title": "Run this for someone on GitHub?",
+  "body": "what it is about, at most 4000 characters",
+  "to": { "user": "<an admin's id>" },
+  "buttons": [
+    { "id": "deny", "label": "Deny", "style": "danger" },
+    { "label": "Open", "url": "https://github.com/..." }
+  ],
+  "review": { "text": "the text to edit", "choice": "approve", "label": "Review", "title": "Review the prompt" },
+  "key": "proposal-7"
+}
+```
+
+- `to` is `{ user }` (an admin: the card goes to their DMs) or `{ channel }`. Without it, the card
+  goes to the ops channel, or the first admin's DMs when there is none.
+- `buttons`: each answers the card with its `id` (`[A-Za-z0-9_.-]`, at most 40), or only opens
+  its `url`. `style` is primary, secondary (the default), success or danger. At most five buttons,
+  the Review button included.
+- `review` adds a button that opens a form with `text` in it; the admin edits it and sends, and that
+  answers the card with `choice` (default `review`) and the edited text.
+- `key` makes asking idempotent: the same key from the same program gives back the card already
+  made, so a program that restarts before it heard back does not ask twice.
+
+An answer: `{ choice, label, text?, by: { id, name }, at }`.
+
+Events are `{ seq, type: "answer", ask }` (a card of this program's was answered) and
+`{ seq, type: "dm", dm }` (an admin DMed the office bot): `dm` is `{ user: { id, name }, channel,
+message, text, attachments: [{ name, type, size }], at }`. A program keeps the last `cursor` it got
+and passes it as `after`; events are kept fourteen days. Waiting on `/events` in a loop is the
+whole of listening: a request that times out returns no events and the same cursor.
+
+**Conversations.** What admins DM the office bot goes to the programs whose entry in the manager's
+config says `dms: true` (each gets every DM, in its own events); anyone else's DMs are ignored. A
+program answers with `POST /dm`, replying to `dm.message`. When no such program is set up, or none
+has waited on its events in the last minute and a half, the bot tells the admin so (a program that
+comes back still gets the message).
+
+A program reaches this API on the manager's port 8765, like `POST /say`:
+`WSTACK_POST_OFFICE` and `WSTACK_PROGRAM_TOKEN` in its environment, as the chart sets them. Tests
+use `test/office.ts`, an office bot that posts into the fake server (`parts/common/fake.ts`).
+
 ## Setting it up
 
 Requirements: [Bun](https://bun.sh), Claude Code, and a Discord bot per agent with

@@ -111,9 +111,12 @@ programs:
       repos: []
     intake:
       model: haiku
-# the manager's own bot: slash commands for the admins (/status, /restart, /fresh, /stop, /start)
-# and notices with buttons in the ops channel. Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a
-# bot of its own, invited to the servers with the applications.commands scope
+# the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login|
+# signing-keys for the admins (only they see the answers), notices with buttons in the ops channel,
+# and the one way programs ask people anything: cards with buttons, and what admins DM it
+# (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot
+# (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands
+# scope. opsChannel: where notices, what admins did, and programs' cards that name no one go
 bot:
   enabled: false
   opsChannel: ""
