@@ -1,24 +1,28 @@
-{
-  "name": "workshop",
-  "image": "switchboard-agent:latest",
-  "admins": ["000000000000000001"],
-  "members": [],
-  "servers": ["000000000000000900"],
-  "router": { "model": "sonnet" },
-  "agents": [
-    {
-      "id": "ada",
-      "name": "Ada",
-      "botId": "000000000000000101",
-      "instructions": "You are Ada. You look after the backend.",
-      "storage": "10Gi"
-    },
-    {
-      "id": "bo",
-      "name": "Bo",
-      "botId": "000000000000000102",
-      "instructions": "You are Bo. You look after the frontend.",
-      "storage": "10Gi"
-    }
-  ]
-}
+# An office of two agents. Copy this file, fill in your own ids, and install:
+#   helm install wstack ./chart -f my-values.yaml
+# Every setting is described in chart/values.yaml and chart/values.schema.json.
+# Secrets are never values: see chart/README.md for the Secrets the chart reads.
+
+name: workshop
+image: wstack-agent:latest
+
+# Discord user ids of the people who run the office
+admins: ["000000000000000001"]
+members: []
+# the Discord server the agents work in
+servers: ["000000000000000900"]
+
+router:
+  model: sonnet
+
+agents:
+  - id: ada
+    name: Ada
+    botId: "000000000000000101"
+    instructions: You are Ada. You look after the backend.
+    storage: 10Gi
+  - id: bo
+    name: Bo
+    botId: "000000000000000102"
+    instructions: You are Bo. You look after the frontend.
+    storage: 10Gi

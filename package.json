@@ -1,12 +1,12 @@
 {
-  "name": "switchboard",
+  "name": "wstack",
   "private": true,
   "type": "module",
-  "description": "A Discord harness for groups of Claude Code agents: nothing lost, full context, visible outcomes. See DESIGN.md.",
+  "description": "wstack, the agentic office: a team of Claude Code agents on Discord, installed with one Helm chart.",
   "scripts": {
     "test": "bun test",
     "typecheck": "bunx tsc --noEmit",
-    "build:sb": "bun build src/sb/bin.ts --target=node --outfile=dist/sb.mjs"
+    "build:sb": "bun build parts/front-door/bin.ts --target=node --outfile=dist/sb.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.301",

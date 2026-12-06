@@ -47,6 +47,21 @@
       #   cloud-agent.lib.x86_64-linux.mkAgentImage { extraPackages = [ pkgs.ripgrep ]; }
       lib = forSystems (pkgs: { inherit ((build pkgs).images) mkAgentImage; });
 
+      # nix develop: what working on wstack needs, at the versions CI uses
+      devShells = forSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = [
+            pkgs.bun
+            pkgs.nodejs
+            pkgs.kubernetes-helm
+            pkgs.kubectl
+            # a throwaway k3s cluster in Docker, to try the chart on
+            pkgs.k3d
+            pkgs.skopeo
+          ];
+        };
+      });
+
       checks = forSystems (pkgs: {
         inherit ((build pkgs)) wstack;
       });

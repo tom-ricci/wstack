@@ -1,4 +1,4 @@
-# switchboard: design of the first version
+# wstack: design of the first version
 
 This version was built in one pass, on best judgement, before the decisions on the planning map
 (the issue "Discord harness: spec and build plan") were made. Its purpose is to be reacted to.
@@ -99,7 +99,7 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
 
 ### One bot process per agent, or a shared router?
 
-- **Per agent**, as now: each agent's Claude Code starts its own switchboard. No shared process
+- **Per agent**, as now: each agent's Claude Code starts its own wstack. No shared process
   and no shared state, so it works when agents run on different machines.
 - The price: agents cannot coordinate except through what they see in the room. Turn order is
   computed from a hash of the message id and each bot's id, so every agent arrives at the same
@@ -178,7 +178,7 @@ session ──▶ reply / mark ──▶ outcome on the record ──▶ reactio
   allowlist, automate the confirmation, or something else. This is the main obstacle to
   replacing the stock plugin on agents that restart on their own.
 - **Configuration**: one JSON file, or the stock plugin's state as a fallback.
-- **Name**: "switchboard" is a working name.
+- **Name**: "wstack" is a working name.
 
 ## What was tested, and what was not
 
@@ -344,19 +344,19 @@ Known and not solved here:
 - **Fast exchanges between agents** still lag behind the channel, since a model's turn takes
   seconds to minutes and the agent sees new messages only between turns.
 
-## Running headless: switchboard as the host
+## Running headless: wstack as the host
 
 `src/host.ts` is how every agent runs. Claude Code runs headless through the Agent SDK (the same
-`claude` binary in stream-json mode), and switchboard is the process that starts it, writes its
+`claude` binary in stream-json mode), and wstack is the process that starts it, writes its
 input and reads its output. The harness itself (`core.ts`, the record, the router) runs at the
 agent's desk in the post office; what to say to the agent and its tools are in `tools.ts`.
 
 The channel in a terminal (tmux) was the other way to run until 2026-12-05. In a terminal,
-switchboard could only push a channel notification and guess the rest. Claude Code
+wstack could only push a channel notification and guess the rest. Claude Code
 queues every channel message behind the current step and gives no receipt. The session's state
 comes from hooks and from polling `claude agents --json`. The only way to stop a turn is an Escape
 typed into tmux, which can land on the very turn that was about to read the message it was meant
-to make way for. When switchboard is the host, all of this is reported instead:
+to make way for. When wstack is the host, all of this is reported instead:
 
 - Every message handed over has a uuid. The CLI reports when it is queued, started, completed
   or cancelled. Every turn ends with a result. `session-host.ts` keeps the session's state in the
@@ -376,7 +376,7 @@ to make way for. When switchboard is the host, all of this is reported instead:
   AskUserQuestion, plan mode and SendToProject need a host that takes permission prompts, so the
   host always passes `canUseTool`. In bypass mode only what needs a person reaches it: plan
   approval goes to the admins as the permission card, and AskUserQuestion is answered with "ask on
-  Discord", where the people are. With `SWITCHBOARD_PERMISSIONS=ask`, every permission prompt goes
+  Discord", where the people are. With `WSTACK_PERMISSIONS=ask`, every permission prompt goes
   to the admins as the card. Still missing headless: EndConversation and SendFeedback, which only
   an interactive session has.
 - Programs on the same machine (watchers, start scripts) reach the session through `host.sock`
@@ -391,7 +391,7 @@ to make way for. When switchboard is the host, all of this is reported instead:
 **Remote Control.** `--remote-control` is for interactive sessions only, so the host asks the CLI
 inside its session to run its own Remote Control bridge, the one `--rc` uses, through the SDK's
 `Query.enableRemoteControl()` (`src/remote-control.ts`, turned on with
-`SWITCHBOARD_REMOTE_CONTROL=<name>`). Everything the app does then works as with `--rc`: messages and
+`WSTACK_REMOTE_CONTROL=<name>`). Everything the app does then works as with `--rc`: messages and
 images, stop, model and effort, permission mode, slash commands, context usage. Each agent has one
 session in the app, reattached after a restart and kept when the process exits. Claude Code ties
 that session to the conversation, so a continued conversation gets the same session back, under
@@ -444,7 +444,7 @@ What runs today, with `postOffice` set (off unless set, so nothing changes until
   has a token of its own in `postOffice.programs`, and `POST /say {agent, text}` hands the agent's
   session a local message from it. The token decides who it is from; a program cannot claim to be
   another. The message is kept until the agent takes it, like any delivery. `say.ts` does this from
-  any machine with `SWITCHBOARD_POST_OFFICE` and `SWITCHBOARD_PROGRAM_TOKEN`, and still talks to
+  any machine with `WSTACK_POST_OFFICE` and `WSTACK_PROGRAM_TOKEN`, and still talks to
   the host's own socket without them.
 - **Agents outside the team ask through the front door** (`src/sb`, Thomas's ask: any agent,
   Claude Code, Codex, Devin or a script, should be able to reach the team). It is an HTTP API with
