@@ -62,12 +62,15 @@ export interface Office {
 }
 
 /**
- * The office over HTTP, with airlock's program token:
- *   POST /ask {Ask}                → { id }
- *   GET  /ask/<id>                 → { status: "pending" } | { status: "answered", answer: Answer }
- *   GET  /dms?after=<cursor>&wait=<s> → { dms: Dm[], cursor }   (long poll: waits up to s seconds)
- *   POST /dms { to, text, replyTo? } → {}
- *   POST /say { agent, text }      → { seq, delivered }   (parts/post-office/postoffice.ts)
+ * The office over HTTP, with airlock's program token: the post office's API for programs that
+ * ask people (parts/post-office/README.md, "Programs asking people"):
+ *   POST /ask {title, body, buttons, review, key}   → the card {id, status, ...}
+ *   GET  /ask/<id>                                   → {status: open|answered|withdrawn, answer?}
+ *   GET  /events?after=<cursor>&timeout=<s>          → {events, cursor}   (long poll)
+ *   GET  /dm/file?seq=<event>&n=<i>                  → a DM's attachment
+ *   POST /dm {user, text, replyTo?}                  → {}
+ *   POST /say {agent, text}                          → {seq, delivered}
+ * airlock's manager entry says `dms: true`, so what admins DM the office bot comes to it as events.
  */
 export class HttpOffice implements Office {
   constructor(
@@ -79,20 +82,35 @@ export class HttpOffice implements Office {
     if (!token) throw new Error("airlock: no program token (WSTACK_PROGRAM_TOKEN)");
   }
 
-  private async call(method: string, path: string, body?: unknown, timeoutMs = 15_000): Promise<any> {
+  private async request(method: string, path: string, body?: unknown, timeoutMs = 15_000): Promise<Response> {
     const res = await this.fetcher(new URL(path, this.base), {
       method,
       headers: { authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    const data: any = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(`post office ${method} ${path.split("?")[0]}: HTTP ${res.status}: ${String(data?.error ?? "").slice(0, 200)}`);
-    return data;
+    if (!res.ok) {
+      const data: any = await res.json().catch(() => null);
+      throw new Error(`post office ${method} ${path.split("?")[0]}: HTTP ${res.status}: ${String(data?.error ?? "").slice(0, 200)}`);
+    }
+    return res;
+  }
+
+  private async call(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<any> {
+    return (await this.request(method, path, body, timeoutMs)).json().catch(() => null);
   }
 
   async ask(a: Ask): Promise<string> {
-    const r = await this.call("POST", "/ask", a);
+    const r = await this.call("POST", "/ask", {
+      title: a.title.slice(0, 256),
+      body: cardBody(a),
+      buttons: [
+        { id: "deny", label: "Deny", style: "danger" },
+        ...(a.link ? [{ label: a.link.label, url: a.link.url }] : []),
+      ],
+      review: { text: a.review.text.slice(0, a.review.maxLength), choice: "approve", label: a.review.label, title: a.review.label },
+      key: a.key,
+    });
     if (typeof r?.id !== "string" || !r.id) throw new Error("post office: /ask gave no id");
     return r.id;
   }
@@ -101,29 +119,51 @@ export class HttpOffice implements Office {
     const r = await this.call("GET", `/ask/${encodeURIComponent(id)}`);
     if (r?.status !== "answered") return null;
     const a = r.answer;
-    if (!a || (a.choice !== "approve" && a.choice !== "deny") || typeof a.by !== "string") {
+    const by = a?.by?.id;
+    if (!a || (a.choice !== "approve" && a.choice !== "deny") || typeof by !== "string") {
       throw new Error("post office: a malformed answer");
     }
-    return { choice: a.choice, text: typeof a.text === "string" ? a.text : null, by: a.by, at: String(a.at ?? "") };
+    return { choice: a.choice, text: a.choice === "approve" && typeof a.text === "string" ? a.text : null, by, at: new Date(a.at ?? Date.now()).toISOString() };
   }
 
   async dms(cursor: string | null): Promise<{ dms: Dm[]; cursor: string | null }> {
-    const q = new URLSearchParams({ wait: String(this.waitSeconds) });
+    const q = new URLSearchParams({ timeout: String(this.waitSeconds) });
     if (cursor) q.set("after", cursor);
-    const r = await this.call("GET", `/dms?${q}`, undefined, (this.waitSeconds + 15) * 1000);
-    const dms = (Array.isArray(r?.dms) ? r.dms : []).filter(
-      (d: any) => typeof d?.id === "string" && typeof d?.from === "string" && typeof (d?.text ?? "") === "string",
-    );
-    return { dms, cursor: typeof r?.cursor === "string" ? r.cursor : cursor };
+    const r = await this.call("GET", `/events?${q}`, undefined, (this.waitSeconds + 15) * 1000);
+    const dms: Dm[] = [];
+    for (const e of Array.isArray(r?.events) ? r.events : []) {
+      const d = e?.type === "dm" ? e.dm : null;
+      if (!d || typeof d.message !== "string" || typeof d.user?.id !== "string") continue;
+      const images: { type: string; data: string }[] = [];
+      for (const [n, f] of (Array.isArray(d.attachments) ? d.attachments : []).entries()) {
+        if (!/^image\/(png|jpeg|gif|webp)$/.test(String(f?.type ?? ""))) continue;
+        const file = await this.request("GET", `/dm/file?seq=${encodeURIComponent(String(e.seq))}&n=${n}`);
+        images.push({ type: f.type, data: Buffer.from(await file.arrayBuffer()).toString("base64") });
+      }
+      dms.push({ id: d.message, from: d.user.id, text: String(d.text ?? ""), ...(images.length ? { images } : {}), at: new Date(d.at ?? Date.now()).toISOString() });
+    }
+    return { dms, cursor: r?.cursor != null ? String(r.cursor) : cursor };
   }
 
   async dm(to: string, text: string, replyTo?: string): Promise<void> {
-    await this.call("POST", "/dms", { to, text, ...(replyTo ? { replyTo } : {}) });
+    await this.call("POST", "/dm", { user: to, text, ...(replyTo ? { replyTo } : {}) });
   }
 
   async say(agent: string, text: string): Promise<void> {
     await this.call("POST", "/say", { agent, text });
   }
+}
+
+/**
+ * A card's body: the facts airlock's code wrote, as markdown, then the untrusted text in a code
+ * fence, so nothing in it renders or links (the office bot also allows no mentions on cards).
+ */
+export function cardBody(a: Ask): string {
+  const facts = a.facts.trim();
+  if (!a.untrusted) return facts.slice(0, 4000);
+  const inert = a.untrusted.text.replaceAll("```", "ʼʼʼ");
+  const room = Math.max(0, 4000 - facts.length - a.untrusted.label.length - 20);
+  return `${facts}\n\n**${a.untrusted.label}**\n\`\`\`\n${inert.slice(0, room)}\n\`\`\``;
 }
 
 /** The office in memory: cards, answers, DMs both ways and messages to agents, for tests. */

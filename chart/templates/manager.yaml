@@ -24,7 +24,7 @@
 {{- $p := .Values.programs | default dict -}}
 {{- if gt (len (.Values.agents | default list)) 0 }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
 {{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
-{{- if ($p.airlock | default dict).enabled }}{{ $programs = append $programs (dict "name" "airlock" "tokenFile" "/secrets/programs/airlock") }}{{ end -}}
+{{- if ($p.airlock | default dict).enabled }}{{ $programs = append $programs (dict "name" "airlock" "tokenFile" "/secrets/programs/airlock" "dms" true) }}{{ end -}}
 {{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "mailboxes" $mailboxes "programs" $programs) -}}
 {{- $door := (.Values.frontDoor | default dict).enabled -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
