@@ -1,0 +1,211 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+
+// renders the Helm chart and checks what it makes. Needs helm on PATH; skipped without it.
+const helm = Bun.which('helm') !== null
+const chart = join(import.meta.dir, '..')
+
+type Obj = { kind: string; metadata: { name: string; namespace?: string }; data?: Record<string, string>; spec?: any; rules?: any[] }
+
+function render(values: object, namespace = 'crew'): Obj[] {
+  const file = join(mkdtempSync(join(tmpdir(), 'chart-')), 'values.json')
+  writeFileSync(file, JSON.stringify(values))
+  const result = Bun.spawnSync(['helm', 'template', namespace, chart, '-n', namespace, '-f', file], { stderr: 'pipe' })
+  if (result.exitCode !== 0) throw new Error(result.stderr.toString())
+  const docs = Bun.YAML.parse(result.stdout.toString()) as Obj[] | Obj
+  return (Array.isArray(docs) ? docs : [docs]).filter(Boolean)
+}
+
+const find = (docs: Obj[], kind: string, name: string) => {
+  const found = docs.find(d => d.kind === kind && d.metadata.name === name)
+  if (!found) throw new Error(`no ${kind}/${name}`)
+  return found
+}
+const container = (d: Obj) => d.spec.template.spec.containers[0]
+
+const team = {
+  image: 'registry.example/switchboard-agent:1.2.3',
+  admins: ['1'],
+  servers: ['900'],
+  timing: { handoffAt: 0.8 },
+  features: { handoff: true },
+  agents: [
+    { id: 'ada', name: 'Ada', botId: '101', instructions: 'You are Ada.', remoteControl: 'Ada RC' },
+    { id: 'bo', name: 'Bo', botId: '102', storage: '20Gi' },
+  ],
+}
+
+describe.skipIf(!helm)('the Helm chart', () => {
+  test('no credentials for agents, a manager that can act only on its agents by name', () => {
+    {
+      const docs = render(team)
+      const ada = find(docs, 'StatefulSet', 'agent-ada')
+      expect(ada.spec.template.spec.automountServiceAccountToken).toBe(false)
+      expect(container(ada).securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
+      const role = find(docs, 'Role', 'manager')
+      expect(role.rules![0].resourceNames).toEqual(['agent-ada-0', 'agent-bo-0'])
+      expect(role.rules![1].resourceNames).toEqual(['agent-ada', 'agent-bo'])
+      expect(find(docs, 'StatefulSet', 'agent-bo').spec.volumeClaimTemplates[0].spec.resources.requests.storage).toBe('20Gi')
+      const agents = find(docs, 'NetworkPolicy', 'agents')
+      expect(agents.spec.ingress).toEqual([])
+    }
+  })
+
+  test('the manager holds the bot tokens (the post office) and the agents only a link token', () => {
+    const docs = render(team)
+    const manager = find(docs, 'Deployment', 'manager')
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config.postOffice.desks).toEqual([
+      { id: 'ada', config: '/config/desk-ada.json', botTokenFile: '/secrets/bots/ada', linkTokenFile: '/secrets/links/ada' },
+      { id: 'bo', config: '/config/desk-bo.json', botTokenFile: '/secrets/bots/bo', linkTokenFile: '/secrets/links/bo' },
+    ])
+    const desk = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['desk-ada.json']!)
+    expect(desk).toMatchObject({ admins: ['1'], agents: ['102'], servers: ['900'], features: { handoff: true } })
+    const sources = manager.spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
+    expect(sources.map((s: any) => s.secret.name)).toEqual(['agent-ada', 'agent-bo', 'links', 'programs'])
+    expect(find(docs, 'PersistentVolumeClaim', 'manager-data').spec.resources.requests.storage).toBe('1Gi')
+    // the manager holds every bot token: it runs the slim image, not the agents' one
+    expect(container(manager).image).toBe('switchboard-manager:latest')
+
+    const ada = container(find(docs, 'StatefulSet', 'agent-ada'))
+    expect(ada.envFrom).toEqual([{ secretRef: { name: 'claude-login' } }])
+    expect(ada.env.find((e: any) => e.name === 'SWITCHBOARD_LINK_TOKEN').valueFrom).toEqual({ secretKeyRef: { name: 'links', key: 'ada' } })
+    const own = JSON.parse(find(docs, 'ConfigMap', 'agent-ada').data!['config.json']!)
+    expect(own.postOffice).toBe('ws://manager.crew.svc:8765/link')
+    // the session side still needs the timing and features (handoffs run there)
+    expect(own.features).toEqual({ handoff: true })
+
+    const links = find(docs, 'Secret', 'links')
+    expect(Object.keys(links.data!)).toEqual(['ada', 'bo'])
+    expect(Buffer.from(links.data!.ada!, 'base64').toString()).toMatch(/^[A-Za-z0-9]{40}$/)
+  })
+
+  test('the router holds the Claude login, the manager none; the converter shares only a socket with the manager', () => {
+    const docs = render({ ...team, router: { model: 'haiku' } })
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config).toMatchObject({ decide: 'http://router.crew.svc:8766', convert: '/run/convert/convert.sock', adminSocket: '/run/admin/admin.sock' })
+    const manager = find(docs, 'Deployment', 'manager').spec.template.spec
+    expect(manager.containers[0].envFrom).toEqual([{ secretRef: { name: 'manager-admin', optional: true } }])
+    expect(manager.containers.map((c: any) => c.name)).toEqual(['manager', 'convert'])
+    expect(manager.containers[1].image).toBe('switchboard-convert:latest')
+    expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['convert.json']!)).toEqual({ socket: '/run/convert/convert.sock', whisperModel: '/opt/whisper/model.bin' })
+    const router = container(find(docs, 'Deployment', 'router'))
+    expect(router.envFrom).toEqual([{ secretRef: { name: 'claude-login' } }])
+    expect(router.image).toBe('switchboard-router:latest')
+    expect(JSON.parse(find(docs, 'ConfigMap', 'router').data!['decide.json']!)).toEqual({ port: 8766, host: '0.0.0.0', model: 'haiku' })
+    expect(find(docs, 'NetworkPolicy', 'router').spec.ingress[0].from).toEqual([{ podSelector: { matchLabels: { 'switchboard/role': 'manager' } } }])
+    // the converter can be left out
+    const off = render({ ...team, convert: { enabled: false } })
+    expect(JSON.parse(find(off, 'ConfigMap', 'manager').data!['manager.json']!).convert).toBeUndefined()
+    expect(find(off, 'Deployment', 'manager').spec.template.spec.containers.length).toBe(1)
+  })
+
+  test('every harness setting nexus uses: member roles, the paper-cuts forum, reactions, intents', () => {
+    const memberRoles = [{ server: '900', role: '55' }]
+    const docs = render({ ...team, channels: ['300'], memberRoles, paperCuts: '400', reactions: { seen: '' }, intents: { members: true } })
+    const desk = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['desk-ada.json']!)
+    expect(desk).toMatchObject({ memberRoles, paperCuts: '400', channels: ['300', '400'], reactions: { seen: '' }, intents: { members: true } })
+    // with no channel list the agents hear every channel of the servers, the forum among them
+    const all = JSON.parse(find(render({ ...team, paperCuts: '400' }), 'ConfigMap', 'manager').data!['desk-ada.json']!)
+    expect(all).toMatchObject({ channels: [], paperCuts: '400' })
+  })
+
+  test('an empty team renders, and a bad agent id is refused by the schema', () => {
+    expect(() => render({ image: 'x', admins: [], agents: [] }, 'empty')).not.toThrow()
+    expect(() => render({ image: 'x', admins: [], agents: [{ id: 'Bad_Id', name: 'x', botId: '1' }] })).toThrow(/does not match pattern/)
+  })
+
+  test('the front door: its own port, Service and secret, open to the outside on that port only', () => {
+    const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://sb.test', guild: '42' } })
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config.frontDoor).toMatchObject({ port: 8780, publicUrl: 'https://sb.test', keysFile: '/secrets/front-door/keys.json', webhookFile: '/secrets/front-door/webhook', client: '/opt/switchboard/dist/sb.mjs' })
+    expect(find(docs, 'Service', 'front-door').spec.ports).toEqual([{ port: 8780 }])
+    const ingress = find(docs, 'NetworkPolicy', 'manager').spec.ingress
+    expect(ingress).toEqual([
+      { from: [{ podSelector: { matchLabels: { 'switchboard/role': 'agent' } } }, { podSelector: { matchLabels: { 'switchboard/role': 'program' } } }], ports: [{ port: 8765 }] },
+      { ports: [{ port: 8780 }] },
+    ])
+    // off by default
+    expect(docs.length).toBeGreaterThan(0)
+    expect(render(team).some(d => d.metadata.name === 'front-door')).toBe(false)
+  })
+
+  test("the manager's bot: its own token, the team's admins and servers", () => {
+    {
+      const docs = render({ ...team, bot: { enabled: true, opsChannel: '777' } })
+      const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+      expect(config.bot).toEqual({ tokenFile: '/secrets/bot/token', admins: ['1'], servers: ['900'], opsChannel: '777' })
+      const sources = find(docs, 'Deployment', 'manager').spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
+      expect(sources[0].secret).toEqual({ name: 'manager-bot', items: [{ key: 'DISCORD_BOT_TOKEN', path: 'bot/token' }] })
+      expect(sources.length).toBe(5)
+    }
+    expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).bot).toBeUndefined()
+  })
+
+  test('programs: each its own Deployment with its own token, reaching only the manager', () => {
+    const schedule = [{ agent: 'ada', at: '07:00', tz: 'America/New_York', days: ['mon'], text: 'Run the morning brief.' }]
+    const docs = render({ ...team, agents: [{ ...team.agents[0], idleNudge: 20 }, team.agents[1]], programs: { idleNudge: { idle: 45 }, schedule } })
+    // one nudger for the team; an agent's own idle time rides along
+    expect(container(find(docs, 'Deployment', 'idle-nudge')).command.slice(2)).toEqual(['--idle', '45', '--max-gap', '240', '--idle-for', 'ada=20'])
+    for (const name of ['idle-nudge', 'schedule']) expect(container(find(docs, 'Deployment', name)).image).toBe('switchboard-program:latest')
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config.postOffice.programs).toEqual([
+      { name: 'idle-nudge', tokenFile: '/secrets/programs/idle-nudge' },
+      { name: 'schedule', tokenFile: '/secrets/programs/schedule' },
+    ])
+    expect(Object.keys(find(docs, 'Secret', 'programs').data!)).toEqual(['idle-nudge', 'schedule'])
+    const nudge = container(find(docs, 'Deployment', 'idle-nudge'))
+    expect(nudge.env).toEqual([
+      { name: 'SWITCHBOARD_POST_OFFICE', value: 'http://manager.crew.svc:8765' },
+      { name: 'SWITCHBOARD_PROGRAM_TOKEN', valueFrom: { secretKeyRef: { name: 'programs', key: 'idle-nudge' } } },
+    ])
+    expect(JSON.parse(find(docs, 'ConfigMap', 'schedule').data!['schedule.json']!)).toEqual(schedule)
+    expect(find(docs, 'NetworkPolicy', 'programs').spec.egress[0].to[0].podSelector.matchLabels).toEqual({ 'switchboard/role': 'manager' })
+    // the idle nudge is always on; the schedule only when it has entries
+    expect(render(team).some(d => d.metadata.name === 'schedule')).toBe(false)
+    expect(render({ ...team, agents: [] }).some(d => d.metadata.name === 'programs')).toBe(false)
+    expect(() => render({ ...team, programs: { schedule: [{ agent: 'a', at: '7am', text: 'x' }] } })).toThrow(/does not match pattern/)
+  })
+
+  test("what an agent moving in from nexus needs: its own image, env, policy, home, volumes and ports", () => {
+    const docs = render({
+      ...team,
+      env: { CLAUDE_CODE_EFFORT_LEVEL: 'high', ANTHROPIC_MODEL: 'opus' },
+      policy: 'You are on the team.',
+      volumes: [{ name: 'shared', hostPath: { path: '/var/lib/claude-shared' } }],
+      volumeMounts: [{ name: 'shared', mountPath: '/shared' }],
+      agents: [
+        {
+          ...team.agents[0],
+          image: 'switchboard-agent:ada',
+          env: { ANTHROPIC_MODEL: 'sonnet' },
+          policy: 'You are Ada.',
+          home: { hostPath: '/var/lib/claude-a' },
+          volumes: [{ name: 'docker', hostPath: { path: '/var/lib/claude-a-docker/socket' } }],
+          volumeMounts: [{ name: 'docker', mountPath: '/run/docker' }],
+          ports: [{ containerPort: 25600, hostPort: 25600 }],
+        },
+        team.agents[1],
+      ],
+    })
+    const set = find(docs, 'StatefulSet', 'agent-ada')
+    const c = container(set)
+    expect(c.image).toBe('switchboard-agent:ada')
+    const env = Object.fromEntries(c.env.filter((e: any) => 'value' in e).map((e: any) => [e.name, e.value]))
+    expect(env).toMatchObject({ ANTHROPIC_MODEL: 'sonnet', CLAUDE_CODE_EFFORT_LEVEL: 'high' })
+    expect(c.ports).toEqual([{ containerPort: 25600, hostPort: 25600 }])
+    expect(c.volumeMounts).toContainEqual({ name: 'config', mountPath: '/etc/claude-code/CLAUDE.md', subPath: 'policy.md', readOnly: true })
+    expect(c.volumeMounts).toContainEqual({ name: 'shared', mountPath: '/shared' })
+    expect(c.volumeMounts).toContainEqual({ name: 'docker', mountPath: '/run/docker' })
+    expect(set.spec.template.spec.volumes).toContainEqual({ name: 'home', hostPath: { path: '/var/lib/claude-a', type: 'Directory' } })
+    expect(set.spec.volumeClaimTemplates).toBeUndefined()
+    expect(find(docs, 'ConfigMap', 'agent-ada').data!['policy.md']).toBe('You are Ada.')
+    // the other agent: the team's image, policy and env, and a volume of its own
+    const bo = find(docs, 'StatefulSet', 'agent-bo')
+    expect(container(bo).image).toBe(team.image)
+    expect(find(docs, 'ConfigMap', 'agent-bo').data!['policy.md']).toBe('You are on the team.')
+    expect(bo.spec.volumeClaimTemplates[0].metadata.name).toBe('home')
+  })
+})

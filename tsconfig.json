@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": [
+      "bun"
+    ],
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@wstack/common/*": ["./parts/common/*"],
+      "@wstack/post-office/*": ["./parts/post-office/*"],
+      "@wstack/desk/*": ["./parts/desk/*"],
+      "@wstack/router/*": ["./parts/router/*"],
+      "@wstack/converter/*": ["./parts/converter/*"],
+      "@wstack/front-door/*": ["./parts/front-door/*"]
+    }
+  },
+  "include": [
+    "parts",
+    "programs",
+    "chart"
+  ]
+}

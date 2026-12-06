@@ -1,0 +1,2 @@
+# the chart's own tests (bun test) are not part of the chart
+test/
