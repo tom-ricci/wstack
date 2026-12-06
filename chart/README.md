@@ -58,9 +58,11 @@ volume of its own (`manager-data`, `managerStorage`), which uninstalling leaves 
 manager has no route that takes a caller's word for which agent it is: agents reach it only over
 their links.
 
-**The manager's bot** (`bot.enabled`): slash commands for the admins and notices with buttons in
-`bot.opsChannel`. It is a bot of its own, from the Secret `manager-bot` (`DISCORD_BOT_TOKEN`),
-invited to the servers with the `applications.commands` scope.
+**The office bot** (`bot.enabled`): `/wstack status|restart|fresh|stop|start|logs|login|signing-keys`
+for the admins, notices with buttons in `bot.opsChannel`, and programs' cards and DM conversations
+(`parts/post-office/README.md`, "Programs asking people"). It is a bot of its own, from the Secret
+`manager-bot` (`DISCORD_BOT_TOKEN`), invited to the servers with the `applications.commands` scope.
+For `/wstack logs` the manager may read its agents' pod logs, and nothing more.
 
 **The front door** (`frontDoor.enabled`, needs the post office): agents outside the team ask over
 HTTPS on port 8780, the Service `front-door`, which is the only thing to point a tunnel at. It
