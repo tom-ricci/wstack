@@ -76,9 +76,10 @@ export async function api(
   return { status, headers, body };
 }
 
-export async function graphql(query: string, variables: Record<string, string>): Promise<any> {
+export async function graphql(query: string, variables: Record<string, string | number>): Promise<any> {
   const cmd = ["gh", "api", "graphql", "-f", `query=${query}`];
-  for (const [k, v] of Object.entries(variables)) cmd.push("-f", `${k}=${v}`);
+  // -F sends a number as a number (GraphQL Int); -f always sends a string.
+  for (const [k, v] of Object.entries(variables)) cmd.push(typeof v === "number" ? "-F" : "-f", `${k}=${v}`);
   const { code, stdout, stderr } = await run(cmd);
   if (code !== 0) throw new GHError(`graphql failed: ${stderr.trim().slice(0, 300)}`);
   const data = JSON.parse(stdout);

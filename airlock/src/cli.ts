@@ -111,7 +111,7 @@ async function main(argv: string[]): Promise<number> {
       // metadata and the owner's own text are printed — never other people's text.
       for (const e of store.inbox()) {
         const p = e.provenance as any;
-        console.log(`${e.id}  ${e.received_at}  ${p.repo} ${p.thread?.type} #${p.thread?.number}: ${p.action} by ${p.author_login}`);
+        console.log(`${e.id}  ${e.received_at}  ${p.repo} ${p.thread?.type} #${p.thread?.number}: ${p.action}${p.review_state ? ` (${p.review_state})` : ""} by ${p.author_login}`);
         console.log(`    ${p.url}`);
         const body = String((e.content as any).body ?? "").trim();
         if (body) console.log(body.split("\n").map((l: string) => `    | ${l}`).join("\n"));

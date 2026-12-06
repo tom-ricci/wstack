@@ -85,6 +85,11 @@ GitHub adapter v1:
 - Repo allowlist: `tom-ricci/*` and `yourpersonalhelperfriend/*`; everything
   else is dropped (anyone can @mention a user on any public repo).
 - Skips events authored by the bot itself.
+- Reviews: a review notification points at the PR, not the review (and the PR is
+  often the bot's own), so for every PR notification the adapter also asks for the
+  reviews submitted since the thread was last read (`submittedAt`; `createdAt` is
+  when the draft began). One envelope per review: its body plus every inline
+  comment, with the editors of all of them in the identity.
 - `edited` is conservative: any sign the comment was edited ⇒ `true`
   (users with write access can edit other people's comments).
 
