@@ -13,6 +13,7 @@
   "agents" $agents
   "decide" (printf "http://router.%s.svc:8766" $ns)
   "adminSocket" "/run/admin/admin.sock"
+  "version" .Chart.Version
 -}}
 {{- $convert := (.Values.convert | default dict).enabled -}}
 {{- if $convert }}{{ $_ := set $config "convert" (printf "http://converter.%s.svc:8767" $ns) }}{{ end -}}
@@ -25,7 +26,7 @@
 {{- if gt (len (.Values.agents | default list)) 0 }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
 {{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
 {{- if ($p.airlock | default dict).enabled }}{{ $programs = append $programs (dict "name" "airlock" "tokenFile" "/secrets/programs/airlock" "dms" true) }}{{ end -}}
-{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "mailboxes" $mailboxes "programs" $programs) -}}
+{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "mailboxes" $mailboxes "programs" $programs "patchNotes" (.Values.patchNotes | default list)) -}}
 {{- $door := (.Values.frontDoor | default dict).enabled -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
 {{- if $bot -}}
@@ -33,7 +34,8 @@
   "tokenFile" "/secrets/bot/token"
   "admins" (.Values.admins | default list)
   "servers" (.Values.servers | default list)
-  "opsChannel" (.Values.bot.opsChannel | default "")) -}}
+  "opsChannel" (.Values.bot.opsChannel | default "")
+  "announcements" (.Values.bot.announcements | default "")) -}}
 {{- end -}}
 {{- if $door -}}
 {{- $_ := set $config "frontDoor" (dict

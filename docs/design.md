@@ -13,7 +13,7 @@ does each of those today. (How it got here is in the git history.)
 - [The desk](#the-desk)
 - [Programs](#programs)
 - [Handoffs](#handoffs)
-- [Deploys](#deploys)
+- [Agents being stopped](#agents-being-stopped)
 - [What an agent is told](#what-an-agent-is-told)
 
 ## The parts
@@ -94,7 +94,7 @@ Every message in a chat an agent listens in goes through that agent's mailbox:
    | 👀 gone, and a reply | the agent answered |
    | ✅ | done, with nothing to say |
    | 👍 | read, nothing to add |
-   | 💤 | the agent is parked (a deploy, a usage limit) and gets it after |
+   | 💤 | the agent is parked (its pod is being stopped, a usage limit) and gets it after |
    | Status "Working" (do not disturb) | in the middle of a turn |
    | Status "N messages open" (idle) | stopped with messages from people unanswered |
    | Status "Available" (online) | nothing open |
@@ -234,24 +234,27 @@ and decisions from the conversation, files, next steps.
   next start is fresh and told the latest note may be stale. If no note is written within ten
   minutes, the desk restarts anyway.
 
-## Deploys
+## Agents being stopped
 
-A deploy that restarts agents asks them first, so nobody is cut off mid-thought. This is part of
-handoffs (`features.handoff`); without them an agent is ready at once, and after the restart it
-continues its conversation.
+An agent's pod being stopped is how every restart starts (an upgrade, new values, `wstack
+restart`, a node going down), so that is where the agent gets ready: Kubernetes sends the desk
+SIGTERM and waits for the pod's grace period (`shutdownSeconds`, 1260 s) before it kills it. This is
+part of handoffs (`features.handoff`); without them the desk exits at once, and the next pod
+continues the conversation.
 
-1. `prepare` (on the manager's admin socket) orders each agent to write a handoff, and tells it
-   the deploy's reason and which other agents are parking too. With no note after ten minutes, the
-   turn is interrupted and it is asked again.
-2. Once its note is written (or ten more minutes pass), the agent **parks**. Its session ends, the
-   mailbox stays connected, and messages wait with 💤 while the router still decides whom they
-   are for. `prepare` returns once every agent is parked.
-3. The deploy restarts the pods. Each agent starts fresh from its note, told what changed.
-4. `release` lets agents whose pods didn't restart go on; a parked agent also goes on by itself
-   after two hours.
+1. The desk tells its mailbox it is **parked**: from then on messages wait with 💤 in the record
+   (the router still decides whom they are for), and the next pod gets them.
+2. It asks the agent for a handoff, told its pod is shutting down. The request waits behind the
+   turn running, so that turn finishes. With no note after half the grace period, the turn is
+   interrupted and it is asked again.
+3. Once its note is written (or the rest of the grace period passes), the session ends and the
+   desk exits. The next pod starts fresh from the note, and is shown the changelog when the
+   version changed.
 
-Parking, rather than running on after the handoff, means nothing done after the note is lost and
-no second handoff needs reconciling. [running.md](running.md#deploys) says how to run one.
+Nothing outside the office takes part, so it works with any way of installing the chart, and only
+agents whose pods change are stopped. Stopping, rather than running on after the handoff, means
+nothing done after the note is lost and no second handoff needs reconciling.
+[running.md](running.md#agents-being-stopped) has the details, reboots among them.
 
 ## What an agent is told
 

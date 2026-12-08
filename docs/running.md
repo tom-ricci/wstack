@@ -1,13 +1,14 @@
 # Running an office
 
-Day to day: the `wstack` command and `/wstack`, upgrades and deploys that wait for the agents,
+Day to day: the `wstack` command and `/wstack`, upgrades that wait for the agents, patch notes,
 backups, and what to look at when something is wrong.
 
 - [The wstack command](#the-wstack-command)
 - [/wstack in Discord](#wstack-in-discord)
 - [Changing the values](#changing-the-values)
 - [Upgrades](#upgrades)
-- [Deploys](#deploys)
+- [Agents being stopped](#agents-being-stopped)
+- [Patch notes](#patch-notes)
 - [Backups and restores](#backups-and-restores)
 - [Removing an agent, or the office](#removing-an-agent-or-the-office)
 - [Troubleshooting](#troubleshooting)
@@ -33,7 +34,7 @@ Whoever can use the office's namespace with kubectl is its admin, so the admin v
 wstack status                          # every agent: its pod, its link, its session, what it has open
 wstack logs ada -f                     # an agent's log (--lines 100 by default)
 wstack say ada "check the backups"     # a message to its session, as a local one from "admin" (--from)
-wstack restart ada                     # restart it where it stands, keeping its conversation
+wstack restart ada                     # restart it: it finishes its turn and hands off first
 wstack fresh ada --reason "stuck"      # start it afresh, with a new conversation (it is told why)
 wstack stop ada | wstack stop all      # the stop switch; start brings it back
 wstack login ada                       # sign its Claude Code in (for Remote Control)
@@ -66,10 +67,8 @@ has been gone for a while (Restart). Programs' cards that name no one go there t
 ## Changing the values
 
 `helm upgrade` with the new values. A changed config or CLAUDE.md restarts only the pods it
-belongs to (each pod carries a checksum of its config). A restarted agent continues its
-conversation (with `features.handoff`, it resumes it once to write a handoff, then starts fresh
-from it: [design.md](design.md#handoffs)), but whatever turn it was in is cut off; for a change
-that restarts several agents, run it as a [deploy](#deploys).
+belongs to (each pod carries a checksum of its config), and an agent being restarted finishes its
+turn and hands off first ([below](#agents-being-stopped)).
 
 ```sh
 helm upgrade wstack oci://ghcr.io/tom-ricci/charts/wstack --version 0.0.0 -n wstack -f values.yaml
@@ -84,34 +83,45 @@ any time.
 version, and a chart runs the images of its own release, so upgrading is bumping `--version`
 (on NixOS, `version` and `hash` in `autoDeployCharts`). [CHANGELOG.md](../CHANGELOG.md) says what
 changed; every agent is shown its new version's section when it starts on it. Versions are
-0.x for now, so read the changelog before an upgrade, as settings may change.
+0.x for now, so read the changelog before an upgrade, as settings may change. Nothing else is
+needed: the agents whose pods change hand off as they are stopped.
 
-Run it as a deploy, so the agents hand off and park first:
+## Agents being stopped
 
-## Deploys
+However an agent's pod is stopped (an upgrade or new values that change it, `wstack restart`,
+`kubectl delete pod`, a node drained or shut down), the agent finishes the turn it is in and
+writes a handoff first, so nobody is cut off mid-thought ([how it works](design.md#agents-being-stopped)).
+Kubernetes waits for it up to the pod's grace period, `shutdownSeconds` (1260 by default: half for
+the turn running, then it is interrupted, and the rest for the note). Nothing has to be run before
+or after: it works the same with `helm upgrade`, k3s's helm-controller, Flux or Argo CD. Only
+agents whose pods change are stopped; an upgrade that changes only the manager leaves them working.
 
-A deploy that restarts agents (an upgrade, a node reboot, values that touch them all) should let
-them write a handoff and park first, so nobody is cut off mid-thought
-([how it works](design.md#deploys)). That needs `features.handoff` on; without it, every agent is
-ready at once and simply continues its conversation after the restart. The manager does it
-through its admin socket:
+- It needs `features.handoff`. Without it, an agent stops at once, and its next pod continues the
+  conversation (the turn it was in is cut off).
+- `wstack stop` is the stop switch, and doesn't wait: the pod goes within 15 seconds, and its next
+  start resumes the conversation once to have the handoff written.
+- **Reboots:** a node only waits for its pods when the kubelet's graceful node shutdown is on. On
+  k3s: `--kubelet-arg=shutdown-grace-period=22m --kubelet-arg=shutdown-grace-period-critical-pods=1m`,
+  and systemd's `InhibitDelayMaxSec` at least as long (logind's, in `/etc/systemd/logind.conf`), or
+  a reboot cuts the agents off like a crash would. Each then resumes once after the reboot to write
+  its handoff.
 
-```sh
-prepare() { kubectl -n wstack exec -i deploy/manager -c manager -- \
-  bun /opt/wstack/parts/post-office/prepare.ts --socket /run/admin/admin.sock "$@"; }
+## Patch notes
 
-prepare prepare --all --reason "upgrading wstack to 0.1.0"   # returns once every agent has parked
-helm upgrade wstack oci://ghcr.io/tom-ricci/charts/wstack --version 0.1.0 -n wstack -f values.yaml
-prepare release                                              # lets go any agent that didn't restart
+With `bot.announcements` set to a channel, the office bot posts there, once each, what changed:
+the [CHANGELOG.md](../CHANGELOG.md) section of every version the office moves to, and the
+office's own `patchNotes`, numbered notes of what its operator changed:
+
+```yaml
+patchNotes:
+  - n: 6
+    text: Verity has the GPU too now, time-sliced with Beastbot's.
 ```
 
-- `prepare` takes agent ids instead of `--all`, and `--timeout` (seconds, 1260 by default: ten
-  minutes for the handoff, then the turn is interrupted, and ten more). It exits 0 when every
-  agent is ready and 3 when the timeout passed first; deploy anyway or not, as you judge.
-- `--notes-file /dev/stdin < notes.md` gives the agents the deploy's own notes along with the
-  order; an upgrade's changelog reaches them by itself.
-- `release` is harmless when nobody is parked; run it after every deploy, whatever happened. A
-  parked agent also goes on by itself after two hours.
+Every agent is also handed each note once, as a local message from `wstack` (and is shown the
+changelog by its desk after an update). Number the notes upward and never renumber one; old ones
+can be dropped from the list. The post office remembers what it posted (`announced.json` in its
+folder), so a note goes out once even across restarts.
 
 ## Backups and restores
 
@@ -150,7 +160,7 @@ you're sure. Putting the same `id` back brings the agent back with its home.
 | --- | --- |
 | An agent doesn't answer, and its bot is offline | `wstack status`: is its pod running and its link up? `wstack logs <id>` for why it stopped |
 | A bot never comes online | The manager's log. `Used disallowed intents`: turn on Message Content (and any `intents` you set) in the developer portal. `An invalid token was provided`: the Secret `agent-<id>` |
-| 💤 on messages | The agent is parked (a deploy, or its link is down) or out of usage until the time its bot shows. `release`, or wait |
+| 💤 on messages | The agent is parked (its pod is being stopped, or its link is down) or out of usage until the time its bot shows. Wait; `wstack status` says which |
 | The agent says it is stuck, or every turn fails | `/wstack fresh <id>`: a refused message stays in a conversation's history, and only a fresh one recovers |
 | `ImagePullBackOff` | The images are `images.registry`/`wstack-<part>:<images.tag>`. Images loaded by hand need `images: { registry: "", tag: latest }` |
 | A pod stays `Pending` | `kubectl describe pod`: no storage class for its volume, a device no node offers (`devices`), or a full node |

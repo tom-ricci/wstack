@@ -15,6 +15,11 @@
  *
  * Programs on the same machine (watchers, start scripts) reach the session through a local
  * socket, with say.ts.
+ *
+ * SIGTERM (the pod is being stopped: an upgrade, a restart, a node going down) ends the desk the
+ * way a handoff does: nothing new is handed over (the post office keeps it for the next pod), the
+ * turn running finishes, the agent writes its handoff, and the process exits. The pod's grace
+ * period, WSTACK_SHUTDOWN_SECONDS, bounds it all.
  */
 
 import { query, type Query } from '@anthropic-ai/claude-agent-sdk'
@@ -22,9 +27,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import type { Orders } from '@wstack/post-office/agent.ts'
 import { configProblems, loadConfig } from '@wstack/common/config.ts'
-import { Handoff, type PrepareOrder } from './handoff.ts'
+import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
 import { enableRemoteControl } from './remote-control.ts'
@@ -49,11 +53,10 @@ if (!config.postOffice || !config.linkToken) process.exit(1)
 // the session's own facts (its timers, Remote Control's session)
 const store = new Store(join(config.stateDir, 'record.sqlite'))
 let session: Query | null = null
-/** Since when this agent is parked for a deploy: its session has ended, and this process waits. */
-let parkedAt: number | null = null
-let ready: ((id: string, written: boolean) => Promise<void>) | null = null
-/** Parked this long with no release (the deploy runner died, say): start again anyway. */
-const PARK_LIMIT_MS = 2 * 60 * 60_000
+/** The pod is shutting down (SIGTERM): nothing new is handed to the session. */
+let stopping = false
+/** The pod's grace period after SIGTERM, which the handoff has to fit in (the chart sets it). */
+const SHUTDOWN_MS = Number(process.env.WSTACK_SHUTDOWN_SECONDS || 1260) * 1000
 
 function startAfresh(reason: string): void {
   log(`starting afresh: ${reason}`)
@@ -62,10 +65,10 @@ function startAfresh(reason: string): void {
   setTimeout(() => process.exit(0), 4000)
 }
 
-/** Hands a delivery to the session, unless parked (it then waits for the restart). */
+/** Hands a delivery to the session, unless the pod is shutting down (it then waits for the next). */
 function deliver(notification: Parameters<SessionHost['deliver']>[0]): boolean {
-  if (parkedAt !== null) {
-    log(`parked: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
+  if (stopping) {
+    log(`shutting down: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
     return false
   }
   const uuid = host.deliver(notification)
@@ -75,7 +78,7 @@ function deliver(notification: Parameters<SessionHost['deliver']>[0]): boolean {
 
 /** A program's message, as a local one. */
 function say(from: string, text: string): string | null {
-  if (parkedAt !== null) return null
+  if (stopping) return null
   return host.send(channelTag('local', { from }, text), `local ${from}`.trim())
 }
 
@@ -108,7 +111,7 @@ Bun.serve({
   async fetch(request) {
     const url = new URL(request.url)
     if (request.method === 'POST' && url.pathname === '/say') {
-      if (parkedAt !== null) return Response.json({ error: 'parked for a deploy: the session has ended, and starts again after the restart' }, { status: 409 })
+      if (stopping) return Response.json({ error: 'shutting down: the session ends, and starts again in the next pod' }, { status: 409 })
       const body = (await request.json().catch(() => ({}))) as { text?: string; from?: string }
       if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
       return Response.json({ uuid: say(body.from ?? 'local', body.text) })
@@ -137,6 +140,8 @@ const handoff = config.features.handoff
         hardRatio: config.timing.handoffNowAt,
         idleMs: config.timing.handoffIdleMs,
         idleTokens: config.timing.handoffIdleTokens,
+        // half the grace period each for the turn running and the note, less a minute for the rest
+        drainStepMs: Math.max(30_000, (SHUTDOWN_MS - 60_000) / 2),
       },
       {
         send: text => void host.send(channelTag('local', { from: 'wstack' }, text), 'local handoff'),
@@ -146,44 +151,40 @@ const handoff = config.features.handoff
           markPlannedExit(config.stateDir)
           setTimeout(() => process.exit(0), 2000)
         },
-        park: (order, written) => void park(order, written),
+        stop: written => void end(written ? 'the handoff is written' : 'the handoff was not written in time'),
         log,
       },
     )
   : null
 
 /**
- * The handoff for a deploy is written (or its time ran out): end the session, keep holding Discord
- * so messages wait in the record, and tell the manager this agent is ready. The deploy restarts the
- * container; if it does not (it failed, or left this agent alone), the manager's release does.
+ * SIGTERM: the pod is being stopped. The post office holds what comes from now on, and the agent
+ * writes its handoff (handoff.ts drain) once the turn running ends; then end() exits. Without
+ * handoffs, or before the session has started, it exits at once: the next start resumes.
  */
-async function park(order: PrepareOrder, written: boolean): Promise<void> {
-  parkedAt = Date.now()
-  // the deploy's restart, or the release's, is expected
+async function shutdown(signal: string): Promise<void> {
+  // a second signal (someone at a terminal pressing ^C again): stop now
+  if (stopping) return end(`${signal} again`)
+  stopping = true
+  log(`${signal}: the pod is shutting down`)
+  // the link may be down: not waiting on it longer than a few seconds
+  await Promise.race([side.park().catch(e => log(`shutdown: ${e}`)), Bun.sleep(5000)])
+  if (!session || !handoff?.drain()) return end('nothing to hand off')
+  // the restart the handoff leads to is expected
   markPlannedExit(config.stateDir)
-  await side.park().catch(e => log(`park: ${e}`))
-  await host.interrupt(session).catch(e => log(`park: interrupt failed: ${e}`))
-  session?.close()
-  log(`parked for deploy ${order.id}`)
-  await ready?.(order.id, written)
-  setTimeout(() => {
-    log('parked for two hours with no release; starting again')
-    process.exit(0)
-  }, PARK_LIMIT_MS)
 }
+process.on('SIGTERM', () => void shutdown('SIGTERM'))
+process.on('SIGINT', () => void shutdown('SIGINT'))
 
-function onOrders(orders: Orders): void {
-  if (parkedAt !== null) {
-    if (orders.releasedAt > parkedAt) {
-      log('released after the deploy; starting again from the handoff')
-      process.exit(0)
-    }
-    return
+/** Ends the session and this process, for the shutdown. */
+async function end(why: string): Promise<void> {
+  log(`stopping: ${why}`)
+  if (session) {
+    await host.interrupt(session).catch(e => log(`stop: interrupt failed: ${e}`))
+    session.close()
   }
-  if (!orders.prepare) return
-  if (handoff) handoff.prepare(orders.prepare)
-  // without handoffs there is nothing to write: ready at once, and the restart is a resume
-  else void ready?.(orders.prepare.id, false)
+  await side.stop().catch(() => {})
+  process.exit(0)
 }
 
 const freshMarker = join(config.stateDir, 'fresh-start')
@@ -274,7 +275,6 @@ if (askUsage) {
 
 if (fresh !== null) void side.announceFreshStart(`${Date.now()}:${fresh}`).catch(e => log(`fresh start notice: ${e}`))
 if (handoff) setInterval(() => handoff.checkIdle(host.probe().status === 'busy'), 60_000)
-ready = side.orders(onOrders)
 log('ready')
 // a resumed session writes its handoff first; a fresh one reads the latest
 if (resume) handoff!.askAfterResume()
@@ -324,14 +324,12 @@ try {
     else if (m.type === 'system' && m.subtype === 'bridge_state') log(`remote control: ${(message as { state?: string }).state}`)
   }
 } catch (e) {
-  // closing the session to park ends it this way too
-  if (parkedAt === null) throw e
+  // closing the session for a shutdown ends it this way too
+  if (!stopping) throw e
 }
 
-// parked: the session was ended on purpose, and this process waits for the restart or a release
-if (parkedAt !== null) {
-  log('the session ended; parked until the deploy restarts this container')
-} else {
+// a shutdown's end() exits; otherwise the session ended by itself
+if (!stopping) {
   log('the session ended')
   await side.stop()
   process.exit(0)

@@ -1,7 +1,6 @@
 /**
  * The harness's side of the manager: asking its router who a message is for, passing a message
- * on, previews of a message's files, telling its supervisor that a session stopped, and a deploy's
- * orders. What an agent is told and the tools it gets are in tools.ts.
+ * on, previews of a message's files, and telling its supervisor that a session stopped. What an agent is told and the tools it gets are in tools.ts.
  */
 
 import type { CoreOptions, Core } from './core.ts'
@@ -40,10 +39,6 @@ export type ManagerService = {
   report(report: { agent: string; event: 'failed'; error?: string }, signal?: AbortSignal): Promise<{ action?: string; reason?: string }>
   /** The messages passed to an agent since it last asked. */
   handovers(agent: string, signal?: AbortSignal): Handover[] | Promise<Handover[]>
-  /** A deploy's orders for an agent: one to get ready for, and when parked agents were last let go. Null from a manager that has none. */
-  orders(agent: string, signal?: AbortSignal): Orders | null | Promise<Orders | null>
-  /** An agent's harness says it has handed off and parked. */
-  ready(report: { agent: string; id: string; written: boolean }, signal?: AbortSignal): unknown
 }
 
 /** An answer within ms, or none: a manager that takes longer is treated as one that cannot be reached. */
@@ -124,42 +119,4 @@ export function pollHandovers(core: Core, manager: ManagerService, me: () => str
       })
       .catch(e => log(`handovers: ${e}`))
   }, 2000)
-}
-
-export type Orders = { prepare: { id: string; reason?: string; notes?: string; others: string[] } | null; releasedAt: number }
-
-/** Says what a deploy is waiting to hear until it is heard, for up to a minute. */
-export async function insist(say: () => Promise<unknown>, log: (line: string) => void): Promise<void> {
-  for (let i = 0; i < 30; i++) {
-    try {
-      await say()
-      return
-    } catch (e) {
-      log(`ready: ${e}`)
-    }
-    await new Promise(r => setTimeout(r, 2000))
-  }
-}
-
-/**
- * Deploys, for a harness in an agent's own container: it asks the manager every two seconds
- * whether a deploy is coming for this agent, and whether parked agents may go on. onOrders gets
- * each answer. What comes back tells the manager this agent has handed off and parked. (Behind a
- * post office the orders come over the link instead: linked.ts.)
- */
-export function pollOrders(manager: ManagerService, me: () => string, onOrders: (orders: Orders) => void, log: (line: string) => void): (id: string, written: boolean) => Promise<void> {
-  let failing = false
-  setInterval(() => {
-    void within(5000, async signal => manager.orders(me(), signal))
-      .then(orders => {
-        failing = false
-        // an older manager has no orders: nothing to do
-        if (orders && typeof orders.releasedAt === 'number') onOrders(orders)
-      })
-      .catch(e => {
-        if (!failing) log(`orders: ${e}`)
-        failing = true
-      })
-  }, 2000)
-  return (id, written) => insist(() => within(5000, async signal => manager.ready({ agent: me(), id, written }, signal)), log)
 }

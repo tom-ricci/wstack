@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`model`](#model) · [`effort`](#effort) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`model`](#model) · [`effort`](#effort) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -197,7 +197,7 @@ Type: object.
 
 ## bot
 
-the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. opsChannel: where notices, what admins did, and programs' cards that name no one go
+the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. opsChannel: where notices, what admins did, and programs' cards that name no one go. announcements: where patch notes for people go, once each: the changelog of each version the office moves to, and the office's own patchNotes (below)
 
 Type: object.
 
@@ -205,6 +205,26 @@ Type: object.
 | --- | --- | --- | --- |
 | `bot.enabled` | boolean | `false` | run the office bot (needs the Secret manager-bot) |
 | `bot.opsChannel` | string | `""` | where notices, what admins did, and programs' cards that name no one go |
+| `bot.announcements` | string | `""` | where patch notes for people go: the changelog of each new version, and patchNotes |
+
+## patchNotes
+
+what the office's operator changed that its people and agents will notice (a new token, a GPU, a new coworker), as numbered notes: { n: 7, text: "..." }. Each is posted once to bot.announcements and handed once to every agent, as a local message from wstack. Number them upward and never renumber one; old ones may be dropped. A new agent is handed every note listed
+
+Type: list of objects. Default: `[]`.
+
+Each entry needs `n`, `text`.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `patchNotes[].n` | integer |  | its number, never changed once posted |
+| `patchNotes[].text` | string |  | the note, for the people and agents who read it |
+
+## shutdownSeconds
+
+how long an agent being stopped (an upgrade, a restart, a node going down) gets to finish its turn and write a handoff before it is killed: its pod's terminationGracePeriodSeconds. It gets half for the turn running, then it is interrupted and gets the rest for the note. `wstack stop` doesn't wait
+
+Type: integer. Default: `1260`.
 
 ## frontDoor
 

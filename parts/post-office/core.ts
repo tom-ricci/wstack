@@ -60,7 +60,7 @@ export type CoreOptions = {
   interrupter?: () => Promise<void>
   /**
    * Why the session is away just now, in words for the bot's status, or null when it is there:
-   * parked for a deploy, a link that is down. Asked at every tick. While it is away nothing is
+   * parked while its pod stops, a link that is down. Asked at every tick. While it is away nothing is
    * handed over (see SessionWatch.holding).
    */
   hold?: () => string | null

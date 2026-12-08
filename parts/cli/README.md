@@ -15,7 +15,7 @@ office's namespace (else `WSTACK_NAMESPACE`, else `wstack`), `--context` a kube 
 wstack status                          # every agent: its pod, its link, its session, what it has open
 wstack logs ada -f                     # an agent's log (--lines 100 by default)
 wstack say ada "check the backups"     # a message to its session, as a local one from "admin" (--from)
-wstack restart ada                     # restart it where it stands, keeping its conversation
+wstack restart ada                     # restart it: it finishes its turn and hands off first
 wstack fresh ada --reason "stuck"      # start it afresh, with a new conversation
 wstack stop ada | wstack stop all      # the stop switch; start brings it back
 wstack login ada                       # sign its Claude Code in: prints a link, then asks for the code

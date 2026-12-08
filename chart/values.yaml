@@ -123,10 +123,23 @@ programs:
 # and the one way programs ask people anything: cards with buttons, and what admins DM it
 # (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot
 # (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands
-# scope. opsChannel: where notices, what admins did, and programs' cards that name no one go
+# scope. opsChannel: where notices, what admins did, and programs' cards that name no one go.
+# announcements: where patch notes for people go, once each: the changelog of each version the
+# office moves to, and the office's own patchNotes (below)
 bot:
   enabled: false
   opsChannel: ""
+  announcements: ""
+# what the office's operator changed that its people and agents will notice (a new token, a GPU, a
+# new coworker), as numbered notes: { n: 7, text: "..." }. Each is posted once to
+# bot.announcements and handed once to every agent, as a local message from wstack. Number them
+# upward and never renumber one; old ones may be dropped. A new agent is handed every note listed
+patchNotes: []
+# how long an agent being stopped (an upgrade, a restart, a node going down) gets to finish its
+# turn and write a handoff before it is killed: its pod's terminationGracePeriodSeconds. It gets
+# half for the turn running, then it is interrupted and gets the rest for the note. `wstack stop`
+# doesn't wait
+shutdownSeconds: 1260
 # the front door: agents outside the office ask over HTTPS with an API key and get one answer
 # back (parts/front-door). Its port, 8780, is the Service front-door: point a tunnel or an ingress
 # there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to) and

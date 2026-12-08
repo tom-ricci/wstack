@@ -70,7 +70,7 @@ token and no way out at all (the file comes in the request, the preview goes bac
 Only the manager reaches it. A file that broke it would find no Secret, no credential and no
 network. Turn it off with `convert.enabled: false` if you want no previews.
 
-**The admin socket.** The manager's admin verbs (stop, restart, fresh, prepare, login...) are on a
+**The admin socket.** The manager's admin verbs (stop, restart, fresh, login...) are on a
 Unix socket inside its container. Being allowed to `kubectl exec` into the manager is being an
 admin, and no port is opened for them. (The optional Secret `manager-admin` also lets them over
 the port, with the header `x-wstack-admin`.)

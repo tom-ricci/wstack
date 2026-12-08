@@ -78,7 +78,7 @@ export function commands(agents: { id: string; name: string }[]) {
       description: 'The office: its agents, their logs and their logins (admins only)',
       options: [
         sub('status', 'What every agent is doing'),
-        sub('restart', 'Restart an agent where it stands, keeping its conversation', [agent(false)]),
+        sub('restart', 'Restart an agent: it finishes its turn and hands off first', [agent(false)]),
         sub('fresh', 'Start an agent afresh, with a new conversation', [agent(false), { type: 3, name: 'reason', description: 'Why (the agent is told)', required: false }]),
         sub('stop', 'Stop an agent (or all) until started again', [agent(true)]),
         sub('start', 'Start a stopped agent (or all) again', [agent(true)]),
@@ -283,6 +283,8 @@ export type BotOptions = BotDeps & {
   servers: string[]
   /** Where notices and the log of what admins did go. */
   opsChannel?: string
+  /** Where patch notes for people go (announce.ts). */
+  announcements?: string
   /** Programs asking people (people.ts): their cards and the admins' DMs go through this bot. */
   people?: People
   log?: (line: string) => void
@@ -336,6 +338,24 @@ export class ManagerBot implements OfficeChat {
       await channel.send({ content: text.slice(0, 2000), allowedMentions: { parse: [] }, components: actions ? buttons(actions.name, actions.actions) : [] })
     } catch (e) {
       this.log(`could not post to the ops channel: ${e}`)
+    }
+  }
+
+  /** Posts patch notes to the announcements channel, in as many messages as it takes. False when it could not. */
+  async announce(text: string): Promise<boolean> {
+    if (!this.ready || !this.options.announcements) return false
+    try {
+      const channel = await this.client.channels.fetch(this.options.announcements)
+      if (!channel?.isSendable()) {
+        this.log(`the announcements channel ${this.options.announcements} can't be posted in`)
+        return false
+      }
+      // links stay links, without a preview card each; nobody is pinged
+      for (const content of chunk(text)) await channel.send({ content, allowedMentions: { parse: [] }, flags: MessageFlags.SuppressEmbeds })
+      return true
+    } catch (e) {
+      this.log(`could not post the patch notes: ${e}`)
+      return false
     }
   }
 

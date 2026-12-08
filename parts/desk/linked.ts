@@ -15,7 +15,6 @@
 
 import { readFileSync } from 'fs'
 import { basename, join } from 'path'
-import { insist, type Orders } from '@wstack/post-office/agent.ts'
 import { answerAdmins } from './admin.ts'
 import { checkSendable, type Config } from '@wstack/common/config.ts'
 import { downloaded, saveAll } from '@wstack/common/download.ts'
@@ -38,13 +37,8 @@ export interface Side {
   askPermission(request: PermissionRequest): Promise<void>
   stopGate(alreadyBlocked: boolean): Promise<{ decision: 'block'; reason: string } | Record<string, never>>
   announceFreshStart(marker: string): Promise<void>
+  /** The pod is shutting down: the post office holds what comes from now on, for the next pod. */
   park(): Promise<void>
-  /**
-   * A deploy's orders for this agent, as they come (behind a post office, also those standing when
-   * it signs in). What comes back says this agent has handed off and parked; null when there is
-   * no manager to hear it.
-   */
-  orders(onOrders: (orders: Orders) => void): ((id: string, written: boolean) => Promise<void>) | null
   /** Ready to run the session: connected, and (behind a post office) told its tools. */
   start(): Promise<void>
   stop(): Promise<void>
@@ -59,7 +53,7 @@ export type Callbacks = {
   startAfresh(reason: string): void
 }
 
-type Hello = { agent: string; bot: { id: string; name: string }; tools: ToolDef[]; instructions: string; orders?: Orders | null }
+type Hello = { agent: string; bot: { id: string; name: string }; tools: ToolDef[]; instructions: string }
 
 /** Files bigger than this together are refused here rather than sent over the link (Discord takes 25 MB a file anyway). */
 const MAX_UPLOAD = 100 * 1024 * 1024
@@ -69,9 +63,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
   let signedIn: (() => void) | null = null
   const firstHello = new Promise<void>(resolve => (signedIn = resolve))
 
-  /** Who takes a deploy's orders, once the host is ready for them. */
-  let onOrders: ((orders: Orders) => void) | null = null
-  /** Parked for a deploy: the session has ended, and this process waits for the restart. */
+  /** The pod is shutting down: its session is ending, and nothing more is handed over. */
   let parked = false
   /** The session's state, from what the session host recorded (session-host.ts) and whether this process is parked. */
   const state = (): SessionState => {
@@ -101,8 +93,6 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
       hello = await link.call<Hello>('hello', now)
       told = JSON.stringify(now)
       log(`signed in to the post office as ${hello.agent} (${hello.bot.name})`)
-      // signing in also says what deploy orders stand for this agent
-      if (hello.orders) onOrders?.(hello.orders)
       signedIn?.()
     },
     () => log('the link to the post office is down; opening it again'),
@@ -114,12 +104,11 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     if (seq <= last) return link.ack(seq)
     const d = data as Delivery
     const handed = 'notification' in d ? cb.deliver(d.notification) : cb.say(d.say.from, d.say.text)
-    // parked: not acknowledged, so it comes again after the restart
+    // shutting down: not acknowledged, so it comes again to the next pod
     if (!handed) return
     store.setFact('link_seq', String(seq))
     link.ack(seq)
   }
-  link.on('orders', (orders: Orders) => onOrders?.(orders))
   link.handle('interrupt', () => cb.interrupt())
   link.handle('start-afresh', ({ reason }: { reason: string }) => cb.startAfresh(reason))
   link.on('permission-answer', ({ requestId, allow }: { requestId: string; allow: boolean }) => cb.permissionAnswer(requestId, allow))
@@ -181,13 +170,6 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
       const now = state()
       await link.call('session', now)
       told = JSON.stringify(now)
-    },
-    orders(listener) {
-      onOrders = listener
-      // those standing when this process signed in, once the caller has what this returns
-      const standing = hello?.orders
-      if (standing) queueMicrotask(() => listener(standing))
-      return (id, written) => insist(() => link.call('ready', { id, written }), log)
     },
     async start() {
       link.start()

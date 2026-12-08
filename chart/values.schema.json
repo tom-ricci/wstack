@@ -172,9 +172,15 @@
     },
     "bot": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean", "description": "run the office bot (needs the Secret manager-bot)" }, "opsChannel": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where notices, what admins did, and programs' cards that name no one go" } },
+      "properties": { "enabled": { "type": "boolean", "description": "run the office bot (needs the Secret manager-bot)" }, "opsChannel": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where notices, what admins did, and programs' cards that name no one go" }, "announcements": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where patch notes for people go: the changelog of each new version, and patchNotes" } },
       "additionalProperties": false
     },
+    "patchNotes": {
+      "type": "array",
+      "description": "the office's own patch notes, numbered upward: each is posted once to bot.announcements and handed once to every agent",
+      "items": { "type": "object", "required": ["n", "text"], "properties": { "n": { "type": "integer", "minimum": 1, "description": "its number, never changed once posted" }, "text": { "type": "string", "minLength": 1, "description": "the note, for the people and agents who read it" } }, "additionalProperties": false }
+    },
+    "shutdownSeconds": { "type": "integer", "minimum": 30, "description": "how long an agent being stopped gets to finish its turn and write a handoff: its pod's terminationGracePeriodSeconds" },
     "frontDoor": {
       "type": "object",
       "properties": { "enabled": { "type": "boolean", "description": "run the front door in the manager (needs the Secret front-door)" }, "publicUrl": { "type": "string", "description": "the address outside agents reach it at" }, "guild": { "type": "string", "description": "the Discord server's id, for links to the asks' posts" } },

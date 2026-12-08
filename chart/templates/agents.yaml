@@ -51,8 +51,9 @@ spec:
     spec:
       serviceAccountName: agent
       automountServiceAccountToken: false
-      # long enough for a turn in progress to be told and to stop
-      terminationGracePeriodSeconds: 20
+      # an agent being stopped (an upgrade, a restart, a node going down) finishes its turn and
+      # writes a handoff first, within this (parts/desk/handoff.ts)
+      terminationGracePeriodSeconds: {{ $values.shutdownSeconds | default 1260 }}
       # the agent's user (the image's): never root, and its home, /shared and secrets its own
       securityContext:
         runAsUser: 1500
