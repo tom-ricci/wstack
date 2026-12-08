@@ -1,0 +1,137 @@
+{{- $ns := .Release.Namespace -}}
+{{- $plugins := .Values.devicePlugins | default dict -}}
+{{- $kvm := $plugins.kvm | default dict -}}
+{{- $gpu := $plugins.gpu | default dict -}}
+{{- if and $kvm.install (include "wstack.anyAgent" (dict "root" $ "key" "kvm")) }}
+# /dev/kvm for the agents that have it (devices.kvm): the generic device plugin offers it on every
+# node as devic.es/kvm, shares of the one device, and puts it in the containers that ask for one
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: kvm-device-plugin
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "kvm-device-plugin") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "kvm-device-plugin") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "kvm-device-plugin") | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: wstack-essential
+      tolerations:
+        - operator: Exists
+          effect: NoExecute
+        - operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: plugin
+          image: {{ $kvm.image | quote }}
+          imagePullPolicy: IfNotPresent
+          args:
+            - --device
+            - {{ dict "name" "kvm" "groups" (list (dict "count" (int ($kvm.shares | default 32)) "paths" (list (dict "path" "/dev/kvm")))) | toJson | quote }}
+          {{- include "wstack.essential" (dict "root" $ "part" "devicePlugin") | nindent 10 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            # where the kubelet finds device plugins
+            - name: device-plugins
+              mountPath: /var/lib/kubelet/device-plugins
+            - name: dev
+              mountPath: /dev
+      volumes:
+        - name: device-plugins
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+        - name: dev
+          hostPath:
+            path: /dev
+{{- end }}
+{{- if and $gpu.install (include "wstack.anyAgent" (dict "root" $ "key" "gpu")) }}
+---
+# time slicing: each GPU is offered as this many nvidia.com/gpu, so that many agents share it
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gpu-device-plugin
+  namespace: {{ $ns }}
+data:
+  config.yaml: |
+    version: v1
+    flags:
+      migStrategy: none
+    sharing:
+      timeSlicing:
+        resources:
+          - name: nvidia.com/gpu
+            replicas: {{ int ($gpu.slices | default 4) }}
+---
+# the GPU for the agents that have it (devices.gpu): the NVIDIA device plugin offers each node's
+# GPUs as nvidia.com/gpu. Needs the NVIDIA driver and container toolkit on the node (README)
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gpu-device-plugin
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "gpu-device-plugin") | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "gpu-device-plugin") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "gpu-device-plugin") | nindent 8 }}
+      annotations:
+        checksum/config: {{ int ($gpu.slices | default 4) | toString | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: wstack-essential
+      {{- with $gpu.runtimeClassName }}
+      runtimeClassName: {{ . }}
+      {{- end }}
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: plugin
+          image: {{ $gpu.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: CONFIG_FILE
+              value: /config/config.yaml
+            # a node without a GPU idles instead of failing
+            - name: FAIL_ON_INIT_ERROR
+              value: "false"
+          {{- include "wstack.essential" (dict "root" $ "part" "devicePlugin") | nindent 10 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: device-plugins
+              mountPath: /var/lib/kubelet/device-plugins
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: device-plugins
+          hostPath:
+            path: /var/lib/kubelet/device-plugins
+            type: Directory
+        - name: config
+          configMap:
+            name: gpu-device-plugin
+{{- end }}

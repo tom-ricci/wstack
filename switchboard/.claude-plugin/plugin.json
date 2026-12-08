@@ -1,5 +1,0 @@
-{
-  "name": "switchboard",
-  "description": "A Discord harness for groups of Claude Code agents: nothing lost across restarts, full context on every message, and an outcome people can see for each one.",
-  "version": "0.1.0"
-}

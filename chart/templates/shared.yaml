@@ -1,0 +1,19 @@
+{{- $shared := .Values.shared | default dict -}}
+{{- if and .Values.agents (not $shared.hostPath) }}
+# /shared: one folder every agent reads and writes, mounted in each of them. A volume that every
+# agent's pod mounts at once: ReadWriteOnce does that only when they are on one node, so an
+# office over several nodes needs storage that is ReadWriteMany (shared.accessMode)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: shared
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # kept when the release is uninstalled, like the agents' homes
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [{{ $shared.accessMode | default "ReadWriteOnce" }}]
+  resources:
+    requests:
+      storage: {{ $shared.storage | default "10Gi" }}
+{{- end }}

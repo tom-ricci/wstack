@@ -1,0 +1,9 @@
+# A fellow agent's message that names the agent arrives as a peer's request; one that names nobody does not.
+00:00 m1 Bo in #general: @Ada can you review my PR?
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Bo" sender_role="agent" user_id="bo" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you">
+    @Ada can you review my PR?
+    </channel>
+00:00 Ada shows as online "Available"
+00:01 Bo shows as online "Available"
+00:01 m2 Bo in #general: the CI is slow today

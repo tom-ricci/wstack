@@ -1,0 +1,177 @@
+import { describe, expect, test } from 'bun:test'
+import { buttons, cardMessage, commands, form, press, respond, submit, type BotDeps, type Ops } from './bot.ts'
+import { createManager, DeskAway, type ManagedAgent, type Runner } from './manager.ts'
+
+function fakeOps() {
+  const done: string[] = []
+  const ops: Ops = {
+    agents: () => [{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }],
+    restart: async n => (done.push(`restart ${n}`), { action: 'restarted' }),
+    fresh: async (n, r) => (done.push(`fresh ${n} (${r})`), { action: 'started afresh' }),
+    stop: async n => (done.push(`stop ${n}`), { action: 'stopped' }),
+    start: async n => (done.push(`start ${n}`), { action: 'started' }),
+    stopAll: async () => (done.push('stop all'), { action: 'stopped', stopped: ['Ada', 'Bo'] }),
+    startAllAgain: async () => void done.push('start all'),
+    status: async () => [
+      { id: 'ada', name: 'Ada', running: true, lastReport: { agent: '101', event: 'failed', at: 1_000_000 - 120_000 }, freshStarts: 1, mailbox: { linked: true, parked: false, open: 2, session: 'working' } },
+      { id: 'bo', name: 'Bo', running: false, lastReport: null, freshStarts: 0 },
+    ],
+    logs: async (n, lines) => (done.push(`logs ${n} ${lines}`), n === 'bo' ? { action: 'read', name: 'Bo', text: '' } : { action: 'read', name: 'Ada', text: 'line 1\nline 2\n' }),
+    login: async n => {
+      done.push(`login ${n}`)
+      if (n === 'bo') throw new DeskAway("Bo's desk is not linked just now (it may be restarting)")
+      return { action: 'waiting for the code', name: 'Ada', url: 'https://claude.example/oauth/authorize?x' }
+    },
+    loginCode: async (n, code) => (done.push(`code ${n} ${code}`), code === 'good' ? { action: 'signed in', ok: true, message: 'Login successful.' } : { action: 'not signed in', ok: false, message: 'Invalid code' }),
+    signingKeys: async () => [
+      { id: 'ada', name: 'Ada', key: 'ssh-ed25519 AAAA ada' },
+      { id: 'bo', name: 'Bo', key: null, error: "Bo's desk is not linked just now" },
+    ],
+  }
+  const deps: BotDeps = { ops, admins: ['admin1'] }
+  return { deps, done }
+}
+
+describe('the office bot', () => {
+  test('only admins get anything done, by command, button or form', async () => {
+    const { deps, done } = fakeOps()
+    expect((await respond(deps, 'someone', 'Mallory', 'stop', { agent: 'all' })).reply).toContain('Only the admins')
+    expect((await respond(deps, 'someone', 'Mallory', 'logs', { agent: 'ada' })).reply).toContain('Only the admins')
+    expect((await press(deps, 'someone', 'Mallory', 'restart:ada')).reply).toContain('Only the admins')
+    expect(form(deps, 'someone', 'login-code:ada')).toBeNull()
+    expect((await submit(deps, 'someone', 'Mallory', 'login-code:ada', 'good')).reply).toContain('Only the admins')
+    expect(done).toEqual([])
+  })
+
+  test('status shows each agent with what the post office knows of it', async () => {
+    const { deps } = fakeOps()
+    const { reply } = await respond(deps, 'admin1', 'Sam', 'status', {}, 1_000_000)
+    expect(reply).toBe('**Ada**: running, linked, session working, 2 open, last report: failed 2m ago, 1 fresh start this hour\n**Bo**: stopped')
+  })
+
+  test('each command does its one thing and says so in the ops log', async () => {
+    const { deps, done } = fakeOps()
+    expect(await respond(deps, 'admin1', 'Sam', 'restart', { agent: 'ada' })).toEqual({ reply: 'ada: restarted', log: 'Sam restarted ada: restarted' })
+    expect((await respond(deps, 'admin1', 'Sam', 'fresh', { agent: 'bo', reason: 'stuck on a loop' })).log).toBe('Sam started bo afresh (stuck on a loop): started afresh')
+    await respond(deps, 'admin1', 'Sam', 'stop', { agent: 'bo' })
+    await respond(deps, 'admin1', 'Sam', 'start', { agent: 'bo' })
+    expect((await respond(deps, 'admin1', 'Sam', 'stop', { agent: 'all' })).reply).toBe('stopped: Ada, Bo')
+    await respond(deps, 'admin1', 'Sam', 'start', { agent: 'all' })
+    expect(done).toEqual(['restart ada', 'fresh bo (Sam: stuck on a loop)', 'stop bo', 'start bo', 'stop all', 'start all'])
+  })
+
+  test('logs come as a file', async () => {
+    const { deps, done } = fakeOps()
+    expect(await respond(deps, 'admin1', 'Sam', 'logs', { agent: 'ada' })).toEqual({
+      reply: "The last 100 lines of Ada's log:",
+      file: { name: 'ada.log', text: 'line 1\nline 2\n' },
+      log: "Sam read Ada's log",
+    })
+    expect((await respond(deps, 'admin1', 'Sam', 'logs', { agent: 'bo', lines: '20' })).reply).toBe("Bo's log is empty.")
+    expect(done).toEqual(['logs ada 100', 'logs bo 20'])
+  })
+
+  test('a sign-in: the link, a button for the code, the code in a form, and the restart it needs', async () => {
+    const { deps, done } = fakeOps()
+    const started = await respond(deps, 'admin1', 'Sam', 'login', { agent: 'ada' })
+    expect(started.reply).toContain('https://claude.example/oauth/authorize?x')
+    expect(started.buttons).toEqual([['login-code:ada', 'Enter code']])
+    expect(started.log).toBe('Sam started a sign-in for Ada')
+    expect(form(deps, 'admin1', 'login-code:ada')).toEqual({ id: 'login-code:ada', title: 'Sign ada in', label: 'The code from the sign-in page', short: true })
+    expect((await submit(deps, 'admin1', 'Sam', 'login-code:ada', ' bad ')).reply).toBe('ada: Invalid code')
+    const signed = await submit(deps, 'admin1', 'Sam', 'login-code:ada', 'good')
+    expect(signed.reply).toContain('ada is signed in')
+    expect(signed.reply).toContain('/wstack restart agent:ada')
+    expect(signed.log).toBe('Sam signed ada in')
+    // a desk that is not there says why
+    expect((await respond(deps, 'admin1', 'Sam', 'login', { agent: 'bo' })).reply).toBe("bo: could not: Bo's desk is not linked just now (it may be restarting)")
+    expect(done).toEqual(['login ada', 'code ada bad', 'code ada good', 'login bo'])
+  })
+
+  test("signing keys: each agent's, and a file of the ones there are", async () => {
+    const { deps } = fakeOps()
+    const r = await respond(deps, 'admin1', 'Sam', 'signing-keys', {})
+    expect(r.reply).toBe("**Ada** (ada): `ssh-ed25519 AAAA ada`\n**Bo** (bo): not asked: Bo's desk is not linked just now")
+    expect(r.file).toEqual({ name: 'signing-keys.txt', text: 'ada ssh-ed25519 AAAA ada\n' })
+  })
+
+  test("a notice's buttons do what they say", async () => {
+    const { deps, done } = fakeOps()
+    const row = buttons('Ada', ['restart', 'fresh'])[0]!.toJSON() as { components: { custom_id: string; label: string }[] }
+    expect(row.components.map(c => [c.custom_id, c.label])).toEqual([['restart:Ada', 'Restart'], ['fresh:Ada', 'Fresh start']])
+    await press(deps, 'admin1', 'Sam', 'restart:Ada')
+    await press(deps, 'admin1', 'Sam', 'fresh:Ada')
+    expect(done).toEqual(['restart Ada', 'fresh Ada (Sam asked for a fresh start)'])
+  })
+
+  test('one /wstack command, its subcommands offering the agents by id, and all only where it makes sense', () => {
+    const defs = commands([{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }])
+    expect(defs.map(d => d.name)).toEqual(['wstack'])
+    const subs = defs[0]!.options
+    expect(subs.map(s => s.name)).toEqual(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'login', 'signing-keys'])
+    const choices = (name: string) => ((subs.find(s => s.name === name)!.options[0] as { choices: { name: string; value: string }[] }).choices)
+    expect(choices('restart')).toEqual([{ name: 'Ada', value: 'ada' }, { name: 'Bo', value: 'bo' }])
+    expect(choices('stop').map(c => c.value)).toEqual(['ada', 'bo', 'all'])
+    expect(choices('logs').map(c => c.value)).toEqual(['ada', 'bo'])
+  })
+
+  test("a program's card: its buttons while open, its outcome and links after", () => {
+    const open = cardMessage({
+      id: 'ask-0123456789',
+      title: 'Run this?',
+      body: 'a request',
+      status: 'open',
+      buttons: [{ id: 'deny', label: 'Deny', style: 'danger' }, { label: 'Open', url: 'https://github.example/1' }],
+      review: { text: 'the prompt', choice: 'approve' },
+    })
+    const row = open.components[0]!.toJSON() as { components: { custom_id?: string; url?: string; label: string }[] }
+    expect(row.components.map(c => c.custom_id ?? c.url)).toEqual(['ask:ask-0123456789:deny', 'https://github.example/1', 'ask-review:ask-0123456789'])
+    expect(open.embeds[0]!.toJSON()).toMatchObject({ title: 'Run this?', description: 'a request', footer: { text: 'ask-0123456789' } })
+    const done = cardMessage({ id: 'ask-0123456789', title: 'Run this?', body: 'a request', status: 'answered', outcome: '**Deny**, by Sam', buttons: [{ id: 'deny', label: 'Deny' }, { label: 'Open', url: 'https://github.example/1' }] })
+    expect((done.components[0]!.toJSON() as { components: unknown[] }).components).toHaveLength(1)
+    expect(done.embeds[0]!.toJSON().description).toBe('a request\n\n**Deny**, by Sam')
+  })
+
+  test("a card's Review opens a form with its text, for admins, while it is open", () => {
+    const { deps } = fakeOps()
+    const people = { review: (id: string) => (id === 'ask-open' ? { text: 'the prompt', title: 'Review the prompt' } : null) }
+    expect(form(deps, 'admin1', 'ask-review:ask-open', people)).toEqual({ id: 'ask-review:ask-open', title: 'Review the prompt', label: 'Edit it if you like, then send', value: 'the prompt' })
+    expect(form(deps, 'admin1', 'ask-review:ask-done', people)).toBeNull()
+  })
+})
+
+describe('the manager behind the bot', () => {
+  const agents: ManagedAgent[] = [{ id: '101', name: 'Ada' }]
+  const runner = (calls: string[]): Runner => ({
+    running: async () => true,
+    start: async (a, fresh) => void calls.push(`${fresh ? 'fresh' : 'start'} ${a.name}`),
+    stop: async a => void calls.push(`stop ${a.name}`),
+  })
+
+  test("an admin's fresh start asks the agent itself when it can be asked, else goes to the runner", async () => {
+    const calls: string[] = []
+    const asked: string[] = []
+    const m = createManager({ agents, port: 0, model: 'x' } as never, runner(calls), () => {}, {
+      askFresh: async (a, reason) => (asked.push(`${a.name}: ${reason}`), true),
+    })
+    expect(await m.fresh('ada', 'Sam asked')).toEqual({ action: 'started afresh' })
+    expect(asked).toEqual(['Ada: Sam asked'])
+    expect(calls).toEqual([])
+  }, 10_000)
+
+  test('a failed turn that a fresh start does not cure becomes a notice with buttons', async () => {
+    const notices: unknown[] = []
+    const m = createManager({ agents, port: 0, model: 'x' } as never, runner([]), () => {}, { notice: n => void notices.push(n) })
+    await m.report({ agent: '101', event: 'failed', error: 'tool crashed' })
+    expect(notices).toEqual([{ agent: '101', name: 'Ada', text: "Ada's turn failed: tool crashed", actions: ['restart', 'fresh'] }])
+  })
+
+  test('stop and start one agent by name', async () => {
+    const calls: string[] = []
+    const m = createManager({ agents, port: 0, model: 'x' } as never, runner(calls))
+    expect(await m.stop('Ada')).toEqual({ action: 'stopped' })
+    expect(await m.start('Ada')).toEqual({ action: 'started' })
+    expect(await m.stop('nobody')).toEqual({ action: 'unknown agent' })
+    expect(calls).toEqual(['stop Ada', 'start Ada'])
+  })
+})

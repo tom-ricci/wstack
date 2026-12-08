@@ -1,0 +1,26 @@
+{{- if include "wstack.anyAgent" (dict "root" $ "key" "docker") }}
+# runc for the docker beside an agent (_host.tpl, wstack.dockerSidecar): the image's own, with the
+# container's cgroup path taken out of its config first. A pod with a user namespace isn't given its
+# cgroup (it is the node's root's), so runc can't make one inside it; with no path, runc (as root of
+# a user namespace, it handles cgroups as rootless) runs the container in the daemon's own, under the
+# pod's limits. It is first on dockerd's PATH, so containerd's shim and BuildKit both run it. A
+# container's own limits (docker run -m and the like) are refused
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: docker-runc
+  namespace: {{ .Release.Namespace }}
+data:
+  runc: |
+    #!/bin/sh
+    unpath() {
+      sed -i -e 's/"cgroupsPath":"[^"]*",//' -e 's/,"cgroupsPath":"[^"]*"//' "$1/config.json"
+    }
+    prev=""
+    for a in "$@"; do
+      case "$prev" in --bundle|-b) unpath "$a" ;; esac
+      case "$a" in --bundle=*) unpath "${a#--bundle=}" ;; esac
+      prev=$a
+    done
+    exec /usr/local/bin/runc "$@"
+{{- end }}

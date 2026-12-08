@@ -1,0 +1,150 @@
+{{- $ns := .Release.Namespace -}}
+{{- $values := .Values -}}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: agent
+  namespace: {{ $ns }}
+automountServiceAccountToken: false
+{{- range $agent := .Values.agents }}
+{{- $config := include "wstack.harness" (dict "root" $ "agent" $agent) | fromJson -}}
+{{- $_ := set $config "postOffice" (printf "ws://manager.%s.svc:8765/link" $ns) }}
+{{- $introduction := include "wstack.introduction" (dict "root" $ "agent" $agent) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-{{ $agent.id }}
+  namespace: {{ $ns }}
+data:
+  config.json: {{ toPrettyJson $config | quote }}
+  {{- with $agent.instructions }}
+  # the agent's own CLAUDE.md in ~/desk
+  CLAUDE.md: {{ . | quote }}
+  {{- end }}
+  # Claude Code's managed CLAUDE.md (/etc/claude-code/CLAUDE.md), read before anything of the
+  # agent's own: who it is and who its coworkers are, the office's policy, its notes
+  policy.md: {{ $introduction | quote }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: agent-{{ $agent.id }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 4 }}
+spec:
+  serviceName: agent-{{ $agent.id }}
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "agent" "id" $agent.id) | nindent 8 }}
+        # how the agent sits on the machine (_host.tpl): the labels its network rules pick it by
+        {{- include "wstack.hostLabels" (dict "root" $ "agent" $agent) | nindent 8 }}
+      annotations:
+        # a changed config or CLAUDE.md restarts the agent
+        checksum/config: {{ printf "%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") $introduction | sha256sum }}
+    spec:
+      serviceAccountName: agent
+      automountServiceAccountToken: false
+      # long enough for a turn in progress to be told and to stop
+      terminationGracePeriodSeconds: 20
+      # the agent's user (the image's): never root, and its home, /shared and secrets its own
+      securityContext:
+        runAsUser: 1500
+        runAsGroup: 1500
+        runAsNonRoot: true
+        fsGroup: 1500
+        fsGroupChangePolicy: OnRootMismatch
+      # how the agent sits on the machine (_host.tpl): priority, user namespace, runtime
+      {{- include "wstack.hostPod" (dict "root" $ "agent" $agent) | nindent 6 }}
+      containers:
+        - name: agent
+          image: {{ include "wstack.image" (dict "root" $ "part" "agent" "image" ($agent.image | default $values.image)) | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: WSTACK_CONFIG
+              value: /config/config.json
+            {{- if $agent.instructions }}
+            - name: AGENT_INSTRUCTIONS
+              value: /config/CLAUDE.md
+            {{- end }}
+            - name: IS_SANDBOX
+              value: "1"
+            {{- include "wstack.agentEnv" (dict "root" $ "agent" $agent) | nindent 12 }}
+            # how the agent sits on the machine (_host.tpl): DOCKER_HOST, the GPU's capabilities
+            {{- with include "wstack.hostEnv" (dict "root" $ "agent" $agent) }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
+            # the agent holds no bot token, only its link token to the post office
+            - name: WSTACK_LINK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: links
+                  key: {{ $agent.id }}
+          # the bot token and the Claude login come from Secrets, never from the values
+          envFrom:
+            - secretRef:
+                name: claude-login
+          # how the agent sits on the machine (_host.tpl): the ports it serves, what it may use
+          {{- include "wstack.hostContainer" (dict "root" $ "agent" $agent) | trim | nindent 10 }}
+          volumeMounts:
+            - name: home
+              mountPath: /home/claude
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: config
+              mountPath: /etc/claude-code/CLAUDE.md
+              subPath: policy.md
+              readOnly: true
+            {{- include "wstack.agentMounts" $agent | nindent 12 }}
+            {{- with concat ($values.volumeMounts | default list) ($agent.volumeMounts | default list) }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            # how the agent sits on the machine (_host.tpl): the docker socket
+            {{- with include "wstack.hostMounts" (dict "root" $ "agent" $agent) }}
+            {{- . | trim | nindent 12 }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+        # how the agent sits on the machine (_host.tpl): its docker daemon
+        {{- with include "wstack.dockerSidecar" (dict "root" $ "agent" $agent) }}
+        {{- . | trim | nindent 8 }}
+        {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: agent-{{ $agent.id }}
+        {{- include "wstack.agentVolumes" (dict "root" $ "agent" $agent) | nindent 8 }}
+        {{- with ($agent.home | default dict).hostPath }}
+        # a home that already exists on the node (an agent moving in from elsewhere keeps its files)
+        - name: home
+          hostPath:
+            path: {{ . }}
+            type: Directory
+        {{- end }}
+        {{- with concat ($values.volumes | default list) ($agent.volumes | default list) }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        # how the agent sits on the machine (_host.tpl): the docker daemon's folders
+        {{- with include "wstack.hostVolumes" (dict "root" $ "agent" $agent) }}
+        {{- . | trim | nindent 8 }}
+        {{- end }}
+  {{- if not ($agent.home | default dict).hostPath }}
+  volumeClaimTemplates:
+    - metadata:
+        name: home
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ $agent.storage | default "10Gi" }}
+  {{- end }}
+{{- end }}

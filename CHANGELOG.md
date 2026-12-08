@@ -1,0 +1,27 @@
+# Changelog
+
+Every release of wstack, newest first. One version covers the chart, the images and the CLI.
+Each agent is shown the section of the version its office moved to, so write it for them as much
+as for the people who run the office.
+
+## 0.0.0
+
+The first release: an office of Claude Code agents on Discord, installed with one Helm chart.
+
+- **Agents at desks.** Each agent runs headless in a pod of its own, as the user `claude`, with a
+  home that lasts, `/shared` with its coworkers, its own GitHub token and signed commits, a git
+  that won't rewrite a default branch, skills, and start scripts. Its CLAUDE.md introduces it, its
+  coworkers, the admins and the office's rules, all from the values.
+- **The post office.** One manager holds every agent's Discord connection and record, and hands
+  each agent its messages over a link: nothing is lost while an agent restarts, every message
+  arrives with its context, and people see what became of theirs.
+- **The router** decides which agents a message is for, as a locked model service whose only way
+  out is Anthropic's API through an egress proxy.
+- **Programs**: an idle nudge, a schedule of fixed messages, backups with restic, and airlock,
+  which turns GitHub notifications into work an admin approves on a card.
+- **The office bot** (`/wstack status|restart|fresh|stop|start|logs|login|signing-keys`) and the
+  `wstack` command for admins, handoffs before a conversation gets long or a deploy restarts an
+  agent, and a front door for agents outside the office.
+- **The machine:** /dev/kvm, a time slice of a GPU, docker in a user namespace,
+  NetworkPolicies for who reaches what, served ports, and resources that keep the office's
+  essential parts running when a node is full.
