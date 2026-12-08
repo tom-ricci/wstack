@@ -204,9 +204,10 @@ export class Mailbox {
 
   /**
    * The office's notes the agent has not been told yet, as a local message from wstack: kept until
-   * it takes it, like any delivery, so an agent that is away gets them when it is back.
+   * it takes it, like any delivery, so an agent that is away gets them when it is back. Called as
+   * the mailbox opens, whether or not Discord is reachable.
    */
-  private tellNotes(): void {
+  tellNotes(): void {
     const told = Number(this.store.getFact('patch_note') ?? 0)
     const notes = notesAfter(this.patchNotes, told)
     if (!notes) return
@@ -236,7 +237,6 @@ export class Mailbox {
     await this.core.start()
     this.started = true
     await this.core.tick()
-    this.tellNotes()
     this.ticker = setInterval(() => void this.core.tick().catch(e => this.log(`tick failed: ${e}`)), 1000)
     if (this.manager) this.handovers = pollHandovers(this.core, this.manager, () => this.transport.me().id, this.log)
   }
@@ -295,7 +295,10 @@ export class PostOffice {
       const mailboxLog = (line: string) => log(`${spec.id}: ${line}`)
       const mailbox = new Mailbox(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, mailboxLog, options.answer, options.manager)
       if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs
-      if (options.patchNotes) mailbox.patchNotes = options.patchNotes
+      if (options.patchNotes) {
+        mailbox.patchNotes = options.patchNotes
+        mailbox.tellNotes()
+      }
       if (options.onLongAway) mailbox.onLongAway = ms => options.onLongAway!(mailbox, ms)
       this.mailboxes.set(spec.id, mailbox)
       this.links.set(spec.id, mailbox.link)
