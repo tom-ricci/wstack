@@ -15,7 +15,11 @@ function office() {
   const run = join(root, 'run')
   const etc = join(root, 'etc')
   for (const d of [home, bin, join(run, 'github'), join(etc, 'skills', 'find-skills')]) mkdirSync(d, { recursive: true })
-  writeFileSync(join(bin, 'bun'), `#!/bin/sh\n{ pwd; echo "token=\${CLAUDE_CODE_OAUTH_TOKEN:-}"; echo "state=$WSTACK_STATE_DIR"; } > "$HOME/desk-ran"\n`)
+  // the desk (host.ts) is a stand-in; the entrypoint's helpers run on the real bun
+  writeFileSync(
+    join(bin, 'bun'),
+    `#!/bin/sh\ncase "$1" in */host.ts) ;; *) exec ${process.execPath} "$@" ;; esac\n{ pwd; echo "token=\${CLAUDE_CODE_OAUTH_TOKEN:-}"; echo "state=$WSTACK_STATE_DIR"; } > "$HOME/desk-ran"\n`,
+  )
   writeFileSync(join(bin, 'gh'), `#!/bin/sh\necho "gh $*" >> "$HOME/gh-ran"\n`)
   for (const f of ['bun', 'gh']) chmodSync(join(bin, f), 0o755)
   writeFileSync(join(etc, 'skills', 'find-skills', 'SKILL.md'), 'find skills\n')
@@ -82,6 +86,20 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     expect(hosts).toContain('        office-bot:\n            oauth_token: ghp_example')
     expect(hosts).toContain('    user: office-bot')
     expect(gitConfig('credential.https://github.com.helper')).toBe('!gh auth git-credential')
+    // another account the agent was signed in to stays, and a new token replaces the old one
+    writeFileSync(
+      join(home, '.config', 'gh', 'hosts.yml'),
+      'github.com:\n    users:\n        office-bot:\n            oauth_token: ghp_old\n        a-person:\n            oauth_token: gho_person\n    git_protocol: ssh\n    user: a-person\n    oauth_token: gho_person\n',
+    )
+    writeFileSync(join(run, 'github', 'token'), 'ghp_new\n')
+    start({ WSTACK_GITHUB_LOGIN: 'office-bot' })
+    const both = Bun.YAML.parse(readFileSync(join(home, '.config', 'gh', 'hosts.yml'), 'utf8')) as any
+    expect(both['github.com']).toEqual({
+      users: { 'office-bot': { oauth_token: 'ghp_new' }, 'a-person': { oauth_token: 'gho_person' } },
+      git_protocol: 'ssh',
+      user: 'office-bot',
+      oauth_token: 'ghp_new',
+    })
     // without the login, gh is asked to sign in with the token
     start()
     expect(readFileSync(join(home, 'gh-ran'), 'utf8')).toContain('gh auth login --with-token')
