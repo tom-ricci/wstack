@@ -1,0 +1,17 @@
+{
+  "host": "0.0.0.0",
+  "port": 8780,
+  "db": "/var/lib/sb/sb.sqlite",
+  "publicUrl": "https://sb.example.com",
+  "keysFile": "/run/secrets/sb-keys.json",
+  "discord": {
+    "webhookFile": "/run/secrets/sb-webhook",
+    "guild": "000000000000000000",
+    "mirrorAnswers": true
+  },
+  "team": {
+    "Agent A": "000000000000000001",
+    "Agent B": "000000000000000002"
+  },
+  "client": "/app/dist/sb.mjs"
+}

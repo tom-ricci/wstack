@@ -1,0 +1,83 @@
+import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import { createManager, DeskAway, kubernetesRunner, type ManagedAgent, type Runner } from './manager.ts'
+
+const agents: ManagedAgent[] = [
+  { id: '101', name: 'Ada', mailbox: 'ada', pod: 'agent-ada-0', statefulSet: 'agent-ada' },
+  { id: '102', name: 'Bo', mailbox: 'bo', pod: 'agent-bo-0', statefulSet: 'agent-bo' },
+]
+const config = { agents, port: 0, model: 'x' } as never
+const runner: Runner = {
+  running: async a => a.name === 'Ada',
+  start: async () => {},
+  logs: async (a, lines) => `${a.pod}: last ${lines} lines`,
+}
+
+describe('what the admins ask the manager', () => {
+  test('agents are found by their id in the office, their bot id or their name', async () => {
+    const m = createManager(config, runner)
+    expect(m.agents()).toEqual([{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }])
+    for (const name of ['ada', '101', 'ADA']) expect((await m.logs(name, 5)).text).toBe('agent-ada-0: last 5 lines')
+    expect(await m.logs('nobody')).toEqual({ action: 'unknown agent' })
+    expect(await createManager(config, { running: async () => true, start: async () => {} }).logs('ada')).toEqual({ action: 'this runner cannot read logs' })
+  })
+
+  test('status says what the post office knows of each mailbox', async () => {
+    const m = createManager(config, runner, () => {}, {
+      mailbox: a => (a.mailbox === 'ada' ? { linked: true, parked: false, open: 1, session: 'idle' } : undefined),
+    })
+    expect(await m.status()).toEqual([
+      { id: 'ada', name: 'Ada', running: true, lastReport: null, freshStarts: 0, mailbox: { linked: true, parked: false, open: 1, session: 'idle' } },
+      { id: 'bo', name: 'Bo', running: false, lastReport: null, freshStarts: 0 },
+    ])
+  })
+
+  test("a sign-in and the signing keys are asked of the agent's desk", async () => {
+    const calls: string[] = []
+    const m = createManager(config, runner, () => {}, {
+      desk: async (a, method, args) => {
+        calls.push(`${a.mailbox} ${method} ${JSON.stringify(args ?? null)}`)
+        if (a.mailbox === 'bo') throw new DeskAway("Bo's desk is not linked just now")
+        if (method === 'login-start') return { url: 'https://claude.example/oauth/authorize?x' }
+        if (method === 'login-code') return { ok: true, message: 'Login successful.' }
+        return { key: 'ssh-ed25519 AAAA ada' }
+      },
+    })
+    expect(await m.login('ada')).toEqual({ action: 'waiting for the code', name: 'Ada', url: 'https://claude.example/oauth/authorize?x' })
+    expect(await m.loginCode('ada', 'abc#def')).toEqual({ action: 'signed in', ok: true, message: 'Login successful.' })
+    expect(await m.signingKeys()).toEqual([
+      { id: 'ada', name: 'Ada', key: 'ssh-ed25519 AAAA ada' },
+      { id: 'bo', name: 'Bo', key: null, error: "Bo's desk is not linked just now" },
+    ])
+    await expect(m.login('bo')).rejects.toThrow('not linked')
+    expect(calls).toEqual(['ada login-start {"console":false}', 'ada login-code {"code":"abc#def"}', 'ada signing-key null', 'bo signing-key null', 'bo login-start {"console":false}'])
+    // without a post office there is no desk to ask
+    await expect(createManager(config, runner).login('ada')).rejects.toThrow('not behind a post office')
+  })
+
+  test("an admin's message goes to the agent's mailbox as a local one", () => {
+    const told: string[] = []
+    const m = createManager(config, runner, () => {}, { tell: (a, from, text) => (told.push(`${a.mailbox} ${from}: ${text}`), { seq: 7, delivered: true }) })
+    expect(m.tell('bo', 'check the backups', 'admin')).toEqual({ action: 'sent', seq: 7, delivered: true })
+    expect(m.tell('bo', '  ')).toEqual({ action: 'nothing to say' })
+    expect(told).toEqual(['bo admin: check the backups'])
+  })
+})
+
+describe('the kubernetes runner', () => {
+  test("reads an agent's log by its pod's name, with the pod's own token", async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'sa-'))
+    writeFileSync(join(dir, 'token'), 'sa-token\n')
+    writeFileSync(join(dir, 'ca.crt'), 'ca')
+    const asked: string[] = []
+    const fetcher = (async (url: string, init: RequestInit) => {
+      asked.push(`${init.method} ${url.replace(/^https:\/\/[^/]+/, '')} ${(init.headers as Record<string, string>).authorization}`)
+      return new Response('line 1\nline 2\n')
+    }) as unknown as typeof fetch
+    const r = kubernetesRunner('crew', fetcher, dir)
+    expect(await r.logs!(agents[0]!, 100)).toBe('line 1\nline 2\n')
+    expect(asked).toEqual(['GET /api/v1/namespaces/crew/pods/agent-ada-0/log?container=agent&tailLines=100 Bearer sa-token'])
+  })
+})

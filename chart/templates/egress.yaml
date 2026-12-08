@@ -1,0 +1,154 @@
+{{- $ns := .Release.Namespace -}}
+{{- $proxy := .Values.egressProxy | default dict -}}
+{{- $allow := $proxy.allow | default (list "api.anthropic.com") -}}
+{{- $filter := list -}}
+{{- range $allow }}{{ $filter = append $filter (printf "^%s:443$" (regexQuoteMeta .)) }}{{ end -}}
+# The egress proxy: the model services' (the router's) one way out. A pod with the label
+# wstack/egress: anthropic reaches only this proxy and DNS, and the proxy lets through CONNECT to
+# the hosts in egressProxy.allow on 443 and nothing else; plain http is refused, to those hosts too
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: egress-proxy
+  namespace: {{ $ns }}
+data:
+  tinyproxy.conf: |
+    Port 3128
+    Listen 0.0.0.0
+    Timeout 600
+    MaxClients 50
+    LogLevel Notice
+    ConnectPort 443
+    FilterType ere
+    Filter "/config/allow"
+    FilterDefaultDeny Yes
+    FilterURLs On
+    DisableViaHeader Yes
+  allow: |
+    {{- range $filter }}
+    {{ . }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: egress-proxy
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "egress-proxy") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "egress-proxy") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "egress-proxy") | nindent 8 }}
+      annotations:
+        checksum/config: {{ toJson $filter | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      priorityClassName: wstack-essential
+      containers:
+        - name: proxy
+          image: {{ include "wstack.image" (dict "root" $ "part" "proxy" "image" $proxy.image) | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/bin/tinyproxy, -d, -c, /config/tinyproxy.conf]
+          ports:
+            - containerPort: 3128
+          {{- include "wstack.essential" (dict "root" $ "part" "proxy") | nindent 10 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: egress-proxy
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: egress-proxy
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "egress-proxy") | nindent 4 }}
+  ports:
+    - port: 3128
+---
+# the proxy: reached only by the model services, and reaching only HTTPS on the internet (and DNS,
+# to find the hosts)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: egress-proxy
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: egress-proxy
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/egress: anthropic
+      ports:
+        - port: 3128
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - port: 443
+          protocol: TCP
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# a model service (wstack/egress: anthropic) reaches the proxy and DNS, and nothing else
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: anthropic-only
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/egress: anthropic
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: egress-proxy
+      ports:
+        - port: 3128
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

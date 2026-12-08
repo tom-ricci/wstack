@@ -1,0 +1,156 @@
+{{- $ns := .Release.Namespace -}}
+# The agents' network (network: coworkers, lan). The rules add up: every agent gets the first, and
+# the others by the labels its settings give its pod (wstack/coworkers, wstack/lan).
+# Every agent: the post office's link port and DNS. Nothing reaches an agent but what the rules
+# below let in
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: agent
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: manager
+      ports:
+        - port: 8765
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# agents without the LAN: the internet, but not private addresses, so not the LAN, the cluster's
+# pods and Services, or the API server. 100.64/10 (CGNAT, where meshes live) stays reachable
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-internet
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: agent
+      wstack/lan: "false"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+---
+# agents with the LAN: anywhere
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-lan
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: agent
+      wstack/lan: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+---
+# coworkers: the agents with coworkers on reach each other on any port (what one serves on its pod's
+# address is there for the others, the way /shared is for files)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-coworkers
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: agent
+      wstack/coworkers: "true"
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/role: agent
+              wstack/coworkers: "true"
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: agent
+              wstack/coworkers: "true"
+---
+# the manager: the agents and programs reach its link port. It reaches the router, the converter,
+# DNS, and HTTPS
+# anywhere: Discord, and the Kubernetes API (its Service's port 443, then the API server's own
+# 6443 on the node), to restart and stop agents
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: manager
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/role: agent
+        - podSelector:
+            matchLabels:
+              wstack/role: program
+      ports:
+        - port: 8765
+    {{- if (.Values.frontDoor | default dict).enabled }}
+    # the front door, from wherever the tunnel or ingress comes in: only its own port
+    - ports:
+        - port: 8780
+    {{- end }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: router
+      ports:
+        - port: 8766
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: converter
+      ports:
+        - port: 8767
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+      ports:
+        - port: 443
+          protocol: TCP
+        - port: 6443
+          protocol: TCP

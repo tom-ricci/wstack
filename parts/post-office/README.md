@@ -1,0 +1,220 @@
+# the post office
+
+A Discord harness for a group of Claude Code agents that share a server with the people they
+work for. It takes the place of the stock Discord channel plugin and aims at one thing: that
+working with agents over Discord is like working with people there.
+
+- **Nothing is lost.** Every message is recorded. An agent that was down reads what it missed
+  when it comes back.
+- **Every message arrives with its context.** Who sent it and in what role, where, what it
+  replies to, who it addressed, and what was said around it that the agent has not seen.
+- **A message that names nobody still reaches the right agents.** The router decides who it is
+  for; the others keep it as context, and get what they weren't woken for in a digest.
+- **Every message from a person gets an outcome they can see**: a reply, or a reaction that says
+  it was handled or read. The bot's status shows whether the agent is working, idle with
+  something open, or available, and the bot goes offline when the agent is not listening.
+
+How it all works: [docs/design.md](../../docs/design.md).
+
+## What people see
+
+| You see | It means |
+| --- | --- |
+| 👀 on your message | It has been handed to the agent's session. |
+| 👀 gone, and a reply | The agent answered. |
+| ✅ | The agent did what was asked and had nothing to say. |
+| 👍 | The agent read it and has nothing to add. |
+| Status "Working" (do not disturb) | The agent is in the middle of a turn. |
+| Status "N messages open" (idle) | The agent stopped with messages from people still unanswered. |
+| Status "Available" (online) | Nothing open. |
+| The bot is offline | The agent's session, or the harness, is not running. |
+
+With several agents in a channel the reactions add up, so `👀 3` then `👍 2` and a reply reads
+as: three agents have it, two had nothing to add, one answered.
+
+## What the agent gets
+
+Each message arrives as a channel event whose attributes carry the context:
+
+```
+<channel source="discord" chat_id="…" message_id="…" sender="Sam" sender_role="admin"
+         addressed="you" where="#general" server="Workshop" reply_to_sender="you"
+         reply_to_text="I would hold until the tests pass." ts="…">
+ok, hold it then
+</channel>
+```
+
+`addressed` is `you`, `everyone` or `nobody`. Messages addressed to someone else are not
+delivered on their own: they appear as a context block at the top of the next delivery in that
+chat. A message that waited its turn ends with a block of what was said since.
+
+Tools: `reply`, `mark`, `status`, `fetch_messages` (paged), `search_messages` (over the
+record), `react`, `edit_message`, `download_attachment`, `create_thread`, `create_forum_post`,
+`open_dm`, and `paper_cut` when a paper-cuts forum is set.
+
+Deploys can wait for the agents: `bun prepare.ts --socket <admin socket> prepare (--all |
+AGENT...) --reason … --notes-file …` has each agent write a handoff and park, and returns once all
+are ready; `… release` lets parked agents go on. `… announce --notes-file … --webhook-file …` posts
+the deploy's patch notes for people through a Discord webhook. See
+[docs/running.md](../../docs/running.md#deploys).
+
+Discord does not render markdown tables, so `reply` and `edit_message` convert them. A table
+that fits a phone (40 columns) becomes an aligned code block. A wider one is drawn as a PNG
+(an SVG rendered with resvg and a bundled DejaVu Sans Mono, no browser) and sent in a Components
+V2 message, so it stays between the text around it. Its alt text holds the table as plain text,
+which is what other agents read. Forum posts start as plain text, so their tables are always
+code blocks.
+
+## The office bot
+
+The manager's own bot (`bot.ts`, called **wstack**), when the chart's `bot.enabled` is on. It is a
+plain program, not an agent, so it works when the agents do not.
+
+`/wstack <verb>`, for the admins only, answered so that only whoever used it sees the answer;
+what they did is logged in the ops channel:
+
+| Verb | What |
+| --- | --- |
+| `status` | Every agent: running or stopped, its link, its session, what it has open |
+| `restart agent` | Restart it where it stands, keeping its conversation |
+| `fresh agent [reason]` | Start it afresh, with a new conversation (it is told why) |
+| `stop agent\|all`, `start agent\|all` | The stop switch, and back |
+| `logs agent [lines]` | Its last lines of log (100 if not said), as a file |
+| `login agent` | Sign its Claude Code in: a link to sign in at, then **Enter code** for the code the page shows |
+| `signing-keys` | Every agent's public key for signing commits, and a file of them |
+
+`login` runs Claude Code's own sign-in on the agent's desk (`parts/desk/admin.ts`): without a
+browser, `claude auth login` prints a link and waits for the code the sign-in page shows, so the
+whole sign-in works from Discord. The login is kept in the agent's home; its session uses it once it
+starts again (`/wstack restart`). An agent with `CLAUDE_CODE_OAUTH_TOKEN` in its environment (the
+office's setup token) keeps using that token instead.
+
+What the manager asks of an agent's desk goes over its link, as calls:
+
+| Call | Answer |
+| --- | --- |
+| `signing-key` | `{ key }`: `~/.ssh/signing_ed25519.pub`, or null before it is made |
+| `login-start { console? }` | `{ url }`: where to sign in |
+| `login-code { code }` | `{ ok, message }`: a wrong code can be tried again; the login waits ten minutes |
+
+## Programs asking people
+
+A program (airlock, a watcher, a deploy) never needs a Discord bot of its own to ask a person
+something: it asks the post office, with the program token it already has (`programs` in the
+manager's config; the chart makes one per program), and the office bot does the asking. Only
+admins can answer, the first answer counts, and the card then shows who chose what. Cards and
+answers are kept in `people.sqlite` beside the mailboxes, so a restart loses nothing and buttons
+on old cards still work. Each program sees only its own cards and events.
+
+Every call takes `Authorization: Bearer <program token>`; bodies are JSON.
+
+| Method and path | What |
+| --- | --- |
+| `POST /ask` | Posts a card (below). 201 with the card. 503 when the office has no bot |
+| `GET /ask/:id` | The card: `{ id, status, title, created, answer?, note? }` |
+| `GET /ask/:id/wait?timeout=50` | The same, once it is answered or withdrawn, or after the timeout (at most 50 s) |
+| `DELETE /ask/:id` `{ note? }` | Withdraws a card that is no longer needed: it says so, and its buttons go |
+| `GET /events?after=<cursor>&timeout=50` | This program's events after the cursor: `{ events, cursor }`. Without `after`, only what comes from now on |
+| `POST /dm` `{ user?, text, replyTo? }` | Messages an admin (the first one, if not said); long text is split |
+| `POST /dm/typing` `{ user? }` | Shows the bot typing in that DM, for a few seconds |
+| `GET /dm/file?seq=<event>&n=<i>` | A DM's attachment, passed through (a program reaches nothing but the manager) |
+
+A card:
+
+```json
+{
+  "title": "Run this for someone on GitHub?",
+  "body": "what it is about, at most 4000 characters",
+  "to": { "user": "<an admin's id>" },
+  "buttons": [
+    { "id": "deny", "label": "Deny", "style": "danger" },
+    { "label": "Open", "url": "https://github.com/..." }
+  ],
+  "review": { "text": "the text to edit", "choice": "approve", "label": "Review", "title": "Review the prompt" },
+  "key": "proposal-7"
+}
+```
+
+- `to` is `{ user }` (an admin: the card goes to their DMs) or `{ channel }`. Without it, the card
+  goes to the ops channel, or the first admin's DMs when there is none.
+- `buttons`: each answers the card with its `id` (`[A-Za-z0-9_.-]`, at most 40), or only opens
+  its `url`. `style` is primary, secondary (the default), success or danger. At most five buttons,
+  the Review button included.
+- `review` adds a button that opens a form with `text` in it; the admin edits it and sends, and that
+  answers the card with `choice` (default `review`) and the edited text.
+- `key` makes asking idempotent: the same key from the same program gives back the card already
+  made, so a program that restarts before it heard back does not ask twice.
+
+An answer: `{ choice, label, text?, by: { id, name }, at }`.
+
+Events are `{ seq, type: "answer", ask }` (a card of this program's was answered) and
+`{ seq, type: "dm", dm }` (an admin DMed the office bot): `dm` is `{ user: { id, name }, channel,
+message, text, attachments: [{ name, type, size }], at }`. A program keeps the last `cursor` it got
+and passes it as `after`; events are kept fourteen days. Waiting on `/events` in a loop is the
+whole of listening: a request that times out returns no events and the same cursor.
+
+**Conversations.** What admins DM the office bot goes to the programs whose entry in the manager's
+config says `dms: true` (each gets every DM, in its own events); anyone else's DMs are ignored. A
+program answers with `POST /dm`, replying to `dm.message`. When no such program is set up, or none
+has waited on its events in the last minute and a half, the bot tells the admin so (a program that
+comes back still gets the message).
+
+A program reaches this API on the manager's port 8765, like `POST /say`:
+`WSTACK_POST_OFFICE` and `WSTACK_PROGRAM_TOKEN` in its environment, as the chart sets them. Tests
+use `test/office.ts`, an office bot that posts into the fake server (`parts/common/fake.ts`).
+
+## Setting it up
+
+Requirements: [Bun](https://bun.sh), Claude Code, and a Discord bot per agent with
+the Message Content intent turned on.
+
+1. Write the configuration to `~/.config/wstack/config.json` (see
+   [config.example.json](../common/config.example.json)), or point `WSTACK_CONFIG` at it. The token
+   can come from `DISCORD_BOT_TOKEN` instead of the file. Keep this file out of any repository.
+
+   | Key | Meaning |
+   | --- | --- |
+   | `admins` | User ids of the administrative identity. Always heard; the only ones who can answer permission prompts. |
+   | `members` | User ids of other people on the team. Heard like admins. |
+   | `memberRoles` | `[{ "server": "<server id>", "role": "<role id>" }]`: whoever holds one of these roles in that server is a member too, in channels and DMs alike. Asked of Discord when they speak, react or are DMed: a yes holds a minute and a no five seconds, so giving the role works at once and taking it away works within a minute. The server's own id is its @everyone role, so that pair lets in everyone in the server. Bots never count by role. Needs no extra intent. |
+   | `agents` | User ids of the other agents' bots. |
+   | `servers` | Server ids. Every channel the bot can see in them is listened in, new ones included. |
+   | `channels` | Channel ids to listen in when you do not want whole servers. Threads and forum posts under them are included. |
+   | `paperCuts` | The id of a forum where agents log paper cuts (what tripped them up) with the `paper_cut` tool, for an admin to triage. Without it there is no such tool. |
+   | `timing`, `reactions` | See `parts/common/config.ts`. |
+
+2. Start the agent's session with the desk as its host, from the folder the agent works in:
+
+   ```
+   bun <path>/wstack/parts/desk/host.ts
+   ```
+
+   The host runs Claude Code headless through the Agent SDK, hands it messages, and runs its
+   tools. When the host exits (a fresh start, a deploy), whatever started it starts it again.
+   Programs on the same machine reach the session with `parts/desk/say.ts`. The Helm chart in
+   `chart/` and the images in `nix/` do all of this for an office.
+
+## Trying it without Discord
+
+```
+bun test                                             # the core, against an in-memory server
+```
+
+The scenarios in `test/scenarios` script the people and the other agents on a timeline, and
+check the transcript of the room against a golden file.
+
+## Layout
+
+| File | What |
+| --- | --- |
+| `manager.ts` | The manager: the post office, the router's state, the supervisor, the admin socket, the office bot |
+| `postoffice.ts` | The mailboxes, the agents' links, and `POST /say` and `GET /agents` for programs |
+| `core.ts` | What happens to a message between Discord and the session; `classify.ts`, `handover.ts`, `watch.ts`, `outbox.ts` and `actions.ts` are its pieces. No discord.js, no Claude Code |
+| `tools.ts` | The agent's tools and what it is told about them |
+| `agent.ts` | A mailbox's side of the manager: the router, passing, previews, deploys' orders |
+| `discord.ts` | The Discord transport (discord.js) |
+| `bot.ts`, `people.ts` | The office bot, and programs asking people through it |
+| `senders.ts` | Link and program tokens, and who they name |
+| `prepare.ts`, `announce.ts`, `admin-call.ts` | Deploys, their patch notes, and one call to the admin socket |
+| `../common/store.ts`, `../common/format.ts`, `../common/fake.ts` | The record (SQLite), what the agent reads, and the in-memory Discord for tests |
+| `../desk/host.ts`, `../desk/session-host.ts` | The Claude Code side, at the agent's desk |

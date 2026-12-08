@@ -2,7 +2,7 @@
 
 ## This repo will be public. Never commit secrets.
 
-It is private today but will be published. Treat every commit as public **forever**
+It is public, or about to be. Treat every commit as public **forever**
 (history is public too — deleting a file later does not un-leak it).
 
 Never commit:
@@ -22,5 +22,8 @@ If a secret is ever committed: rotate it immediately, then clean history.
 
 ## Layout
 
-- One directory per component (e.g. `airlock/`), each with its own README or DESIGN.
-- The deployment for this assistant lives in the separate nexus repo, not here.
+- One bun workspace. The office's parts are in `parts/<part>/`, its programs in
+  `programs/<program>/`, each with its own README and tests beside the code. Parts import each
+  other through the `@wstack/<part>/*` aliases in tsconfig.json.
+- The Helm chart is `chart/`; everything the office does is a setting there. Nothing in this repo
+  is specific to one deployment.

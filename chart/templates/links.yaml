@@ -1,0 +1,15 @@
+{{- $ns := .Release.Namespace -}}
+{{- $existing := lookup "v1" "Secret" $ns "links" -}}
+{{- $old := ($existing.data | default dict) -}}
+# each agent's link token: what it signs in to the post office with. Made here, and kept across
+# upgrades (an existing token is read back), so a deploy never locks an agent out
+apiVersion: v1
+kind: Secret
+metadata:
+  name: links
+  namespace: {{ $ns }}
+type: Opaque
+data:
+  {{- range .Values.agents }}
+  {{ .id }}: {{ get $old .id | default (randAlphaNum 40 | b64enc) }}
+  {{- end }}

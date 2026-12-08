@@ -1,0 +1,292 @@
+{{- $ns := .Release.Namespace -}}
+{{- $agents := list -}}
+{{- range .Values.agents -}}
+{{- $agents = append $agents (dict "id" .botId "name" (include "wstack.displayName" .) "mailbox" .id "pod" (printf "agent-%s-0" .id) "statefulSet" (printf "agent-%s" .id)) -}}
+{{- end -}}
+{{- $config := dict
+  "port" 8765
+  "host" "0.0.0.0"
+  "model" ((.Values.router | default dict).model | default "sonnet")
+  "runner" "kubernetes"
+  "namespace" $ns
+  "log" "/tmp/decisions.jsonl"
+  "agents" $agents
+  "decide" (printf "http://router.%s.svc:8766" $ns)
+  "adminSocket" "/run/admin/admin.sock"
+-}}
+{{- $convert := (.Values.convert | default dict).enabled -}}
+{{- if $convert }}{{ $_ := set $config "convert" (printf "http://converter.%s.svc:8767" $ns) }}{{ end -}}
+{{- $mailboxes := list -}}
+{{- range .Values.agents -}}
+{{- $mailboxes = append $mailboxes (dict "id" .id "config" (printf "/config/mailbox-%s.json" .id) "botTokenFile" (printf "/secrets/bots/%s" .id) "linkTokenFile" (printf "/secrets/links/%s" .id)) -}}
+{{- end -}}
+{{- $programs := list -}}
+{{- $p := .Values.programs | default dict -}}
+{{- if gt (len (.Values.agents | default list)) 0 }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
+{{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
+{{- if ($p.airlock | default dict).enabled }}{{ $programs = append $programs (dict "name" "airlock" "tokenFile" "/secrets/programs/airlock" "dms" true) }}{{ end -}}
+{{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "mailboxes" $mailboxes "programs" $programs) -}}
+{{- $door := (.Values.frontDoor | default dict).enabled -}}
+{{- $bot := (.Values.bot | default dict).enabled -}}
+{{- if $bot -}}
+{{- $_ := set $config "bot" (dict
+  "tokenFile" "/secrets/bot/token"
+  "admins" (.Values.admins | default list)
+  "servers" (.Values.servers | default list)
+  "opsChannel" (.Values.bot.opsChannel | default "")) -}}
+{{- end -}}
+{{- if $door -}}
+{{- $_ := set $config "frontDoor" (dict
+  "port" 8780
+  "host" "0.0.0.0"
+  "publicUrl" .Values.frontDoor.publicUrl
+  "db" "/data/front-door.sqlite"
+  "keysFile" "/secrets/front-door/keys.json"
+  "webhookFile" "/secrets/front-door/webhook"
+  "guild" (.Values.frontDoor.guild | default "")
+  "client" "/opt/wstack/dist/wstack.mjs") -}}
+{{- end -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+data:
+  # inside the manager's pod, its log is /tmp/decisions.jsonl; read it with kubectl exec
+  manager.json: {{ toPrettyJson $config | quote }}
+  {{- range .Values.agents }}
+  # the agent's mailbox in the post office: its harness config, as the agent would have had it
+  mailbox-{{ .id }}.json: {{ include "wstack.harness" (dict "root" $ "agent" .) | fromJson | toPrettyJson | quote }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+rules:
+  # by name: the manager can act on these pods and no others, and cannot list or create any
+  - apiGroups: [""]
+    resources: [pods]
+    resourceNames:
+      {{- range .Values.agents }}
+      - agent-{{ .id }}-0
+      {{- else }} []
+      {{- end }}
+    verbs: [get, delete]
+  # their logs, for /wstack logs
+  - apiGroups: [""]
+    resources: [pods/log]
+    resourceNames:
+      {{- range .Values.agents }}
+      - agent-{{ .id }}-0
+      {{- else }} []
+      {{- end }}
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [statefulsets/scale]
+    resourceNames:
+      {{- range .Values.agents }}
+      - agent-{{ .id }}
+      {{- else }} []
+      {{- end }}
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+subjects:
+  - kind: ServiceAccount
+    name: manager
+    namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: manager
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "manager") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "manager") | nindent 8 }}
+      annotations:
+        # a changed config restarts the manager
+        checksum/config: {{ toPrettyJson $config | sha256sum }}
+    spec:
+      serviceAccountName: manager
+      priorityClassName: wstack-essential
+      # the manager holds every bot token: it runs as a user of its own, never root, and its
+      # secrets and volumes are its group's
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        fsGroup: 65532
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: manager
+          image: {{ include "wstack.image" (dict "root" $ "part" "manager" "image" .Values.managerImage) | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bun, /opt/wstack/parts/post-office/manager.ts]
+          env:
+            - name: WSTACK_MANAGER_CONFIG
+              value: /config/manager.json
+            - name: HOME
+              value: /tmp
+          # manager-admin holds WSTACK_ADMIN_SECRET, without which nobody can order a stop or restart.
+          # the manager holds no model login: the router service does (router.yaml)
+          envFrom:
+            - secretRef:
+                name: manager-admin
+                optional: true
+          ports:
+            - containerPort: 8765
+            {{- if $door }}
+            - containerPort: 8780
+            {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            # each agent's bot token and link token, the manager's own bot token
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+            # the mailboxes' records
+            - name: data
+              mountPath: /data
+            # the admin socket, for deploys: kubectl exec deploy/manager -- bun
+            # /opt/wstack/parts/post-office/prepare.ts --socket /run/admin/admin.sock prepare --all
+            - name: admin
+              mountPath: /run/admin
+            # bun's caches and anything else that wants a home: the image's own is not this user's
+            - name: tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8765
+            periodSeconds: 5
+          {{- include "wstack.essential" (dict "root" $ "part" "manager") | nindent 10 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: admin
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: config
+          configMap:
+            name: manager
+        - name: secrets
+          projected:
+            # readable by the manager's group (fsGroup), nobody else
+            defaultMode: 288 # 0440: written in decimal, which every YAML reader reads the same
+            sources:
+              {{- if $bot }}
+              # the manager's own bot (not one of the agents')
+              - secret:
+                  name: manager-bot
+                  items:
+                    - key: DISCORD_BOT_TOKEN
+                      path: bot/token
+              {{- end }}
+              {{- range .Values.agents }}
+              - secret:
+                  name: agent-{{ .id }}
+                  items:
+                    - key: DISCORD_BOT_TOKEN
+                      path: bots/{{ .id }}
+              {{- end }}
+              - secret:
+                  name: links
+                  items:
+                    {{- range .Values.agents }}
+                    - key: {{ .id }}
+                      path: links/{{ .id }}
+                    {{- else }} []
+                    {{- end }}
+              {{- with ($config.postOffice).programs }}
+              # each program's token, to know who is sending
+              - secret:
+                  name: programs
+                  items:
+                    {{- range . }}
+                    - key: {{ .name }}
+                      path: programs/{{ .name }}
+                    {{- end }}
+              {{- end }}
+              {{- if $door }}
+              # the forum's webhook (WEBHOOK) and the first admin's key (keys.json)
+              - secret:
+                  name: front-door
+                  items:
+                    - key: WEBHOOK
+                      path: front-door/webhook
+                    - key: keys.json
+                      path: front-door/keys.json
+              {{- end }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: manager-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: manager
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
+  ports:
+    - port: 8765
+---
+# the post office's records and outboxes: what each agent has been told, and what waits for it
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: manager-data
+  namespace: {{ $ns }}
+  annotations:
+    # kept when the release is uninstalled, like the agents' homes
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.managerStorage | default "1Gi" }}
+{{- if $door }}
+---
+# the front door: the one port meant to be reached from outside (a tunnel or an ingress to it)
+apiVersion: v1
+kind: Service
+metadata:
+  name: front-door
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
+  ports:
+    - port: 8780
+{{- end }}

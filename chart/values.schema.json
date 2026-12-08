@@ -1,0 +1,310 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "required": ["admins", "agents"],
+  "definitions": {
+    "devices": {
+      "type": "object",
+      "properties": {
+        "kvm": { "type": "boolean", "description": "/dev/kvm (shared)" },
+        "gpu": { "type": "boolean", "description": "a time slice of an NVIDIA GPU" }
+      },
+      "additionalProperties": false
+    },
+    "network": {
+      "type": "object",
+      "properties": {
+        "coworkers": { "type": "boolean", "description": "reach, and be reached by, the other agents with coworkers on" },
+        "lan": { "type": "boolean", "description": "reach private addresses (10/8, 172.16/12, 192.168/16)" }
+      },
+      "additionalProperties": false
+    },
+    "resources": {
+      "type": "object",
+      "properties": {
+        "cpu": { "type": ["string", "number"], "description": "a cpu cap, e.g. \"4\" or 500m" },
+        "memory": { "type": "string", "description": "a memory cap, e.g. 8Gi" }
+      },
+      "additionalProperties": false
+    },
+    "size": {
+      "type": "object",
+      "required": ["cpu", "memory"],
+      "properties": { "cpu": { "type": ["string", "number"], "description": "cpu, e.g. 500m" }, "memory": { "type": "string", "description": "memory, e.g. 512Mi" } },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "name": { "type": "string", "description": "the team's name; the namespace is the release's (helm install -n <name>)" },
+    "images": {
+      "type": "object",
+      "description": "where the office's own images come from: <registry>/wstack-<part>:<tag>",
+      "properties": {
+        "registry": { "type": "string", "description": "the registry and owner (default ghcr.io/tom-ricci); empty for images loaded by hand" },
+        "tag": { "type": "string", "description": "the images' tag; empty for the chart's appVersion" }
+      },
+      "additionalProperties": false
+    },
+    "image": { "type": "string", "description": "the agents' image, whole (empty: wstack-agent from images)" },
+    "managerImage": { "type": "string", "description": "the manager's image, whole (empty: wstack-manager from images)" },
+    "programImage": { "type": "string", "description": "the programs' image, whole (empty: wstack-program from images)" },
+    "admins": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" }, "description": "Discord user ids of the people who run the office" },
+    "members": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
+    "servers": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
+    "channels": { "type": "array", "items": { "type": "string", "pattern": "^[0-9]+$" } },
+    "router": {
+      "type": "object",
+      "properties": { "model": { "type": "string", "description": "the model the router decides with (sonnet, haiku, opus...)" } },
+      "additionalProperties": false
+    },
+    "timing": { "type": "object", "additionalProperties": { "type": "number" }, "description": "passed to every agent's harness (see Timing in parts/common/config.ts)" },
+    "routerImage": { "type": "string", "description": "the router service's image, whole (empty: wstack-router from images)" },
+    "memberRoles": {
+      "type": "array",
+      "items": { "type": "object", "required": ["server", "role"], "properties": { "server": { "type": "string", "pattern": "^[0-9]+$", "description": "the server's id" }, "role": { "type": "string", "pattern": "^[0-9]+$", "description": "the role's id; the server's own id is its @everyone role" } }, "additionalProperties": false }
+    },
+    "paperCuts": { "type": "string", "pattern": "^([0-9]+)?$", "description": "a forum's id for the paper_cut tool" },
+    "reactions": { "type": "object", "additionalProperties": { "type": "string" }, "description": "the reactions people see, by name (see Reactions in parts/common/config.ts); \"\" turns one off" },
+    "intents": { "type": "object", "properties": { "members": { "type": "boolean", "description": "the Server Members intent: status lists who is in the server" }, "presence": { "type": "boolean", "description": "the Presence intent: status says who is online" } }, "additionalProperties": false, "description": "Discord's privileged intents besides Message Content; each must be on for every agent's bot in the developer portal too" },
+    "convert": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean", "description": "run the converter (a pod of its own)" }, "image": { "type": "string", "description": "the converter's image, whole (empty: wstack-convert from images)" } },
+      "additionalProperties": false
+    },
+    "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in parts/common/config.ts)" },
+    "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "environment variables every agent gets (an agent's own env wins)" },
+    "policy": { "type": "string", "description": "the office's policy, in every agent's managed CLAUDE.md after its introduction; an agent's own policy replaces it" },
+    "model": { "type": "string", "description": "every agent's model (ANTHROPIC_MODEL); an agent's own wins" },
+    "effort": { "type": "string", "description": "every agent's effort level (CLAUDE_CODE_EFFORT_LEVEL); an agent's own wins" },
+    "git": {
+      "type": "object",
+      "properties": { "email": { "type": "string", "description": "the agents' git email, e.g. the GitHub account's noreply address (<id>@wstack.invalid otherwise)" } },
+      "additionalProperties": false
+    },
+    "github": {
+      "type": "object",
+      "properties": { "login": { "type": "string", "description": "the GitHub account the agents' tokens (the Secrets github-<id>) belong to" } },
+      "additionalProperties": false
+    },
+    "shared": {
+      "type": "object",
+      "description": "/shared, one folder every agent reads and writes: a volume of its own (the PVC shared), or a folder on the node",
+      "properties": {
+        "hostPath": { "type": "string", "description": "a folder that already exists on the node, owned by uid 1500, in place of the volume" },
+        "storage": { "type": "string", "description": "the size of the volume (default 10Gi)" },
+        "accessMode": { "enum": ["ReadWriteOnce", "ReadWriteMany"], "description": "ReadWriteOnce (the default) works on one node; agents on several need ReadWriteMany" }
+      },
+      "additionalProperties": false
+    },
+    "volumes": { "type": "array", "description": "more volumes for every agent's pod (raw Kubernetes)" },
+    "volumeMounts": { "type": "array", "description": "where every agent's container mounts them" },
+    "programs": {
+      "type": "object",
+      "properties": {
+        "idleNudge": {
+          "type": "object",
+          "properties": { "idle": { "type": "number", "description": "minutes idle before the first nudge" }, "maxGap": { "type": "number", "description": "the longest wait between nudges, in minutes" } },
+          "additionalProperties": false
+        },
+        "schedule": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["agent", "at", "text"],
+            "properties": {
+              "agent": { "type": "string", "description": "the id of the agent the message goes to" },
+              "at": { "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$", "description": "the time, HH:MM" },
+              "tz": { "type": "string", "description": "its time zone (UTC if not said), e.g. America/New_York" },
+              "days": { "type": "array", "items": { "enum": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }, "description": "the days it is sent on (every day if not said)" },
+              "text": { "type": "string", "minLength": 1, "description": "the message" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "backup": {
+          "type": "object",
+          "description": "backups with restic of every home, /shared and the post office (programs/backup)",
+          "properties": {
+            "enabled": { "type": "boolean", "description": "run the backup program" },
+            "image": { "type": "string", "description": "the backup program's image, whole (empty: wstack-backup from images)" },
+            "schedule": { "type": "string", "pattern": "^(([01][0-9]|2[0-3]):[0-5][0-9]|\\S+( \\S+){4})$", "description": "\"HH:MM\" once a day, or a five-field cron expression, in tz" },
+            "tz": { "type": "string", "minLength": 1, "description": "the time zone of schedule (and of dates in a restore)" },
+            "repository": { "type": "string", "description": "a restic repository: s3:..., b2:..., sftp:..., rest:..., or a local path" },
+            "secret": { "type": "string", "minLength": 1, "description": "the Secret with RESTIC_PASSWORD and the repository's keys" },
+            "keep": {
+              "type": "object",
+              "properties": { "daily": { "type": "integer", "minimum": 0 }, "weekly": { "type": "integer", "minimum": 0 }, "monthly": { "type": "integer", "minimum": 0 } },
+              "additionalProperties": false
+            },
+            "exclude": { "type": "array", "items": { "type": "string" } },
+            "options": { "type": "array", "items": { "type": "string" } },
+            "volumes": { "type": "array" },
+            "volumeMounts": { "type": "array" }
+          },
+          "additionalProperties": false
+        },
+        "airlock": {
+          "type": "object",
+          "description": "GitHub notifications for one agent, through cards an admin approves (programs/airlock). Needs bot.enabled and admins",
+          "properties": {
+            "enabled": { "type": "boolean", "description": "run airlock and its intake" },
+            "agent": { "type": "string", "description": "the id of the agent approved work goes to" },
+            "github": {
+              "type": "object",
+              "properties": {
+                "login": { "type": "string", "description": "the account whose notifications airlock reads (the token's own)" },
+                "secret": { "type": "string", "minLength": 1, "description": "the Secret holding that account's token as GH_TOKEN (default airlock-github)" },
+                "owners": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "GitHub user ids whose own activity goes straight to the agent" },
+                "repos": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9_.*?-]+/[A-Za-z0-9_.*?-]+$" }, "description": "repositories to listen to (owner/* globs); empty: the account's own" }
+              },
+              "additionalProperties": false
+            },
+            "intake": {
+              "type": "object",
+              "properties": { "model": { "type": "string", "minLength": 1, "description": "the intake's model (default haiku)" } },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "bot": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean", "description": "run the office bot (needs the Secret manager-bot)" }, "opsChannel": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where notices, what admins did, and programs' cards that name no one go" } },
+      "additionalProperties": false
+    },
+    "frontDoor": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean", "description": "run the front door in the manager (needs the Secret front-door)" }, "publicUrl": { "type": "string", "description": "the address outside agents reach it at" }, "guild": { "type": "string", "description": "the Discord server's id, for links to the asks' posts" } },
+      "additionalProperties": false
+    },
+    "managerStorage": { "type": "string", "description": "the size of the manager's volume for the post office (default 1Gi)" },
+    "devices": { "$ref": "#/definitions/devices", "description": "the devices every agent gets (an agent's own devices win key by key)" },
+    "devicePlugins": {
+      "type": "object",
+      "properties": {
+        "kvm": {
+          "type": "object",
+          "properties": {
+            "install": { "type": "boolean", "description": "run the generic device plugin for /dev/kvm when an agent has kvm" },
+            "image": { "type": "string", "minLength": 1 },
+            "shares": { "type": "integer", "minimum": 1, "description": "how many agents on one node may have /dev/kvm at once" }
+          },
+          "additionalProperties": false
+        },
+        "gpu": {
+          "type": "object",
+          "properties": {
+            "install": { "type": "boolean", "description": "run the NVIDIA device plugin when an agent has a GPU" },
+            "image": { "type": "string", "minLength": 1 },
+            "slices": { "type": "integer", "minimum": 1, "description": "how many agents may share one GPU (time slicing)" },
+            "runtimeClassName": { "type": "string", "description": "the runtime that hands a container its GPU (k3s: nvidia); empty for the node's default" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "docker": { "type": "boolean", "description": "a docker daemon beside every agent, root only in a user namespace of its pod's own (an agent's own docker wins)" },
+    "dockerImage": { "type": "string", "minLength": 1, "description": "the docker daemon's image (a docker:dind)" },
+    "network": { "$ref": "#/definitions/network", "description": "who the agents can reach (an agent's own network wins key by key)" },
+    "egressProxy": {
+      "type": "object",
+      "properties": {
+        "image": { "type": "string", "description": "the egress proxy's image, whole (empty: wstack-proxy from images)" },
+        "allow": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9.-]+$" }, "description": "the hosts the model services may reach, on 443" }
+      },
+      "additionalProperties": false
+    },
+    "resources": { "$ref": "#/definitions/resources", "description": "caps for each container of every agent's pod (an agent's own win key by key)" },
+    "essentials": {
+      "type": "object",
+      "properties": {
+        "manager": { "$ref": "#/definitions/size" },
+        "intake": { "$ref": "#/definitions/size" },
+        "convert": { "$ref": "#/definitions/size" },
+        "router": { "$ref": "#/definitions/size" },
+        "program": { "$ref": "#/definitions/size" },
+        "proxy": { "$ref": "#/definitions/size" },
+        "devicePlugin": { "$ref": "#/definitions/size" }
+      },
+      "additionalProperties": false,
+      "description": "what each essential part may use (requests equal to limits)"
+    },
+    "priorityClasses": {
+      "type": "object",
+      "properties": {
+        "create": { "type": "boolean", "description": "make the PriorityClasses wstack-essential and wstack-agent (false when another office on the cluster made them)" },
+        "essential": { "type": "integer", "description": "wstack-essential's priority" },
+        "agent": { "type": "integer", "description": "wstack-agent's priority" }
+      },
+      "additionalProperties": false
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "botId"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$", "description": "the agent's username: lowercase letters, digits and -, at most 32, starting and ending with a letter or digit. Names everything technical (its pod agent-<id>-0, its Secrets). Never change it: it is the agent's identity, and its home goes with it" },
+          "displayName": { "type": "string", "minLength": 1, "description": "the agent's name as people say it (any text, changeable): its introduction, its git author, its Remote Control name. Its id otherwise" },
+          "name": { "type": "string", "minLength": 1, "description": "the older spelling of displayName" },
+          "botId": { "type": "string", "pattern": "^[0-9]+$", "description": "the user id of the agent's Discord bot" },
+          "role": { "type": "string", "description": "the agent's part in the office, told to it and to its coworkers" },
+          "notes": { "type": "string", "description": "more for this agent's managed CLAUDE.md, after the policy" },
+          "instructions": { "type": "string", "description": "the agent's own CLAUDE.md, in ~/desk, written over at every start" },
+          "model": { "type": "string", "description": "this agent's model, over the office's" },
+          "effort": { "type": "string", "description": "this agent's effort level, over the office's" },
+          "git": {
+            "type": "object",
+            "properties": { "email": { "type": "string" } },
+            "additionalProperties": false,
+            "description": "this agent's git email, over the office's"
+          },
+          "github": {
+            "type": "object",
+            "properties": { "login": { "type": "string" } },
+            "additionalProperties": false,
+            "description": "the GitHub account this agent's token belongs to, over the office's"
+          },
+          "secrets": {
+            "type": "object",
+            "description": "files in /run/wstack/secrets, read-only: { <file>: <key in the Secret secrets-<id>> }",
+            "propertyNames": { "pattern": "^[A-Za-z0-9][-._A-Za-z0-9]*$" },
+            "additionalProperties": { "type": "string", "pattern": "^[-._A-Za-z0-9]+$" }
+          },
+          "storage": { "type": "string", "description": "the size of the agent's home volume (default 10Gi)" },
+          "remoteControl": { "type": ["string", "boolean"], "description": "the agent's session shows in claude.ai/code, under its displayName (true) or this name. Needs a full login in its home (wstack login <id>), which it then uses over the office's token" },
+          "idleNudge": { "type": "integer", "minimum": 1, "description": "minutes idle before this agent is nudged (programs.idleNudge.idle otherwise)" },
+          "image": { "type": "string", "description": "this agent's own image (one with more tools baked in: mkAgentImage)" },
+          "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "this agent's environment variables, over the office's env" },
+          "policy": { "type": "string", "description": "this agent's managed policy, in place of the office's" },
+          "home": { "type": "object", "properties": { "hostPath": { "type": "string", "description": "a folder that already exists on the node, owned by uid 1500, as its home in place of a volume" } }, "additionalProperties": false },
+          "volumes": { "type": "array", "description": "more volumes for this agent's pod, besides the office's" },
+          "volumeMounts": { "type": "array", "description": "where its container mounts them" },
+          "devices": { "$ref": "#/definitions/devices" },
+          "docker": { "type": "boolean", "description": "a docker daemon of the agent's own, in place of the office's docker" },
+          "network": { "$ref": "#/definitions/network" },
+          "resources": { "$ref": "#/definitions/resources" },
+          "ports": {
+            "type": "array",
+            "description": "ports the agent serves on the nodes' addresses, each to some addresses only",
+            "items": {
+              "type": "object",
+              "required": ["port", "from"],
+              "properties": {
+                "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "the port, the same on the node and in the pod" },
+                "protocol": { "enum": ["TCP", "UDP"], "description": "TCP if not said" },
+                "from": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[0-9a-fA-F.:]+/[0-9]{1,3}$" }, "description": "the addresses (CIDRs) let in" }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+about: A reply written while a new message came in, one the agent was not handed yet, is held back so the agent reads it first.
+agents: [Ada, Bo]
+people: { Sam: admin, Robin: member }
+steps:
+  - post: { by: Sam, in: general, text: "@Ada what time is the release?" }
+  - wait: 1
+  - post: { by: Robin, in: general, text: "@Bo it moved to Tuesday, fyi" }
+  - call: { agent: Ada, tool: reply, args: { chat_id: general, text: "At 3pm.", reply_to: m1 } }
+  - call: { agent: Ada, tool: reply, args: { chat_id: general, text: "On Tuesday, then.", reply_to: m1 } }
+  - wait: 1

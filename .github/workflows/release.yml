@@ -1,0 +1,141 @@
+# A release, on a tag v<version> (v0.0.0, v1.2.0, v1.3.0-rc.1): one version for the chart, the
+# images and the CLI. It tests the workspace, builds every image with Nix and publishes it as
+# ghcr.io/<owner>/wstack-<image>:<version> (and latest), packages the chart with that version as
+# its version and appVersion (so it runs the images of the same release) and pushes it to
+# oci://ghcr.io/<owner>/charts/wstack, then makes the GitHub release, its notes being the version's
+# section of CHANGELOG.md, with the CLI (wstack.mjs) attached. A version with a "-" is a
+# pre-release: latest stays where it was.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      # the tag is a semver, and CHANGELOG.md says what is in it, before anything is published
+      - name: version
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not v<semver>"
+            exit 1
+          fi
+          if ! grep -Eq "^## \[?v?${version//./\\.}\]?( |$)" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $version' section"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: test
+        run: |
+          nix shell nixpkgs#bun nixpkgs#kubernetes-helm nixpkgs#restic --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            bunx tsc --noEmit
+            bun test
+            helm lint chart -f examples/values.yaml
+          '
+
+  images:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [agent, manager, router, convert, program, backup, proxy]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: build
+        run: |
+          stream=$(nix build --print-out-paths .#${{ matrix.image }}-image)
+          "$stream" > image.tar
+      - name: publish
+        env:
+          VERSION: ${{ needs.test.outputs.version }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          name=ghcr.io/$owner/wstack-${{ matrix.image }}
+          tags=("$VERSION")
+          [[ "$VERSION" == *-* ]] || tags+=(latest)
+          for tag in "${tags[@]}"; do
+            nix run nixpkgs#skopeo -- copy --dest-creds "$ACTOR:$TOKEN" docker-archive:image.tar "docker://$name:$tag"
+          done
+
+  chart:
+    needs: [test, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: package and push
+        env:
+          VERSION: ${{ needs.test.outputs.version }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          # the chart's images are this owner's (a fork publishes its own)
+          grep -q '^  registry: ghcr.io/tom-ricci$' chart/values.yaml
+          sed -i "s|^  registry: ghcr.io/tom-ricci$|  registry: ghcr.io/$owner|" chart/values.yaml
+          helm() { nix run nixpkgs#kubernetes-helm -- "$@"; }
+          helm package chart --version "$VERSION" --app-version "$VERSION" --destination dist
+          echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm push "dist/wstack-$VERSION.tgz" "oci://ghcr.io/$owner/charts"
+
+  release:
+    needs: [test, chart]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      - name: the CLI
+        run: |
+          nix shell nixpkgs#bun --command bash -euo pipefail -c '
+            bun install --frozen-lockfile
+            bun run build:cli
+          '
+      - name: the release
+        env:
+          VERSION: ${{ needs.test.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          # the version's section of CHANGELOG.md: from its heading to the next version's
+          awk -v v="$VERSION" '
+            /^## / { h = $2; gsub(/^\[|\]$/, "", h); sub(/^v/, "", h); if (found) exit; if (h == v) { found = 1; next } }
+            found
+          ' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "Install: \`helm install wstack oci://ghcr.io/$owner/charts/wstack --version $VERSION -n wstack --create-namespace -f values.yaml\`"
+          } >> notes.md
+          flags=()
+          [[ "$VERSION" == *-* ]] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/wstack.mjs --title "wstack $VERSION" --notes-file notes.md --verify-tag "${flags[@]}"
