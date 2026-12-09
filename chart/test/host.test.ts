@@ -246,13 +246,13 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
   })
 
   test('resources: the essential parts are Guaranteed and essential; agents reserve next to nothing', () => {
-    const docs = render({ ...office, programs: { schedule: [{ agent: 'ada', at: '07:00', text: 'x' }] } })
+    const docs = render({ ...office, programs: { schedule: [{ agent: 'ada', at: '07:00', text: 'x' }] }, frontDoor: { enabled: true } })
     const guaranteed = (c: any) => {
       expect(c.resources.requests).toEqual(c.resources.limits)
       expect(c.resources.limits.cpu).toBeTruthy()
       expect(c.resources.limits.memory).toBeTruthy()
     }
-    for (const name of ['manager', 'converter', 'router', 'egress-proxy', 'idle-nudge', 'schedule']) {
+    for (const name of ['manager', 'converter', 'router', 'egress-proxy', 'idle-nudge', 'schedule', 'front-door']) {
       const spec = find(docs, 'Deployment', name).spec.template.spec
       expect(spec.priorityClassName).toBe('wstack-essential')
       spec.containers.forEach(guaranteed)
