@@ -4,8 +4,8 @@
  * kept only as hashes, a token can name one sender only (an agent's token is never also a
  * program's), and a bearer header is read the same way for every route.
  *
- * The front door's keys (sb/) are not here: they belong to people and agents outside the team,
- * carry a role, and are made and revoked through its API, so they live in its own database.
+ * The front door's keys are not here: they belong to agents outside the office, and live in the
+ * door's own pod (parts/front-door/keys.ts). The door itself is a program, with a token here.
  */
 
 import { createHash } from 'crypto'

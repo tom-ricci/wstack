@@ -141,6 +141,35 @@ describe('the wstack CLI, for admins', () => {
     expect(calls).toEqual(['(through) -n wstack exec deploy/backup -c backup -- wstack-backup snapshots ada'])
   })
 
+  test("lines: the admin reads every line, or one, on the manager's admin socket", async () => {
+    const line = { id: 'line-abcd1234', caller: 'oryx', agentName: 'Ada', created: 0, status: 'answered', messages: [
+      { from: 'caller', author: 'oryx', text: 'Which port?', at: 0 },
+      { from: 'agent', author: 'Ada', text: '8766.', at: 60_000 },
+    ] }
+    const { kube, calls } = fakeKube({ '/lines': { lines: [line] }, '/lines/line-abcd1234': line })
+    expect((await run(['lines'], kube)).out).toBe('line-abcd1234  answered         oryx and Ada  Which port?')
+    const one = await run(['lines', 'line-abcd1234'], kube)
+    expect(one.out).toContain('line-abcd1234: oryx and Ada, answered')
+    expect(one.out).toContain('[1970-01-01 00:01 UTC] Ada:\n8766.')
+    expect(calls).toEqual([`${EXEC} GET /lines`, `${EXEC} GET /lines/line-abcd1234`])
+  })
+
+  test("door keys are made in the front door's pod, through kubectl exec", async () => {
+    const calls: string[] = []
+    const kube: Kube = {
+      async run(args) {
+        calls.push(args.join(' '))
+        return { code: 0, stdout: args.includes('add') ? `sbk_${'a'.repeat(40)}\n` : args.includes('list') ? '[{"name":"oryx claude","created":"2026-12-09","source":"api"}]' : 'revoked oryx claude\n', stderr: '' }
+      },
+    }
+    const made = await run(['door', 'keys', 'add', 'oryx', 'claude'], kube)
+    expect(made.out).toContain(`key for oryx claude, shown only this once:\nsbk_${'a'.repeat(40)}`)
+    expect((await run(['door', 'keys', 'list'], kube)).out).toBe('oryx claude  2026-12-09')
+    expect((await run(['door', 'keys', 'revoke', 'oryx', 'claude'], kube)).out).toBe('revoked oryx claude')
+    expect(calls[0]).toBe('-n wstack exec deploy/front-door -c front-door -- bun /opt/wstack/parts/front-door/frontdoor.ts keys add oryx claude')
+    expect((await run(['door', 'keys', 'add'], kube)).code).toBe(2)
+  })
+
   test('help, and what is not a command', async () => {
     const { kube } = fakeKube()
     expect((await run(['help'], kube)).out).toContain('wstack signing-keys')

@@ -30,6 +30,7 @@ export function clock(ms: number): string {
 export function place(channel: ChannelInfo | null): string {
   if (!channel) return 'an unknown channel'
   if (channel.kind === 'dm') return 'a DM'
+  if (channel.kind === 'line') return channel.name
   if (channel.parentName) return `#${channel.parentName} › ${channel.name}`
   return `#${channel.name}`
 }

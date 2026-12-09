@@ -6,6 +6,7 @@
  * has moved on without knowing.
  */
 
+import { isLine } from './lines.ts'
 import { join } from 'path'
 import type { Classifier } from './classify.ts'
 import { checkSendable, type Config } from '@wstack/common/config.ts'
@@ -164,7 +165,8 @@ export class Actions {
         'If what you wrote still stands, call reply again with the same text and it will be sent. If these change your answer, revise it first.',
       ].join('\n')
     }
-    const parts = await compose(text, t => this.withMentions(t), { log: this.log })
+    // a line is read by an agent, as plain text: no mentions to make, nothing to lay out or split
+    const parts = isLine(chatId) ? [{ text }] : await compose(text, t => this.withMentions(t), { log: this.log })
     // a reply arrow is for pointing back past other messages. answering the latest message in a
     // chat is just talking, as people do, so it goes out plain; it still settles that message
     const latest = this.store.recent(chatId, 1)[0]

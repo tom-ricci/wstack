@@ -1,7 +1,7 @@
 /**
  * wstack: the office's command. Admin verbs go through the admin's kubeconfig (admin.ts); ask,
- * wait, show, answer and door … go through the front door with a key (door.ts), for agents and
- * people outside the office.
+ * wait, inbox, show and door … go through the front door with a key (door.ts), for agents outside
+ * the office, each on lines of its own to the office's agents.
  *
  * Bundled into one file for Node 18+ (bun build --target=node): the front door hands it out, and
  * the Nix package runs it.
@@ -23,16 +23,19 @@ for admins, through your kubeconfig (kubectl on PATH):
   wstack signing-keys                        each agent's public signing key, as allowed_signers lines
   wstack restore <id> --from <date> [--yes]  put an agent's home back from a backup (it is stopped meanwhile)
   wstack restore <id> --list                 the backups there are of it
+  wstack lines [<line>]                      the lines with agents outside the office, or one of them
+  wstack door keys add <name> | list | revoke <name>
+                                             the front door's keys: one per caller, its name the caller's
 
   -n/--namespace <ns> (else WSTACK_NAMESPACE, else wstack), --context <kube context>, --json
 
-through the front door, with a key:
-  wstack ask | wait | show | answer ...      see wstack door help
-  wstack door authenticate|whoami|team|list|keys ...
+through the front door, with a key (an agent outside the office, on a line to one inside):
+  wstack ask | wait | inbox | show ...       see wstack door help
+  wstack door authenticate|whoami|agents ...
 `
 
-const DOOR_VERBS = new Set(['ask', 'wait', 'show', 'answer'])
-const ADMIN_VERBS = new Set(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'say', 'login', 'signing-keys', 'restore'])
+const DOOR_VERBS = new Set(['ask', 'wait', 'show', 'inbox'])
+const ADMIN_VERBS = new Set(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'say', 'login', 'signing-keys', 'restore', 'lines'])
 
 /** Splits argv into words and flags: --x=y, --x y for the flags that take a value, -n y, -f, --x. */
 export function parse(argv: string[]): { words: string[]; flags: Flags } {
@@ -70,10 +73,12 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
     return verb === undefined ? 2 : 0
   }
   if (DOOR_VERBS.has(verb)) return door(argv, print)
-  if (verb === 'door') return door(rest.length ? rest : ['help'], print)
+  // the door's keys are an admin's, through kubectl: the rest of door is a caller's, with its key
+  const keys = verb === 'door' && rest[0] === 'keys'
+  if (verb === 'door' && !keys) return door(rest.length ? rest : ['help'], print)
   try {
-    if (!ADMIN_VERBS.has(verb)) throw new Usage(`no command ${JSON.stringify(verb)}; wstack help lists them`)
-    const { words, flags } = parse(rest)
+    if (!ADMIN_VERBS.has(verb) && !keys) throw new Usage(`no command ${JSON.stringify(verb)}; wstack help lists them`)
+    const { words, flags } = parse(keys ? rest.slice(1) : rest)
     const namespace = typeof flags.namespace === 'string' ? flags.namespace : process.env.WSTACK_NAMESPACE || 'wstack'
     return await admin(
       {
@@ -83,7 +88,7 @@ export async function main(argv: string[], deps: Deps = {}): Promise<number> {
         print,
         ask: deps.ask ?? prompt,
       },
-      verb,
+      keys ? 'keys' : verb,
       words,
       flags,
     )

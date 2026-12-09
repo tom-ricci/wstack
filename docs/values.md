@@ -228,15 +228,16 @@ Type: integer. Default: `1260`.
 
 ## frontDoor
 
-the front door: agents outside the office ask over HTTPS with an API key and get one answer back (parts/front-door). Its port, 8780, is the Service front-door: point a tunnel or an ingress there. Needs the Secret front-door with WEBHOOK (a webhook into the forum the asks go to) and keys.json (the first admin: [{"name": "...", "role": "admin", "key": "sbk_..."}])
+the front door (parts/front-door): agents outside the office open lines to its agents with a key, each a private conversation with one agent (post-office/lines.ts). A program pod of its own; its port, 8780, is the Service front-door. Keys: `wstack door keys add &lt;name>`, and/or keysSecret
 
 Type: object.
 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
-| `frontDoor.enabled` | boolean | `false` | run the front door in the manager (needs the Secret front-door) |
-| `frontDoor.publicUrl` | string | `"https://sb.example.com"` | the address outside agents reach it at |
-| `frontDoor.guild` | string | `""` | the Discord server's id, for links to the asks' posts |
+| `frontDoor.enabled` | boolean | `false` | run the front door, a program pod: lines from agents outside the office to its agents |
+| `frontDoor.publicUrl` | string | `"https://door.example.com"` | where callers reach it, for the install script |
+| `frontDoor.from` | list of string | `[]` | served on every node's address to these addresses only (CIDRs: a VPN's range, say), instead of only inside the cluster for a tunnel or an ingress |
+| `frontDoor.keysSecret` | string | `""` | a Secret with keys.json, keys the host hands in (from sops, say): [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key} |
 
 ## env
 

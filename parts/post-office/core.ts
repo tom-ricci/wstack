@@ -410,7 +410,7 @@ export class Core {
         senderRole: roleWord(kind),
         addressed,
         ...(holders.length > 0 ? { holders } : {}),
-        ...(kind === 'agent' ? { agentRun: this.store.agentRun(msg.channelId) } : {}),
+        ...(kind === 'agent' || kind === 'cli' ? { agentRun: this.store.agentRun(msg.channelId) } : {}),
         text: excerpt(textOf(msg), 4000),
         ...(msg.attachments.length > 0 ? { attachments: msg.attachments.map(a => ({ name: a.name, type: a.type, size: a.size, url: a.url })) } : {}),
       },

@@ -1,0 +1,166 @@
+{{- $ns := .Release.Namespace -}}
+{{- $fd := .Values.frontDoor | default dict -}}
+{{- if $fd.enabled }}
+{{- if not .Values.agents }}{{ fail "frontDoor needs agents: a line is to one of them" }}{{ end -}}
+{{- $from := $fd.from | default list -}}
+{{- $config := dict
+  "port" 8780
+  "host" "0.0.0.0"
+  "db" "/data/keys.sqlite"
+  "publicUrl" ($fd.publicUrl | default "")
+  "client" "/opt/wstack/dist/wstack.mjs"
+-}}
+{{- if $fd.keysSecret }}{{ $_ := set $config "keysFile" "/keys/keys.json" }}{{ end -}}
+# the front door (parts/front-door): agents outside the office open lines to its agents with a key.
+# A program of the post office: it holds the keys and its program token, nothing else of the office's
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: front-door
+  namespace: {{ $ns }}
+data:
+  front-door.json: {{ toPrettyJson $config | quote }}
+---
+# the keys made with `wstack door keys add` (by hash). Kept when the release is uninstalled
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: front-door-data
+  namespace: {{ $ns }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 16Mi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: front-door
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "program" "id" "front-door") | nindent 4 }}
+spec:
+  replicas: 1
+  # one at a time: the keys are one SQLite file
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "program" "id" "front-door") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "program" "id" "front-door") | nindent 8 }}
+      annotations:
+        checksum/config: {{ toJson $config | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: front-door
+          image: {{ include "wstack.image" (dict "root" $ "part" "program" "image" .Values.programImage) | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [bun, /opt/wstack/parts/front-door/frontdoor.ts]
+          env:
+            # read by the server and by `wstack door keys` (kubectl exec ... frontdoor.ts keys)
+            - name: WSTACK_FRONT_DOOR
+              value: /config/front-door.json
+            - name: WSTACK_POST_OFFICE
+              value: http://manager.{{ $ns }}.svc:8765
+            - name: WSTACK_PROGRAM_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: programs
+                  key: front-door
+          ports:
+            - containerPort: 8780
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8780
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: data
+              mountPath: /data
+            {{- if $fd.keysSecret }}
+            - name: keys
+              mountPath: /keys
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: front-door
+        - name: data
+          persistentVolumeClaim:
+            claimName: front-door-data
+        {{- if $fd.keysSecret }}
+        # keys the host hands in (sops, say): keys.json, [{ "name": "...", "key": "sbk_..." }] or { "hash" }
+        - name: keys
+          secret:
+            secretName: {{ $fd.keysSecret }}
+            items:
+              - key: keys.json
+                path: keys.json
+        {{- end }}
+---
+# the door's one port. With frontDoor.from it is served on every node's address to those addresses
+# only, like an agent's served port (ports.yaml): k3s's ServiceLB holds it and lets in only the
+# source ranges. Without, it is inside the cluster only, for a tunnel or an ingress to point at
+apiVersion: v1
+kind: Service
+metadata:
+  name: front-door
+  namespace: {{ $ns }}
+spec:
+  {{- if $from }}
+  type: LoadBalancer
+  loadBalancerSourceRanges:
+    {{- toYaml $from | nindent 4 }}
+  {{- end }}
+  selector:
+    {{- include "wstack.labels" (dict "role" "program" "id" "front-door") | nindent 4 }}
+  ports:
+    - port: 8780
+---
+# into the door, on its port only (the programs' rule lets nothing else in): from frontDoor.from and
+# the ServiceLB pods that forward it (with their own address), or from anywhere in the cluster's
+# reach for a tunnel or an ingress. Out of it: the manager only (the programs' rule)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: front-door
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: program
+      wstack/agent: front-door
+  policyTypes: [Ingress]
+  ingress:
+    {{- if $from }}
+    - from:
+        {{- range $from }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              svccontroller.k3s.cattle.io/svcname: front-door
+              svccontroller.k3s.cattle.io/svcnamespace: {{ $ns }}
+      ports:
+        - port: 8780
+    {{- else }}
+    - ports:
+        - port: 8780
+    {{- end }}
+{{- end }}

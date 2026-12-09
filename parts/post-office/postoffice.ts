@@ -21,6 +21,7 @@ import { pollHandovers, routing, type ManagerService } from './agent.ts'
 import { notesAfter, type PatchNote } from './announce.ts'
 import type { Config } from '@wstack/common/config.ts'
 import { Core } from './core.ts'
+import { Mux, type Lines } from './lines.ts'
 import { AgentLink, LinkServer, type Outbox } from '@wstack/common/link.ts'
 import { Senders } from './senders.ts'
 import { stopGate } from '@wstack/common/stopgate.ts'
@@ -54,10 +55,10 @@ export type PostOfficeOptions = {
    */
   programs?: { name: string; token: string }[]
   /**
-   * Answers an ask from an agent outside the team (the front door, sb/frontdoor.ts). With it, every
-   * agent gets the answer tool.
+   * Lines with agents outside the office (lines.ts): with them, each mailbox's transport is its
+   * Discord one and its lines together.
    */
-  answer?: (askId: string, author: string, text: string) => string
+  lines?: Lines
   /**
    * The manager this post office runs in: the mailboxes ask its router and its supervisor by calling
    * it. Without it, a mailbox asks the manager its config names (`router`) over HTTP, as a harness in
@@ -122,7 +123,6 @@ export class Mailbox {
     transport: Transport,
     private readonly awayAfterMs: number,
     private readonly log: (line: string) => void,
-    private readonly answer?: PostOfficeOptions['answer'],
     manager?: ManagerService,
   ) {
     mkdirSync(config.stateDir, { recursive: true, mode: 0o700 })
@@ -170,7 +170,6 @@ export class Mailbox {
       callTool(core, name, args, {
         uploads: files,
         inbox: join(config.stateDir, 'inbox'),
-        ...(this.answer ? { answer: (askId, text) => this.answer!(askId, this.transport.me().name || this.id, text) } : {}),
       }),
     )
     link.handle('attachments', ({ chatId, messageId }: { chatId: string; messageId: string }) => core.attachmentsOf(chatId, messageId))
@@ -293,7 +292,9 @@ export class PostOffice {
     for (const spec of options.mailboxes) {
       const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
       const mailboxLog = (line: string) => log(`${spec.id}: ${line}`)
-      const mailbox = new Mailbox(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, mailboxLog, options.answer, options.manager)
+      const discord = options.transportFor(config)
+      const transport = options.lines ? new Mux(discord, options.lines.transportFor(spec.id)) : discord
+      const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager)
       if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs
       if (options.patchNotes) {
         mailbox.patchNotes = options.patchNotes
@@ -305,6 +306,13 @@ export class PostOffice {
       senders.add(spec.linkToken, { kind: 'agent', name: spec.id })
     }
     for (const p of options.programs ?? []) senders.add(p.token, { kind: 'program', name: p.name })
+    // a line is to an agent by its id, or by the name its bot goes by
+    options.lines?.setAgents(() =>
+      [...this.mailboxes.values()].map(m => {
+        const me = m.transport.me()
+        return { id: m.id, name: me.name || m.id, botId: me.id || m.id }
+      }),
+    )
     this.server = new LinkServer(this.links, token => senders.who(token, 'agent')?.name ?? null, log, (agent, up) => this.mailboxes.get(agent)?.linkChanged(up))
   }
 

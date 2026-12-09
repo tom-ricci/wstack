@@ -108,7 +108,7 @@ for the post office) are made and kept by the chart itself; don't make those.
 | `secrets-<id>` | the keys `agents[].secrets` names | that agent, as files in `/run/wstack/secrets` | when `agents[].secrets` is set |
 | `airlock-github` (`programs.airlock.github.secret`) | `GH_TOKEN` | airlock | with `programs.airlock.enabled` |
 | `backup` (`programs.backup.secret`) | `RESTIC_PASSWORD` and the repository's keys | the backup program | with `programs.backup.enabled` |
-| `front-door` | `WEBHOOK`, `keys.json` | the manager | with `frontDoor.enabled` |
+| `frontDoor.keysSecret` | `keys.json` | the front door | optional, with `frontDoor.enabled` |
 | `manager-admin` | `WSTACK_ADMIN_SECRET` | the manager | optional (below) |
 
 ```sh
@@ -130,9 +130,9 @@ Notes:
 - **Backups.** Every key of the backup Secret becomes an environment variable for restic:
   `RESTIC_PASSWORD`, and `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY` for S3 or R2,
   `B2_ACCOUNT_ID`/`B2_ACCOUNT_KEY` for B2. See [programs/backup](../programs/backup/README.md).
-- **The front door.** `WEBHOOK` is a Discord webhook into the forum the asks go to, and
-  `keys.json` the first admin's key: `[{"name": "me", "role": "admin", "key": "sbk_..."}]`. See
-  [the front door](../parts/front-door/README.md).
+- **The front door.** Keys for callers, made with `wstack door keys add <name>`, or handed in
+  through `frontDoor.keysSecret`: `keys.json`, `[{"name": "laptop claude", "key": "sbk_..."}]` (or
+  `"hash"`, the key's SHA-256). See [the front door](../parts/front-door/README.md).
 - **`manager-admin`** lets a caller with the secret (the header `x-wstack-admin`) use the
   manager's admin paths over its port. Nothing in wstack needs it, since the `wstack` command reaches
   the admin socket through `kubectl exec`.
