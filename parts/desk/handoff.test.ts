@@ -27,11 +27,11 @@ function setup(timeout = 60_000, dir = mkdtempSync(join(tmpdir(), 'handoff-'))) 
       now: () => now,
     },
   )
-  // the agent writes the note it was asked for, just now
-  const write = () => {
+  // the agent writes the note it was asked for, just now (at: its mtime, from now)
+  const write = (at = 1000) => {
     const f = h.file(lastAsked)
     writeFileSync(f, '# handoff')
-    utimesSync(f, new Date(now + 1000), new Date(now + 1000))
+    utimesSync(f, new Date(now + at), new Date(now + at))
   }
   return { h, events, sent, write, dir, tick: (ms: number) => (now += ms), asked: () => lastAsked }
 }
@@ -166,6 +166,14 @@ describe('handoffs when the pod shuts down', () => {
     h.onCompacted()
     h.checkIdle(false)
     expect(events).toHaveLength(2)
+  })
+
+  test('a note written at once, stamped by the coarse clock a few ms before the request, still counts', () => {
+    const { h, events, write } = setup()
+    h.drain()
+    write(-5)
+    h.onTurnEnd()
+    expect(events.at(-1)).toBe('stop written')
   })
 
   test('the session in the next pod starts from the note as a current one', () => {
