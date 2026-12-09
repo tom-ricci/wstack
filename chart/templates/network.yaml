@@ -119,9 +119,26 @@ spec:
       ports:
         - port: 8765
     {{- if (.Values.frontDoor | default dict).enabled }}
+    {{- with .Values.frontDoor.from }}
+    # the front door, from frontDoor.from and the ServiceLB pods that forward it (which put their
+    # own address on what they forward): only its own port
+    - from:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              svccontroller.k3s.cattle.io/svcname: front-door
+              svccontroller.k3s.cattle.io/svcnamespace: {{ $ns }}
+      ports:
+        - port: 8780
+    {{- else }}
     # the front door, from wherever the tunnel or ingress comes in: only its own port
     - ports:
         - port: 8780
+    {{- end }}
     {{- end }}
   egress:
     - to:

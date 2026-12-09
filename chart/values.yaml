@@ -149,6 +149,9 @@ frontDoor:
   publicUrl: https://sb.example.com
   # the Discord server's id, for links to the asks' posts
   guild: ""
+  # served on every node's address to these addresses only (CIDRs: a VPN's range, say), instead
+  # of only inside the cluster for a tunnel or an ingress. Empty: inside the cluster only
+  from: []
 # settings every agent gets as environment variables (an agent's own env wins)
 env: {}
 # every agent's managed CLAUDE.md (/etc/claude-code/CLAUDE.md) starts with an introduction made

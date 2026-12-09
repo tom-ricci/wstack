@@ -183,7 +183,7 @@
     "shutdownSeconds": { "type": "integer", "minimum": 30, "description": "how long an agent being stopped gets to finish its turn and write a handoff: its pod's terminationGracePeriodSeconds" },
     "frontDoor": {
       "type": "object",
-      "properties": { "enabled": { "type": "boolean", "description": "run the front door in the manager (needs the Secret front-door)" }, "publicUrl": { "type": "string", "description": "the address outside agents reach it at" }, "guild": { "type": "string", "description": "the Discord server's id, for links to the asks' posts" } },
+      "properties": { "enabled": { "type": "boolean", "description": "run the front door in the manager (needs the Secret front-door)" }, "publicUrl": { "type": "string", "description": "the address outside agents reach it at" }, "guild": { "type": "string", "description": "the Discord server's id, for links to the asks' posts" }, "from": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "serve it on every node's address to these CIDRs only (empty: inside the cluster only, for a tunnel or an ingress)" } },
       "additionalProperties": false
     },
     "managerStorage": { "type": "string", "description": "the size of the manager's volume for the post office (default 1Gi)" },

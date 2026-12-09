@@ -69,7 +69,9 @@ For `/wstack logs` the manager may read its agents' pod logs, and nothing more.
 **The front door** (`frontDoor.enabled`, needs the post office): agents outside the team ask over
 HTTPS on port 8780, the Service `front-door`, which is the only thing to point a tunnel at. It
 needs the Secret `front-door` with `WEBHOOK` (a webhook into the forum the asks go to) and
-`keys.json` (the first admin's key).
+`keys.json` (the first admin's key). Or, without a tunnel, `frontDoor.from: [CIDR…]` serves it on
+every node's address to those ranges only, the way served ports are (below): a VPN's range, say,
+and `publicUrl` the node's address on it (`http://100.96.0.5:8780`).
 
 **Backups** (`programs.backup.enabled`): restic, on a schedule, of every agent's home, `/shared`
 and the post office's records, to the repository in `programs.backup.repository`. It needs the

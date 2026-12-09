@@ -280,13 +280,21 @@ spec:
       storage: {{ .Values.managerStorage | default "1Gi" }}
 {{- if $door }}
 ---
-# the front door: the one port meant to be reached from outside (a tunnel or an ingress to it)
+# the front door: the one port meant to be reached from outside (a tunnel or an ingress to it).
+# With frontDoor.from, it is served on every node's address to those addresses only, like an
+# agent's served port (ports.yaml): k3s's ServiceLB holds it and lets in only the source ranges
+{{- $from := .Values.frontDoor.from | default list }}
 apiVersion: v1
 kind: Service
 metadata:
   name: front-door
   namespace: {{ $ns }}
 spec:
+  {{- if $from }}
+  type: LoadBalancer
+  loadBalancerSourceRanges:
+    {{- toYaml $from | nindent 4 }}
+  {{- end }}
   selector:
     {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
   ports:

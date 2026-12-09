@@ -155,6 +155,25 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(render(team).some(d => d.metadata.name === 'front-door')).toBe(false)
   })
 
+  test('the front door served to a VPN: on the node, to its range and the ServiceLB pods only', () => {
+    const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'http://100.96.0.5:8780', from: ['100.96.0.0/12'] } })
+    const service = find(docs, 'Service', 'front-door').spec
+    expect(service.type).toBe('LoadBalancer')
+    expect(service.loadBalancerSourceRanges).toEqual(['100.96.0.0/12'])
+    expect(service.ports).toEqual([{ port: 8780 }])
+    const ingress = find(docs, 'NetworkPolicy', 'manager').spec.ingress
+    expect(ingress[1]).toEqual({
+      from: [
+        { ipBlock: { cidr: '100.96.0.0/12' } },
+        { namespaceSelector: {}, podSelector: { matchLabels: { 'svccontroller.k3s.cattle.io/svcname': 'front-door', 'svccontroller.k3s.cattle.io/svcnamespace': 'crew' } } },
+      ],
+      ports: [{ port: 8780 }],
+    })
+    // without from, it stays inside the cluster
+    const inside = render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://sb.test' } })
+    expect(find(inside, 'Service', 'front-door').spec.type).toBeUndefined()
+  })
+
   test("the manager's bot: its own token, the team's admins and servers", () => {
     {
       const docs = render({ ...team, bot: { enabled: true, opsChannel: '777', announcements: '778' } })
