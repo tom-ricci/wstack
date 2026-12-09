@@ -70,7 +70,7 @@ For `/wstack logs` the manager may read its agents' pod logs, and nothing more.
 lines to its agents, a program pod of its own on port 8780, the Service `front-door`. Without
 `frontDoor.from` it is inside the cluster only, for a tunnel or an ingress; with it, it is served on
 every node's address to those ranges only, the way served ports are (below): a VPN's range, say,
-with `publicUrl` the node's address on it (`http://100.96.0.5:8780`). Keys are made with
+with `publicUrl` the node's address on it (`http://100.64.0.5:8780`). Keys are made with
 `wstack door keys add`, or handed in through the Secret `frontDoor.keysSecret` (`keys.json`).
 
 **Backups** (`programs.backup.enabled`): restic, on a schedule, of every agent's home, `/shared`

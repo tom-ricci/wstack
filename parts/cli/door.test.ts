@@ -13,7 +13,7 @@ const dir = mkdtempSync(join(tmpdir(), 'wstack-door-'))
 const lines = new Lines({ db: join(dir, 'lines.sqlite'), reactions: { seen: '👀', done: '✅', noted: '👍', parked: '💤' } })
 lines.setAgents(() => [{ id: 'agent-b', name: 'Agent B', botId: '1' }])
 const keys = new Keys(join(dir, 'keys.sqlite'))
-const clientKey = keys.add('oryx · codex')
+const clientKey = keys.add('laptop · codex')
 let server: ReturnType<typeof Bun.serve>
 let url = ''
 
@@ -60,11 +60,11 @@ describe('the front door verbs', () => {
     expect((await run('authenticate', `sbk_${'z'.repeat(40)}`, '--url', url)).code).toBe(1)
     const { code, out } = await run('authenticate', clientKey, '--url', url)
     expect(code).toBe(0)
-    expect(out).toContain('you are oryx · codex')
+    expect(out).toContain('you are laptop · codex')
     const path = process.env.WSTACK_DOOR_CONFIG!
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ url, key: clientKey })
     expect(statSync(path).mode & 0o777).toBe(0o600)
-    expect((await run('whoami')).out).toContain('oryx · codex')
+    expect((await run('whoami')).out).toContain('laptop · codex')
     expect((await run('agents')).out).toBe('Agent B (agent-b)')
   })
 
