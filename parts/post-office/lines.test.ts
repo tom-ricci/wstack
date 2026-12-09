@@ -71,15 +71,15 @@ async function office() {
 describe('lines', () => {
   test('a caller opens a line to an agent, which hears it as a cli and answers on the line', async () => {
     const { server, got, side, call } = await office()
-    const opened = await call('POST', '/lines', { caller: 'oryx claude', to: 'Ada', text: 'Which port does the router listen on?' })
+    const opened = await call('POST', '/lines', { caller: 'laptop claude', to: 'Ada', text: 'Which port does the router listen on?' })
     expect(opened.status).toBe(201)
     const line = opened.body as LineView
-    expect(line).toMatchObject({ caller: 'oryx claude', agent: 'ada', agentName: 'Ada', status: 'waiting' })
-    const waiting = call('GET', `/lines/${line.id}?caller=oryx%20claude&after=${line.cursor}&timeout=20`)
+    expect(line).toMatchObject({ caller: 'laptop claude', agent: 'ada', agentName: 'Ada', status: 'waiting' })
+    const waiting = call('GET', `/lines/${line.id}?caller=laptop%20claude&after=${line.cursor}&timeout=20`)
 
     await until(() => got.some(n => n.content.includes('Which port')))
     const delivered = got.find(n => n.content.includes('Which port'))!
-    expect(delivered.meta).toMatchObject({ chat_id: line.id, sender: 'oryx claude', sender_role: 'cli', addressed: 'you', where: 'a line with oryx claude' })
+    expect(delivered.meta).toMatchObject({ chat_id: line.id, sender: 'laptop claude', sender_role: 'cli', addressed: 'you', where: 'a line with laptop claude' })
 
     const result = await side.call('reply', { chat_id: line.id, text: '8766, on the router network only.' })
     expect(result.content[0]!.text).toContain('sent')
@@ -92,32 +92,32 @@ describe('lines', () => {
 
   test('a mark is an outcome the caller sees, and either side may write on', async () => {
     const { got, side, call } = await office()
-    const line = (await call('POST', '/lines', { caller: 'oryx', to: 'ada', text: 'FYI: the laptop build is green.' })).body as LineView
+    const line = (await call('POST', '/lines', { caller: 'laptop', to: 'ada', text: 'FYI: the laptop build is green.' })).body as LineView
     await until(() => got.some(n => n.content.includes('laptop build')))
     const msg = got.find(n => n.content.includes('laptop build'))!
     await side.call('mark', { chat_id: line.id, message_id: msg.meta.message_id, outcome: 'no_reply_needed' })
-    const seen = (await call('GET', `/lines/${line.id}?caller=oryx&after=${line.cursor}&timeout=5`)).body as LineView
+    const seen = (await call('GET', `/lines/${line.id}?caller=laptop&after=${line.cursor}&timeout=5`)).body as LineView
     expect(seen.status).toBe('no_reply_needed')
 
-    const more = await call('POST', `/lines/${line.id}`, { caller: 'oryx', text: 'And the tests too.' })
+    const more = await call('POST', `/lines/${line.id}`, { caller: 'laptop', text: 'And the tests too.' })
     expect(more.status).toBe(201)
     await until(() => got.some(n => n.content.includes('And the tests too.')))
   })
 
   test("a line is its caller's and its program's alone", async () => {
     const { call } = await office()
-    const line = (await call('POST', '/lines', { caller: 'oryx', to: 'Ada', text: 'hello' })).body as LineView
+    const line = (await call('POST', '/lines', { caller: 'laptop', to: 'Ada', text: 'hello' })).body as LineView
     expect((await call('GET', `/lines/${line.id}?caller=someone`)).status).toBe(404)
     expect((await call('POST', `/lines/${line.id}`, { caller: 'someone', text: 'hi' })).status).toBe(404)
-    expect((await call('GET', `/lines/${line.id}?caller=oryx`, undefined, 'other-token-0123456789abcd')).status).toBe(404)
-    expect((await call('GET', `/lines?caller=oryx`, undefined, 'bad-token')).status).toBe(401)
-    expect((await call('POST', '/lines', { caller: 'oryx', to: 'Nobody', text: 'hi' })).status).toBe(404)
+    expect((await call('GET', `/lines/${line.id}?caller=laptop`, undefined, 'other-token-0123456789abcd')).status).toBe(404)
+    expect((await call('GET', `/lines?caller=laptop`, undefined, 'bad-token')).status).toBe(401)
+    expect((await call('POST', '/lines', { caller: 'laptop', to: 'Nobody', text: 'hi' })).status).toBe(404)
   })
 
   test("the caller's inbox: lines with something new from their agents", async () => {
     const { got, side, call } = await office()
-    const line = (await call('POST', '/lines', { caller: 'oryx', to: 'Ada', text: 'ping' })).body as LineView
-    const inbox = call('GET', `/lines?caller=oryx&after=${line.cursor}&timeout=20`)
+    const line = (await call('POST', '/lines', { caller: 'laptop', to: 'Ada', text: 'ping' })).body as LineView
+    const inbox = call('GET', `/lines?caller=laptop&after=${line.cursor}&timeout=20`)
     await until(() => got.some(n => n.content.includes('ping')))
     await side.call('reply', { chat_id: line.id, text: 'pong' })
     const found = (await inbox).body as { lines: LineView[]; cursor: number }

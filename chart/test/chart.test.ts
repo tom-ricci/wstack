@@ -125,7 +125,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(off.some(d => d.metadata.name === 'converter')).toBe(false)
   })
 
-  test('every harness setting nexus uses: member roles, the paper-cuts forum, reactions, intents', () => {
+  test('every harness setting a real office uses: member roles, the paper-cuts forum, reactions, intents', () => {
     const memberRoles = [{ server: '900', role: '55' }]
     const docs = render({ ...team, channels: ['300'], memberRoles, paperCuts: '400', reactions: { seen: '' }, intents: { members: true } })
     const mailbox = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['mailbox-ada.json']!)
@@ -163,14 +163,14 @@ describe.skipIf(!helm)('the Helm chart', () => {
   })
 
   test('the front door served to a VPN: on the node, to its range and the ServiceLB pods only', () => {
-    const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'http://100.96.0.5:8780', from: ['100.96.0.0/12'] } })
+    const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'http://100.64.0.5:8780', from: ['100.64.0.0/10'] } })
     const service = find(docs, 'Service', 'front-door').spec
     expect(service.type).toBe('LoadBalancer')
-    expect(service.loadBalancerSourceRanges).toEqual(['100.96.0.0/12'])
+    expect(service.loadBalancerSourceRanges).toEqual(['100.64.0.0/10'])
     expect(find(docs, 'NetworkPolicy', 'front-door').spec.ingress).toEqual([
       {
         from: [
-          { ipBlock: { cidr: '100.96.0.0/12' } },
+          { ipBlock: { cidr: '100.64.0.0/10' } },
           { namespaceSelector: {}, podSelector: { matchLabels: { 'svccontroller.k3s.cattle.io/svcname': 'front-door', 'svccontroller.k3s.cattle.io/svcnamespace': 'crew' } } },
         ],
         ports: [{ port: 8780 }],
@@ -228,7 +228,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(() => render({ ...team, programs: { schedule: [{ agent: 'a', at: '7am', text: 'x' }] } })).toThrow(/does not match pattern/)
   })
 
-  test("what an agent moving in from nexus needs: its own image, env, policy, home, volumes and ports", () => {
+  test("what an agent moving in from another setup needs: its own image, env, policy, home, volumes and ports", () => {
     const docs = render({
       ...team,
       env: { CLAUDE_CODE_EFFORT_LEVEL: 'high', ANTHROPIC_MODEL: 'opus' },

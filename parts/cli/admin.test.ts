@@ -142,14 +142,14 @@ describe('the wstack CLI, for admins', () => {
   })
 
   test("lines: the admin reads every line, or one, on the manager's admin socket", async () => {
-    const line = { id: 'line-abcd1234', caller: 'oryx', agentName: 'Ada', created: 0, status: 'answered', messages: [
-      { from: 'caller', author: 'oryx', text: 'Which port?', at: 0 },
+    const line = { id: 'line-abcd1234', caller: 'laptop', agentName: 'Ada', created: 0, status: 'answered', messages: [
+      { from: 'caller', author: 'laptop', text: 'Which port?', at: 0 },
       { from: 'agent', author: 'Ada', text: '8766.', at: 60_000 },
     ] }
     const { kube, calls } = fakeKube({ '/lines': { lines: [line] }, '/lines/line-abcd1234': line })
-    expect((await run(['lines'], kube)).out).toBe('line-abcd1234  answered         oryx and Ada  Which port?')
+    expect((await run(['lines'], kube)).out).toBe('line-abcd1234  answered         laptop and Ada  Which port?')
     const one = await run(['lines', 'line-abcd1234'], kube)
-    expect(one.out).toContain('line-abcd1234: oryx and Ada, answered')
+    expect(one.out).toContain('line-abcd1234: laptop and Ada, answered')
     expect(one.out).toContain('[1970-01-01 00:01 UTC] Ada:\n8766.')
     expect(calls).toEqual([`${EXEC} GET /lines`, `${EXEC} GET /lines/line-abcd1234`])
   })
@@ -159,14 +159,14 @@ describe('the wstack CLI, for admins', () => {
     const kube: Kube = {
       async run(args) {
         calls.push(args.join(' '))
-        return { code: 0, stdout: args.includes('add') ? `sbk_${'a'.repeat(40)}\n` : args.includes('list') ? '[{"name":"oryx claude","created":"2026-12-09","source":"api"}]' : 'revoked oryx claude\n', stderr: '' }
+        return { code: 0, stdout: args.includes('add') ? `sbk_${'a'.repeat(40)}\n` : args.includes('list') ? '[{"name":"laptop claude","created":"2026-12-09","source":"api"}]' : 'revoked laptop claude\n', stderr: '' }
       },
     }
-    const made = await run(['door', 'keys', 'add', 'oryx', 'claude'], kube)
-    expect(made.out).toContain(`key for oryx claude, shown only this once:\nsbk_${'a'.repeat(40)}`)
-    expect((await run(['door', 'keys', 'list'], kube)).out).toBe('oryx claude  2026-12-09')
-    expect((await run(['door', 'keys', 'revoke', 'oryx', 'claude'], kube)).out).toBe('revoked oryx claude')
-    expect(calls[0]).toBe('-n wstack exec deploy/front-door -c front-door -- bun /opt/wstack/parts/front-door/frontdoor.ts keys add oryx claude')
+    const made = await run(['door', 'keys', 'add', 'laptop', 'claude'], kube)
+    expect(made.out).toContain(`key for laptop claude, shown only this once:\nsbk_${'a'.repeat(40)}`)
+    expect((await run(['door', 'keys', 'list'], kube)).out).toBe('laptop claude  2026-12-09')
+    expect((await run(['door', 'keys', 'revoke', 'laptop', 'claude'], kube)).out).toBe('revoked laptop claude')
+    expect(calls[0]).toBe('-n wstack exec deploy/front-door -c front-door -- bun /opt/wstack/parts/front-door/frontdoor.ts keys add laptop claude')
     expect((await run(['door', 'keys', 'add'], kube)).code).toBe(2)
   })
 

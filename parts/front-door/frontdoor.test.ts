@@ -42,23 +42,23 @@ function door(fileKeys: { name: string; hash: string }[] = []) {
 describe('the front door', () => {
   test('a caller opens a line, the agent answers on it, and the caller reads the answer', async () => {
     const { keys, lines, as } = door()
-    const oryx = as(keys.add('oryx claude'))
-    expect((await oryx('GET', '/v1/me')).body).toEqual({ name: 'oryx claude' })
-    expect((await oryx('GET', '/v1/agents')).body.agents).toEqual([{ id: 'ada', name: 'Ada' }])
+    const laptop = as(keys.add('laptop claude'))
+    expect((await laptop('GET', '/v1/me')).body).toEqual({ name: 'laptop claude' })
+    expect((await laptop('GET', '/v1/agents')).body.agents).toEqual([{ id: 'ada', name: 'Ada' }])
 
-    const opened = await oryx('POST', '/v1/lines', { to: 'Ada', text: 'Which port does the router listen on?' })
+    const opened = await laptop('POST', '/v1/lines', { to: 'Ada', text: 'Which port does the router listen on?' })
     expect(opened.status).toBe(201)
     const line = opened.body as Line
-    expect(line).toMatchObject({ caller: 'oryx claude', agentName: 'Ada', status: 'waiting' })
+    expect(line).toMatchObject({ caller: 'laptop claude', agentName: 'Ada', status: 'waiting' })
 
-    const waiting = oryx('GET', `/v1/lines/${line.id}?after=${line.cursor}&timeout=10`)
+    const waiting = laptop('GET', `/v1/lines/${line.id}?after=${line.cursor}&timeout=10`)
     lines.agentWrites('ada', line.id, '8766.')
     const answered = (await waiting).body as Line
     expect(answered.status).toBe('answered')
     expect(answered.messages).toEqual([expect.objectContaining({ from: 'agent', author: 'Ada', text: '8766.' })])
 
     // and the inbox has it
-    const inbox = (await oryx('GET', '/v1/lines')).body
+    const inbox = (await laptop('GET', '/v1/lines')).body
     expect(inbox.lines.map((l: Line) => l.id)).toEqual([line.id])
   })
 
