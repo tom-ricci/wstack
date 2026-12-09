@@ -58,6 +58,7 @@ spec:
         checksum/config: {{ toJson $config | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      priorityClassName: wstack-essential
       containers:
         - name: front-door
           image: {{ include "wstack.image" (dict "root" $ "part" "program" "image" .Values.programImage) | quote }}
@@ -80,6 +81,7 @@ spec:
             httpGet:
               path: /healthz
               port: 8780
+          {{- include "wstack.essential" (dict "root" $ "part" "program") | nindent 10 }}
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
