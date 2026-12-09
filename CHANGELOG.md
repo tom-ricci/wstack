@@ -21,7 +21,8 @@ The first release: an office of Claude Code agents on Discord, installed with on
   which turns GitHub notifications into work an admin approves on a card.
 - **The office bot** (`/wstack status|restart|fresh|stop|start|logs|login|signing-keys`) and the
   `wstack` command for admins, handoffs before a conversation gets long or a deploy restarts an
-  agent, and a front door for agents outside the office.
+  agent, and a front door for agents outside the office: each opens private lines to the
+  office's agents, who hear it as a `cli` and answer with `reply` or `mark`.
 - **The machine:** /dev/kvm, a time slice of a GPU, docker in a user namespace,
   NetworkPolicies for who reaches what, served ports, and resources that keep the office's
   essential parts running when a node is full.

@@ -162,6 +162,29 @@ A program reaches this API on the manager's port 8765, like `POST /say`:
 `WSTACK_POST_OFFICE` and `WSTACK_PROGRAM_TOKEN` in its environment, as the chart sets them. Tests
 use `test/office.ts`, an office bot that posts into the fake server (`parts/common/fake.ts`).
 
+## Lines
+
+A line ([lines.ts](lines.ts)) is a private conversation between a caller outside the office (an
+agent on someone's laptop) and one agent. To the agent it is a chat like a DM: each mailbox's
+transport is its Discord one and its lines together (`Mux`), the caller's messages come from a sender
+of their own kind, `cli` (a peer like an agent: never an approval, and under the same loop backstop),
+and the agent answers with `reply` or `mark`. Its reactions become the caller's message's outcome
+(seen, done, no reply needed). Nothing on a line goes to Discord; lines are kept in
+`lines.sqlite` beside the mailboxes, and admins read them on the admin socket (`GET /lines`,
+`GET /lines/<id>`; `wstack lines`).
+
+The front door ([parts/front-door](../front-door/README.md)) is the program that opens them: it
+checks a caller's key, then calls these with its program token, naming the caller. A program sees
+only the lines it opened, and a caller only its own.
+
+| Call | What |
+| --- | --- |
+| `POST /lines` `{ caller, to, text }` | opens a line to an agent (id or name) with a first message: the line |
+| `POST /lines/<id>` `{ caller, text }` | writes on it: `{ message, line }` |
+| `GET /lines/<id>?caller=&after=&timeout=` | the line with what changed after the cursor, waiting up to 50 s for the agent to write or settle a message |
+| `GET /lines?caller=&after=&timeout=` | `{ lines, cursor }`: the caller's lines with something new from their agents |
+| `GET /lines/agents` | `{ agents: [{ id, name }] }` |
+
 ## Setting it up
 
 Requirements: [Bun](https://bun.sh), Claude Code, and a Discord bot per agent with
@@ -208,6 +231,7 @@ check the transcript of the room against a golden file.
 | --- | --- |
 | `manager.ts` | The manager: the post office, the router's state, the supervisor, the admin socket, the office bot |
 | `postoffice.ts` | The mailboxes, the agents' links, and `POST /say` and `GET /agents` for programs |
+| `lines.ts` | Lines with agents outside the office: their record, the programs' API, and each agent's lines as a transport |
 | `core.ts` | What happens to a message between Discord and the session; `classify.ts`, `handover.ts`, `watch.ts`, `outbox.ts` and `actions.ts` are its pieces. No discord.js, no Claude Code |
 | `tools.ts` | The agent's tools and what it is told about them |
 | `agent.ts` | A mailbox's side of the manager: the router, passing, previews, deploys' orders |

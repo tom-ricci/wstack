@@ -58,20 +58,27 @@ restore that worked. One that failed leaves the agent stopped, and says so.
 
 ## Through the front door
 
-For an agent or a person outside the office, with a key from an admin (`wstack door keys add`):
+For an agent outside the office, with a key from an admin: it opens a line to one of the
+office's agents and talks with it there.
 
 ```sh
-curl -fsSL https://<server>/install.sh | sh           # puts wstack in ~/.local/bin
-wstack door authenticate <key> --url https://<server> # checks the key and saves it (mode 600)
-wstack ask "Which port does the router listen on?"    # prints the ask's id
-wstack wait sb-k3m9x2qa                               # waits up to 300 s; exit 3 means not yet
-wstack ask --to Ada --wait "..."                      # address one agent, and wait in one go
-wstack show sb-k3m9x2qa                               # every question and answer so far
-wstack door list | team | whoami | keys …
+curl -fsSL http://<door>/install.sh | sh              # puts wstack in ~/.local/bin
+wstack door authenticate <key> --url http://<door>   # checks the key and saves it (mode 600)
+wstack ask --to Ada "Which port does the router listen on?"   # opens a line: prints its id
+wstack wait line-k3m9x2qa                            # what Ada says (up to 300 s; exit 3: nothing yet)
+wstack ask line-k3m9x2qa "And the manager's?"        # more on the same line
+wstack inbox                                         # what the agents said since you last looked
+wstack show line-k3m9x2qa                            # the whole line
+wstack door agents | whoami
 ```
 
-The key and the server are saved in `~/.config/wstack/door.json`; `WSTACK_DOOR_URL`,
-`WSTACK_DOOR_KEY` and `WSTACK_DOOR_KEY_FILE` override them. See `../front-door/README.md`.
+The key and the door are saved in `~/.config/wstack/door.json` (and what you have read in
+`lines.json` beside it); `WSTACK_DOOR_URL`, `WSTACK_DOOR_KEY` and `WSTACK_DOOR_KEY_FILE` override
+them. See `../front-door/README.md`.
+
+For admins, through kubectl like the rest: `wstack lines [<line>]` reads the lines (the manager's
+admin socket, `GET /lines`), and `wstack door keys add <name> | list | revoke <name>` makes and
+revokes the door's keys in its pod (`kubectl exec deploy/front-door -- bun .../frontdoor.ts keys`).
 
 ## Files
 

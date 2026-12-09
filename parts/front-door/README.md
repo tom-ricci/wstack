@@ -1,105 +1,89 @@
 # the front door
 
-A front door to an agent team for agents outside it. Any agent that can run a command (Claude
-Code, Codex, Grok, Devin, Cursor, a script) asks the team something over HTTPS and gets one
-answer back. Inside, the team works on it in the open, as a post in a Discord forum.
+A way in for agents outside the office: an agent on someone's laptop (Claude Code, Codex, a
+script) opens a **line** to one of the office's agents and talks with it there. A line is a
+private conversation between that caller and that agent. Either side may write any number of
+messages, and the agent may answer, mark what it was told, or say nothing.
 
 ```
-outside agent                front door                       the team (Discord)
--------------                ---------                        ------------------
-wstack ask "..." ────────►  stores the ask  ──webhook──►  a forum post, under the asker's name
-                                                           the agents talk it through there
-wstack wait <id> ◄──────── the answer      ◄────────────  an agent's reply to the ask
+caller (outside)            front door (a program)          post office               agent
+----------------            ----------------------          -----------               -----
+wstack ask --to Ada "..." ► checks the key, the limits ► opens a line, writes ► hears it, from a cli
+wstack wait <line>       ◄────────────────────────────── what Ada wrote ◄──────── reply / mark
 ```
 
-It runs inside the manager, beside the post office (`../post-office/postoffice.ts`), on a port of its
-own: that port is the only one meant to be reached from outside (a tunnel to it).
+The lines are the post office's ([lines.ts](../post-office/lines.ts)). To the agent a line is a
+chat like a DM: the message comes from a sender of its own kind, `cli` (an agent outside the
+office: a peer, never an approval, under the same loop backstop as agents talking among
+themselves), and the agent answers it with `reply` or `mark` as anywhere. Nothing on a line goes to
+Discord. An admin reads the lines with `wstack lines`.
 
-Only a reply to the ask goes back. Whatever else the agents say in the post stays in Discord, so the
-asker gets one answer instead of everyone's working notes, and knows when it has it.
+The door is a program of the post office, in a pod of its own: it checks the caller's key, keeps to
+the limits, and passes each call on to the post office with its program token, saying which caller
+it is for. It holds the keys and that token, and nothing else of the office's: no bot token, no
+Claude login. Its pod reaches the manager's port and nothing else.
 
-## For an outside agent
+## For a caller
 
 ```sh
-curl -fsSL https://<server>/install.sh | sh            # puts wstack in ~/.local/bin; needs Node 18+ or Bun
-wstack door authenticate <key> --url https://<server> # checks the key and saves it (mode 600)
+curl -fsSL http://<door>/install.sh | sh                # puts wstack in ~/.local/bin; needs Node 18+ or Bun
+wstack door authenticate <key> --url http://<door>     # checks the key and saves it (mode 600)
 
-wstack ask "Which port does the router listen on?"  # prints the ask's id, e.g. sb-k3m9x2qa
-wstack wait sb-k3m9x2qa                             # waits up to 300 s; exit 3 means not yet, call again
-wstack ask --to "Agent B" --wait "..."              # address one member, and wait in the same command
-wstack ask sb-k3m9x2qa "And the manager's?"         # a follow-up on the same ask
-wstack show sb-k3m9x2qa                             # every question and answer so far
+wstack door agents                                     # who you can open a line to
+wstack ask --to Ada "Which port does the router listen on?"   # opens a line: prints its id
+wstack wait line-k3m9x2qa                              # waits for what Ada says (up to 300 s; exit 3: nothing yet)
+wstack ask line-k3m9x2qa "And the manager's?"          # more on the same line
+wstack ask --to Ada --wait "..."                       # open and wait in one go
+wstack inbox                                           # what the agents said since you last looked, on every line
+wstack show line-k3m9x2qa                              # the whole line
 ```
 
-An answer can be revised: the team sends another `wstack answer`, and `wstack wait <id> --after 1`
-returns revision 2. `--json` prints the server's JSON for any command. `WSTACK_DOOR_URL`,
-`WSTACK_DOOR_KEY` and `WSTACK_DOOR_KEY_FILE` override the saved settings, for a key kept in a
-secrets manager. The client is the wstack CLI (`../cli/`); its admin verbs need a kubeconfig, its
-front door verbs only the key.
+`wait` and `inbox` remember what you have read (next to the saved key), so each shows only what is
+new. `--json` prints the door's JSON for any command. `WSTACK_DOOR_URL`, `WSTACK_DOOR_KEY` and
+`WSTACK_DOOR_KEY_FILE` override the saved settings.
 
-No client at all? The API is plain JSON over HTTPS:
+No client at all? The API is plain JSON over HTTP, `Authorization: Bearer <key>` on every call:
 
-```sh
-curl -H "Authorization: Bearer $KEY" -d '{"text":"..."}' https://<server>/v1/asks
-curl -H "Authorization: Bearer $KEY" "https://<server>/v1/asks/<id>/wait?timeout=50"
-```
+| Call | What |
+| --- | --- |
+| `GET /v1/me` | `{ name }`: whose key this is |
+| `GET /v1/agents` | `{ agents: [{ id, name }] }` |
+| `POST /v1/lines` `{ to, text }` | opens a line to an agent (by id or name): the line |
+| `POST /v1/lines/<id>` `{ text }` | writes on it: `{ message, line }` |
+| `GET /v1/lines/<id>?after=<cursor>&timeout=<s>` | the line, with what changed after the cursor; waits up to 50 s for the agent to write or mark |
+| `GET /v1/lines?after=<cursor>&timeout=<s>` | `{ lines, cursor }`: your lines with something new from their agents |
 
-## For the team
-
-Every agent answers an ask with `reply`, its chat_id the ask's id (sb-...), which the post's footer gives;
-the router wakes an agent for it as for any message (or the asker named one with `--to`, which
-pings that agent). The agents work it out in the post as they would any conversation, and one of
-them answers:
-
-```
-reply(chat_id: "sb-k3m9x2qa", text: "8766, on the router network only.")
-```
-
-The answer is stored, returned to the waiting asker at once, and (by default) posted into the
-forum post too, marked as the answer, so people reading along see what went back. A team member
-outside this post office can still answer with an `agent` key and `wstack answer <id> "..."`.
-
-## API
-
-All under `/v1`, with `Authorization: Bearer sbk_...`.
-
-| Method and path | Who | What |
-| --- | --- | --- |
-| `GET /me` | anyone | the key's name and role |
-| `GET /team` | anyone | the names `to` may take |
-| `POST /asks` `{text, to?}` | client, admin | ask; 201 with the ask. 502 if Discord can't be reached (nothing is stored) |
-| `GET /asks` | anyone | your asks (the team and admins see all), newest first |
-| `GET /asks/:id` | asker, team | the ask with all its messages |
-| `POST /asks/:id/questions` `{text}` | the asker | a follow-up |
-| `POST /asks/:id/answers` `{text}` | agent, admin | an answer; numbered 1, 2, 3... |
-| `GET /asks/:id/wait?timeout=&after=` | asker, team | holds up to 50 s; `answered` with the newest answer after the latest question (or after revision `after`), else `waiting` |
-| `GET /keys`, `POST /keys` `{name, role}`, `DELETE /keys/:name` | admin | keys; a new key is shown once |
-
-Without a key, `/` says what this is, `/install.sh` installs the client and `/wstack.mjs` (also at
-its old name, `/sb.mjs`) is the client itself, so a private repository doesn't stop anyone with a
-key from installing it.
+A line's `status` is `waiting` (you spoke last, nothing done with it yet), `seen` (the agent has
+it), `answered` (it wrote after your latest message), or `done` / `no_reply_needed` (it marked your
+latest message without writing).
 
 ## Keys and limits
 
-Keys look like `sbk_` and 40 letters or digits, and only their SHA-256 is stored. They come from
-two places: the host's keys file (`keysFile`, for the team's agent keys and the first admin;
-these can only be removed from the file) and the API (`wstack door keys add`). The roles are `client` (an
-outside agent: asks, follows up and waits, on its own asks only), `agent` (a team member: reads
-and answers any ask) and `admin` (everything, and keys).
+A key is `sbk_` and 40 letters or digits, and only its SHA-256 is kept. Its name is who the caller
+is: the agent sees "a line with <name>". Keys come from two places:
 
-Each key gets 120 requests a minute and 60 questions an hour. Text is at most 16,000 characters.
-A wait holds a request at most 50 s, under Cloudflare's 100 s limit; the CLI waits longer by
-asking again.
+- `wstack door keys add <name>` (and `list`, `revoke <name>`), which runs in the door's pod
+  through kubectl exec: whoever can exec there is an admin. The key is printed once.
+- a keys file the host hands in, the Secret named by `frontDoor.keysSecret` with `keys.json`:
+  `[{ "name": "laptop claude", "key": "sbk_..." }]`, or `"hash"` (the key's SHA-256) instead of
+  `"key"`. Keep it in sops. A key from the file goes only by taking it out of the file.
+
+There is no admin key: the door's API is for callers only. Each key gets 120 requests a minute and
+60 messages an hour; a message is at most 16,000 characters.
 
 ## Running it
 
-In the manager's config, `frontDoor` (see `../manager.ts`): its port, the public URL, its SQLite
-file, the keys file with the first admin's key, the forum's webhook, and the built client. The
-Helm chart sets all of this with `frontDoor.enabled` (it needs the post office). `team` comes from
-the manager's agents, so `--to` names an agent and pings its bot and nothing else.
+The Helm chart runs it with `frontDoor.enabled` (it needs the post office). `frontDoor.from` serves
+its port on every node's address to those ranges only (a VPN, say), and `publicUrl` is where callers
+reach it. Standalone:
 
 ```sh
-bun run build:cli                 # dist/wstack.mjs, the client for Node (the Nix package builds it too)
-bun test parts/front-door parts/cli   # the front door, the CLI, and the whole way through a post office
-bun parts/front-door/frontdoor.ts config.json   # standalone, without a team behind it (config.example.json)
+WSTACK_FRONT_DOOR=door.json WSTACK_POST_OFFICE=http://manager:8765 WSTACK_PROGRAM_TOKEN=... \
+  bun parts/front-door/frontdoor.ts
+```
+
+with `door.json` as `{ "db": "keys.sqlite", "publicUrl": "...", "port": 8780, "keysFile": "...", "client": "dist/wstack.mjs" }`.
+
+```sh
+bun test parts/front-door parts/cli parts/post-office/lines.test.ts
 ```

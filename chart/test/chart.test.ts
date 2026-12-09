@@ -140,19 +140,43 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(() => render({ image: 'x', admins: [], agents: [{ id: 'Bad_Id', name: 'x', botId: '1' }] })).toThrow(/does not match pattern/)
   })
 
-  test('the front door: its own port, Service and secret, open to the outside on that port only', () => {
-    const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://sb.test', guild: '42' } })
-    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
-    expect(config.frontDoor).toMatchObject({ port: 8780, publicUrl: 'https://sb.test', keysFile: '/secrets/front-door/keys.json', webhookFile: '/secrets/front-door/webhook', client: '/opt/wstack/dist/wstack.mjs' })
-    expect(find(docs, 'Service', 'front-door').spec.ports).toEqual([{ port: 8780 }])
-    const ingress = find(docs, 'NetworkPolicy', 'manager').spec.ingress
-    expect(ingress).toEqual([
-      { from: [{ podSelector: { matchLabels: { 'wstack/role': 'agent' } } }, { podSelector: { matchLabels: { 'wstack/role': 'program' } } }], ports: [{ port: 8765 }] },
-      { ports: [{ port: 8780 }] },
-    ])
+  test('the front door: a program pod of its own, with a token, its keys, and one port', () => {
+    const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://door.test', keysSecret: 'door-keys' } })
+    const config = JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!)
+    expect(config).toEqual({ port: 8780, host: '0.0.0.0', db: '/data/keys.sqlite', publicUrl: 'https://door.test', client: '/opt/wstack/dist/wstack.mjs', keysFile: '/keys/keys.json' })
+    const pod = find(docs, 'Deployment', 'front-door').spec.template.spec
+    expect(pod.automountServiceAccountToken).toBe(false)
+    expect(pod.containers[0].env.find((e: any) => e.name === 'WSTACK_PROGRAM_TOKEN').valueFrom.secretKeyRef).toEqual({ name: 'programs', key: 'front-door' })
+    expect(pod.volumes.find((v: any) => v.name === 'keys').secret.secretName).toBe('door-keys')
+    // the post office knows its token; the manager serves no door of its own
+    const manager = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(manager.frontDoor).toBeUndefined()
+    expect(manager.postOffice.programs.map((p: any) => p.name)).toContain('front-door')
+    expect(find(docs, 'Secret', 'programs').data!['front-door']).toBeDefined()
+    // inside the cluster only, on its own port
+    expect(find(docs, 'Service', 'front-door').spec).toMatchObject({ ports: [{ port: 8780 }] })
+    expect(find(docs, 'Service', 'front-door').spec.type).toBeUndefined()
+    expect(find(docs, 'NetworkPolicy', 'front-door').spec.ingress).toEqual([{ ports: [{ port: 8780 }] }])
+    expect(find(docs, 'NetworkPolicy', 'manager').spec.ingress.some((r: any) => r.ports?.some((p: any) => p.port === 8780))).toBe(false)
     // off by default
-    expect(docs.length).toBeGreaterThan(0)
     expect(render(team).some(d => d.metadata.name === 'front-door')).toBe(false)
+  })
+
+  test('the front door served to a VPN: on the node, to its range and the ServiceLB pods only', () => {
+    const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'http://100.96.0.5:8780', from: ['100.96.0.0/12'] } })
+    const service = find(docs, 'Service', 'front-door').spec
+    expect(service.type).toBe('LoadBalancer')
+    expect(service.loadBalancerSourceRanges).toEqual(['100.96.0.0/12'])
+    expect(find(docs, 'NetworkPolicy', 'front-door').spec.ingress).toEqual([
+      {
+        from: [
+          { ipBlock: { cidr: '100.96.0.0/12' } },
+          { namespaceSelector: {}, podSelector: { matchLabels: { 'svccontroller.k3s.cattle.io/svcname': 'front-door', 'svccontroller.k3s.cattle.io/svcnamespace': 'crew' } } },
+        ],
+        ports: [{ port: 8780 }],
+      },
+    ])
+    expect(JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!).keysFile).toBeUndefined()
   })
 
   test("the manager's bot: its own token, the team's admins and servers", () => {

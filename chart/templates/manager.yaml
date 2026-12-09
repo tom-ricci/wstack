@@ -26,8 +26,8 @@
 {{- if gt (len (.Values.agents | default list)) 0 }}{{ $programs = append $programs (dict "name" "idle-nudge" "tokenFile" "/secrets/programs/idle-nudge") }}{{ end -}}
 {{- if gt (len ($p.schedule | default list)) 0 }}{{ $programs = append $programs (dict "name" "schedule" "tokenFile" "/secrets/programs/schedule") }}{{ end -}}
 {{- if ($p.airlock | default dict).enabled }}{{ $programs = append $programs (dict "name" "airlock" "tokenFile" "/secrets/programs/airlock" "dms" true) }}{{ end -}}
+{{- if (.Values.frontDoor | default dict).enabled }}{{ $programs = append $programs (dict "name" "front-door" "tokenFile" "/secrets/programs/front-door") }}{{ end -}}
 {{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "mailboxes" $mailboxes "programs" $programs "patchNotes" (.Values.patchNotes | default list)) -}}
-{{- $door := (.Values.frontDoor | default dict).enabled -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
 {{- if $bot -}}
 {{- $_ := set $config "bot" (dict
@@ -36,17 +36,6 @@
   "servers" (.Values.servers | default list)
   "opsChannel" (.Values.bot.opsChannel | default "")
   "announcements" (.Values.bot.announcements | default "")) -}}
-{{- end -}}
-{{- if $door -}}
-{{- $_ := set $config "frontDoor" (dict
-  "port" 8780
-  "host" "0.0.0.0"
-  "publicUrl" .Values.frontDoor.publicUrl
-  "db" "/data/front-door.sqlite"
-  "keysFile" "/secrets/front-door/keys.json"
-  "webhookFile" "/secrets/front-door/webhook"
-  "guild" (.Values.frontDoor.guild | default "")
-  "client" "/opt/wstack/dist/wstack.mjs") -}}
 {{- end -}}
 apiVersion: v1
 kind: ConfigMap
@@ -162,9 +151,6 @@ spec:
                 optional: true
           ports:
             - containerPort: 8765
-            {{- if $door }}
-            - containerPort: 8780
-            {{- end }}
           volumeMounts:
             - name: config
               mountPath: /config
@@ -239,16 +225,6 @@ spec:
                       path: programs/{{ .name }}
                     {{- end }}
               {{- end }}
-              {{- if $door }}
-              # the forum's webhook (WEBHOOK) and the first admin's key (keys.json)
-              - secret:
-                  name: front-door
-                  items:
-                    - key: WEBHOOK
-                      path: front-door/webhook
-                    - key: keys.json
-                      path: front-door/keys.json
-              {{- end }}
         - name: data
           persistentVolumeClaim:
             claimName: manager-data
@@ -278,17 +254,3 @@ spec:
   resources:
     requests:
       storage: {{ .Values.managerStorage | default "1Gi" }}
-{{- if $door }}
----
-# the front door: the one port meant to be reached from outside (a tunnel or an ingress to it)
-apiVersion: v1
-kind: Service
-metadata:
-  name: front-door
-  namespace: {{ $ns }}
-spec:
-  selector:
-    {{- include "wstack.labels" (dict "role" "manager") | nindent 4 }}
-  ports:
-    - port: 8780
-{{- end }}

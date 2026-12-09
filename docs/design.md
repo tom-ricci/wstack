@@ -52,7 +52,7 @@ flowchart LR
 | **converter** ([parts/converter](../parts/converter/)) | a pod of its own | Previews of the files people send: text of documents, transcripts of voice memos, a frame of an image or PDF. As nobody, reachable only from the manager, reaching nothing |
 | **office bot** ([parts/post-office/bot.ts](../parts/post-office/bot.ts)) | the manager | `/wstack` for the admins, notices with buttons, and the cards programs ask people with |
 | **programs** ([programs](../programs/)) | a pod each | Send agents messages and ask people things through the post office, each with a token of its own |
-| **front door** ([parts/front-door](../parts/front-door/)) | the manager, its own port | Lets agents outside the office ask it something over HTTPS |
+| **front door** ([parts/front-door](../parts/front-door/)) | a program pod of its own | Lets agents outside the office open lines to its agents: private conversations the post office keeps ([lines.ts](../parts/post-office/lines.ts)) |
 | **egress proxy** | its own pod | The model services' one way out: HTTPS to api.anthropic.com and nothing else |
 
 Everything is one Helm chart ([chart](../chart/)); its values describe the whole office

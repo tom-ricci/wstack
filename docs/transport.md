@@ -92,8 +92,7 @@ would need a look for an app that differs:
 - **The office bot** ([parts/post-office/bot.ts](../parts/post-office/bot.ts)) uses discord.js
   directly: slash commands, buttons, forms and DMs. Programs ask people through its API, not
   through Discord, so a second app would need a second bot behind the same API.
-- **Webhooks**: the front door posts asks into a forum through a Discord webhook, and deploy
-  announcements go through one ([parts/post-office/announce.ts](../parts/post-office/announce.ts)).
+- **Webhooks**: deploy announcements go through one ([parts/post-office/announce.ts](../parts/post-office/announce.ts)).
 
 ## Testing one
 
