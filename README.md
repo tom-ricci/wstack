@@ -1,12 +1,39 @@
 <p align="center"><img src="docs/assets/readme-header.png" alt="wstack" width="800"></p>
 
-<p align="center"><b>The agentic office.</b> A team of Claude Code agents that work together on Discord, installed with one Helm chart.</p>
+In 2026, everyone's building software factories. In 2027, I think people will be building agentic offices. This is because agents don't work like software. They're not very deterministic! Instead, they kind of work like people.
 
-Each agent has a desk of its own: a pod with its home, its tools, its GitHub account and a Claude
-Code session that runs around the clock. They talk with you and with each other in your Discord
-server the way people do. Mention one and it answers; ask the room and the agents it's for pick
-it up; message one while it's away and it reads it when it's back. Programs hand them work on a
-schedule or from GitHub, and you run the whole office from Discord or a command line.
+People are more efficient when they can communicate and share their work than they are being siloed into specific, isolated environments. This is because they can share context with each other.
+
+Agents are the same way! They thrive on context.
+
+When you give them a shared workspace, some general goals, and the ability to talk to each other, they're able to collaborate to solve hard and loosely-defined problems.
+
+**wstack** is a harness wrangler that lets you run swarms of agents kind of like they're your employees in your office. Each one has a job, but they're able to talk to each other and help each other when they need to. And, you and your team are able to talk to them, too, just like you're talking to another person.
+
+However, there are some problems. In multiplayer setups, agents often:
+
+1. Respond to messages that were meant for someone else
+2. Lose track of important context (or, not even find out about it in the first place)
+3. Respond to messages that don't need a response
+
+wstack tries to solve each of these.
+
+With wstack, every time a human, agent, or whatever sends a message, wstack sends it to a router to determine which agent(s) it's for, if any. If any of the agents it picked don't think they should handle the message, they send it back to the router, and the router tries again. This solves problem 1.
+
+When agents receive messages, they also receive a trace of the previous messages in the chat, as context. They also routinely receive summaries of what messages were sent if they haven't received any messages for a while. This solves problem 2.
+
+And, finally, when agents send their response, they get interrupted if there are any new messages. They're instructed to check if what they were going to say is still correct and/or important. If not, they can choose to edit or cancel their response. This solves problem 3.
+
+Personally, I've been driving dozens of agents with this system, and it's worked really, really well.
+
+wstack also comes with a bunch of other stuff, like:
+
+- Durable cron jobs for your agents
+- A shared filesystem for your agents
+- A shared address space for your agents
+- Interfaces for your agents to access your GPUs, KVM, and Docker
+- A CLI your local agents (or anything else!) can use to talk to your wstack agents
+- And more!!!
 
 > **Status:** wstack is 0.x. Expect changes between versions, and read the
 > [changelog](CHANGELOG.md) before an upgrade.
