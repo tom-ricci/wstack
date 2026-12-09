@@ -26,10 +26,7 @@ import { ManagerBot } from './bot.ts'
 import { PostOffice } from './postoffice.ts'
 import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
-import { Store as AskStore } from '@wstack/front-door/asks.ts'
-import { createApp as createFrontDoor, readKeysFile } from '@wstack/front-door/frontdoor.ts'
-import { Discord as Webhook } from '@wstack/front-door/webhook.ts'
-import { MAX_WAIT_SECONDS } from '@wstack/front-door/protocol.ts'
+import { Lines } from './lines.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from '@wstack/router/router.ts'
 
 export type ManagedAgent = RouterAgent & {
@@ -71,28 +68,6 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     programs?: { name: string; tokenFile: string; dms?: boolean }[]
     /** The office's patch notes (the values' patchNotes): posted for people once, and handed to every agent once. */
     patchNotes?: PatchNote[]
-  }
-  /**
-   * The front door (front-door/frontdoor.ts): agents outside the team ask it over HTTPS with an API key,
-   * each ask becomes a forum post through a webhook, and an agent's answer tool sends the one
-   * answer back. Its own port, the only one meant to be reached from outside (a tunnel to it):
-   * the manager's port stays for the team.
-   */
-  frontDoor?: {
-    port: number
-    host?: string
-    /** Where outside agents reach it, for the install script. */
-    publicUrl: string
-    /** Its SQLite file: keys and asks. */
-    db: string
-    /** Keys the host hands in (the first admin's): [{ name, role, key }] or [{ name, role, hash }]. */
-    keysFile?: string
-    /** The file with the forum's webhook URL, and the server's id for links to the posts. */
-    webhookFile?: string
-    guild?: string
-    mirrorAnswers?: boolean
-    /** The built wstack CLI (dist/wstack.mjs), handed out at /wstack.mjs. */
-    client?: string
   }
   /**
    * The office bot (bot.ts): /wstack for the admins, notices with buttons in the ops channel, and
@@ -506,6 +481,13 @@ if (import.meta.main) {
       return Response.json(await manager.loginCode(b.agent ?? '', b.code ?? ''))
     }
     if (request.method === 'GET' && url.pathname === '/signing-keys') return Response.json(await manager.signingKeys())
+    // the lines with agents outside the office: private to the agents on them, and to the admins
+    if (request.method === 'GET' && url.pathname === '/lines') return Response.json({ lines: lines?.all(Number(url.searchParams.get('limit') ?? 50)) ?? [] })
+    const line = /^\/lines\/(line-[a-z0-9]{8})$/.exec(url.pathname)
+    if (request.method === 'GET' && line) {
+      const found = lines?.line(line[1]!)
+      return found ? Response.json(lines!.view(found)) : Response.json({ error: `no line ${line[1]}` }, { status: 404 })
+    }
     if (request.method === 'POST' && url.pathname === '/stop-all') return Response.json(await manager.stopAll())
     if (request.method === 'POST' && url.pathname === '/start-all') {
       await manager.startAllAgain()
@@ -513,47 +495,36 @@ if (import.meta.main) {
     }
     return null
   }
-  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|signing-keys)(\/|$)/
+  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|signing-keys|lines)(\/|$)/
   const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
-  // the front door: its own listener, so a tunnel to it reaches nothing else of the manager's
-  const door = config.frontDoor
-    ? createFrontDoor(
-        {
-          db: config.frontDoor.db,
-          publicUrl: config.frontDoor.publicUrl,
-          client: config.frontDoor.client,
-          // asks may name an agent: by name, with its bot's id for the ping
-          team: Object.fromEntries(config.agents.map(a => [a.name, a.id])),
-          ...(config.frontDoor.webhookFile ? { discord: { webhookFile: config.frontDoor.webhookFile, guild: config.frontDoor.guild, mirrorAnswers: config.frontDoor.mirrorAnswers } } : {}),
-        },
-        {
-          store: new AskStore(config.frontDoor.db, config.frontDoor.keysFile ? readKeysFile(config.frontDoor.keysFile) : []),
-          discord: config.frontDoor.webhookFile ? new Webhook({ webhook: readFileSync(config.frontDoor.webhookFile, 'utf8').trim(), guild: config.frontDoor.guild }) : undefined,
-          log: line => console.error(`wstack front door: ${line}`),
-        },
-      )
-    : null
+  // lines with agents outside the office (lines.ts): the front door program opens and writes on them
+  const mailboxes = (config.postOffice?.mailboxes ?? []).map(d => {
+    const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
+    return {
+      id: d.id,
+      config: { ...harness, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
+      linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
+    }
+  })
+  if (config.postOffice) mkdirSync(config.postOffice.dir, { recursive: true })
+  const lines =
+    config.postOffice && mailboxes.length > 0
+      ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => console.error(`wstack lines: ${line}`) })
+      : null
   office = config.postOffice
     ? new PostOffice({
         onLongAway: (mailbox, ms) => {
           const name = mailbox.transport.me().name || mailbox.id
           void bot?.post(`${name}'s session has been gone for ${Math.round(ms / 60_000)} minutes: messages for it are waiting.`, { name, actions: ['restart'] })
         },
-        answer: door ? (askId, author, text) => door.answer(askId, author, text) : undefined,
+        ...(lines ? { lines } : {}),
         dir: config.postOffice.dir,
         log: officeLog,
         patchNotes: config.postOffice.patchNotes,
         // the mailboxes run in this process: they ask the router and the supervisor by calling them,
         // whatever address the agent's own config names
         manager,
-        mailboxes: config.postOffice.mailboxes.map(d => {
-          const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
-          return {
-            id: d.id,
-            config: { ...harness, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
-            linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
-          }
-        }),
+        mailboxes,
         programs: (config.postOffice.programs ?? []).map(p => ({ name: p.name, token: readFileSync(p.tokenFile, 'utf8').trim() })),
         transportFor: c =>
           new DiscordTransport({ token: c.token, servers: c.servers, channels: c.channels, intents: c.intents, log: line => officeLog(line) }),
@@ -586,6 +557,8 @@ if (import.meta.main) {
       if (request.method === 'GET' && url.pathname === '/agents' && office) return office.agents(request)
       const asked = await people?.fetch(request)
       if (asked) return asked
+      const lined = office && lines ? await lines.fetch(request, office.program(request)) : null
+      if (lined) return lined
       try {
         // agents reach the router and the supervisor only through their mailboxes, signed in over the
         // link: there is no route here that takes a caller's word for which agent it is
@@ -620,10 +593,6 @@ if (import.meta.main) {
     chmodSync(config.adminSocket, 0o600)
   }
   console.error(`wstack manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
-  if (door && config.frontDoor) {
-    Bun.serve({ port: config.frontDoor.port, hostname: config.frontDoor.host ?? '0.0.0.0', idleTimeout: MAX_WAIT_SECONDS + 20, fetch: door.fetch })
-    console.error(`wstack front door: listening on ${config.frontDoor.host ?? '0.0.0.0'}:${config.frontDoor.port}`)
-  }
   if (office) {
     await office.start()
     officeLog(`${office.mailboxes.size} mailboxes open`)

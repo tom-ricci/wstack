@@ -6,6 +6,7 @@
 
 import type { Config } from '@wstack/common/config.ts'
 import type { Store } from '@wstack/common/store.ts'
+import { isCallerId } from './lines.ts'
 import { isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type SenderKind, type Transport } from '@wstack/common/types.ts'
 
 /** What every line the harness posts on an agent's behalf starts with. */
@@ -40,6 +41,8 @@ export class Classifier {
   kindOf(authorId: string, webhook = false): SenderKind {
     if (authorId === this.selfId) return 'self'
     if (this.config.agents.includes(authorId)) return 'agent'
+    // the post office gives a caller on a line an id of this shape, and no one else (lines.ts)
+    if (isCallerId(authorId)) return 'cli'
     // someone named in the configuration is who the configuration says, bot or not: a bridge
     // or a test driver can be a member. any other bot is a stranger
     if (this.config.admins.includes(authorId)) return 'admin'
@@ -102,7 +105,7 @@ export class Classifier {
   }
 
   addressedOf(msg: Msg, channel: ChannelInfo | null): Addressed {
-    if (channel?.kind === 'dm') return 'you'
+    if (channel?.kind === 'dm' || channel?.kind === 'line') return 'you'
     if (msg.mentions.some(m => m.id === this.selfId)) return 'you'
     let repliedTo = msg.replyToAuthorId
     if (!repliedTo && msg.replyToId) repliedTo = this.store.get(msg.replyToId)?.authorId
@@ -133,6 +136,7 @@ export class Classifier {
     const kind = this.kindOf(msg.authorId, msg.webhook)
     const addressed = this.addressedOf(msg, channel)
     if (isPerson(kind)) return addressed !== 'someone_else'
+    if (kind === 'cli') return channel?.kind === 'line'
     return kind === 'agent' && addressed === 'you' && channel?.kind !== 'dm'
   }
 
@@ -150,6 +154,15 @@ export class Classifier {
     let routed = false
     if (kind === 'self' || kind === 'stranger') {
       state = 'recorded'
+    } else if (kind === 'cli') {
+      // a caller on its line: for this agent alone, and at once, unless the two have gone back and
+      // forth this long with no person anywhere in it (the backstop, as between agents)
+      if (channel?.kind !== 'line') state = 'recorded'
+      else if (this.store.agentRun(msg.channelId) >= this.config.timing.maxAgentRun) state = 'context'
+      else {
+        state = 'queued'
+        dueAt = now
+      }
     } else if (channel?.kind === 'dm' && kind === 'agent') {
       state = 'recorded' // agents do not DM each other
     } else if (kind === 'agent' && AUTOMATIC.test(msg.content)) {

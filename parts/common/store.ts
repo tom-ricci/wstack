@@ -257,7 +257,7 @@ export class Store {
     let run = 0
     for (const row of rows) {
       if (isPerson(row.kind)) break
-      if (row.kind === 'agent' || row.kind === 'self') run++
+      if (row.kind === 'agent' || row.kind === 'cli' || row.kind === 'self') run++
     }
     return run
   }

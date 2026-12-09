@@ -11,6 +11,8 @@ export type SenderKind =
   | 'member'
   /** A fellow agent's bot. */
   | 'agent'
+  /** An agent outside the office, writing on a line (lines.ts): a peer, like a fellow agent. */
+  | 'cli'
   /** This agent's own bot. */
   | 'self'
   /** Anyone else. Recorded, never delivered and never shown as context. */
@@ -31,7 +33,8 @@ export type Addressed =
   | 'nobody'
 
 /** A forum holds posts but no messages of its own. */
-export type ChannelKind = 'text' | 'thread' | 'forum' | 'forum_post' | 'dm' | 'other'
+/** A line is a private conversation with an agent outside the office (post-office/lines.ts). */
+export type ChannelKind = 'text' | 'thread' | 'forum' | 'forum_post' | 'dm' | 'line' | 'other'
 
 export type ChannelInfo = {
   id: string
