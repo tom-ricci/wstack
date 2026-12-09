@@ -35,6 +35,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 
+/** How much older than its request a note's mtime may look (see written()). */
+const MTIME_SLACK_MS = 1000
+
 export type HandoffOptions = {
   stateDir: string
   /** The first mark, as a share of the model's context window (0.3: 300k of a 1M window). */
@@ -117,8 +120,14 @@ export class Handoff {
     return ids.length ? join(this.dir, ids.at(-1)!) : null
   }
 
+  /**
+   * Whether the note asked for has been written since. The kernel stamps files with its coarse
+   * clock, which can trail Date.now() by a tick, so a note written within a millisecond of the
+   * request (the VM test's stub does) looks a little older than it: a second's slack. Each request
+   * has a new id whose file did not exist when it was asked, so the slack lets in nothing stale.
+   */
   private written(): boolean {
-    return this.id !== null && existsSync(this.file(this.id)) && statSync(this.file(this.id)).mtimeMs >= this.askedAt
+    return this.id !== null && existsSync(this.file(this.id)) && statSync(this.file(this.id)).mtimeMs >= this.askedAt - MTIME_SLACK_MS
   }
 
   /** Whether the last session ended by writing the latest note. */
