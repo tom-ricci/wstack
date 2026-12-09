@@ -54,6 +54,7 @@
   openssh,
   tmux,
   procps,
+  util-linuxMinimal,
   less,
   jq,
   ripgrep,
@@ -195,6 +196,8 @@ let
         # for the agent's own long-running work
         tmux
         procps
+        # setsid, flock and the like, to detach and guard background jobs
+        util-linuxMinimal
         less
         jq
         ripgrep

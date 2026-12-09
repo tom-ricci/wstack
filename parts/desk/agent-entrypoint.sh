@@ -20,6 +20,8 @@ set -eu
 # by the tests)
 run=${WSTACK_RUN_DIR:-/run/wstack}
 etc=${WSTACK_ETC_DIR:-/etc/wstack}
+# this script's folder (the image runs it through a link), where its helpers are
+here=$(dirname "$(readlink -f "$0")")
 
 # Claude Code keeps an agent's memory and conversations by the folder it works in, so this never
 # changes. (It never remembers the home itself as trusted, so it is one level down.)
@@ -85,22 +87,14 @@ if [ -n "${WSTACK_DISPLAY_NAME:-}" ]; then
   echo "signing key of $WSTACK_DISPLAY_NAME: $(cat "$key.pub")"
 fi
 
-# gh, and git over https, with the agent's own GitHub token (the Secret github-<id>), so each
-# agent's token can be revoked alone
+# gh, and git over https, with the agent's own token (the Secret github-<id>), so each agent's
+# token can be revoked alone. It becomes the active account; other accounts the agent was signed in
+# to stay, for `gh auth switch`
 token_file=$run/github/token
 if [ -r "$token_file" ] && [ -s "$token_file" ]; then
   mkdir -p "$HOME/.config/gh"
   if [ -n "${WSTACK_GITHUB_LOGIN:-}" ]; then
-    (umask 077 && token=$(cat "$token_file") && cat > "$HOME/.config/gh/hosts.yml" <<EOF
-github.com:
-    users:
-        $WSTACK_GITHUB_LOGIN:
-            oauth_token: $token
-    git_protocol: https
-    user: $WSTACK_GITHUB_LOGIN
-    oauth_token: $token
-EOF
-    )
+    bun "$here/gh-hosts.ts" "$HOME/.config/gh/hosts.yml" "$WSTACK_GITHUB_LOGIN" "$token_file" || echo "gh: could not put the token in place"
   else
     # without the login gh asks GitHub whose token it is
     gh auth login --with-token <"$token_file" || echo "gh: could not sign in with the token"
