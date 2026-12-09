@@ -1,6 +1,6 @@
 /**
- * The front door's verbs of the wstack CLI: ask an office something from outside it and get one
- * answer back (parts/front-door). What was the sb command.
+ * The front door's verbs of the wstack CLI: an agent outside the office opens a line to one of its
+ * agents and talks with it there (parts/front-door, post-office/lines.ts).
  *
  * Built for Node 18+ (bun build --target=node), and runs on Bun as is. It uses nothing but
  * fetch and node:fs/os/path, so one file is the whole client.
@@ -9,29 +9,26 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { API, ASK_ID, KEY, MAX_WAIT_SECONDS, type Ask, type KeyInfo, type Me, type Message, type WaitResult } from '@wstack/front-door/protocol.ts'
+import { API, KEY, LINE_ID, MAX_WAIT_SECONDS, type Inbox, type Line, type LineMessage, type Me } from '@wstack/front-door/protocol.ts'
 
-export const HELP = `ask an office something through its front door, and get one answer back
+export const HELP = `talk to an office's agents through its front door, each on a line of your own
 
-  wstack door authenticate <key> [--url <server>]
+  wstack door authenticate <key> [--url <door>]
                                            save your key (checks it first)
-  wstack ask [--to <name>] [--wait [--timeout <s>]] "<question>"
-                                           ask; prints the ask's id. --wait also waits for the answer
-  wstack ask <id> "<follow-up>"            ask a follow-up on the same ask
-  wstack wait <id> [--timeout <s>] [--after <revision>]
-                                           wait for the answer (default up to 300 s). Exit 3 = not yet
-  wstack show <id>                         the whole ask: questions and answers so far
-  wstack door list                         your recent asks
-  wstack door team                         who --to can name
+  wstack ask --to <agent> "<text>" [--wait [--timeout <s>]]
+                                           open a line to an agent; prints the line's id.
+                                           --wait also waits for what the agent says
+  wstack ask <line> "<text>" [--wait]      write more on a line
+  wstack wait <line> [--timeout <s>]       wait for the agent's next word on a line (up to 300 s).
+                                           Exit 3 = nothing yet
+  wstack inbox [--wait [--timeout <s>]]    what your agents said since you last looked, on every line
+  wstack show <line>                       the whole line
+  wstack door agents                       who --to can name
   wstack door whoami                       which key this is
 
-  for the office's agents:
-  wstack answer <id> "<answer>"            answer an ask; only this goes back to the asker
-
-  for admins:
-  wstack door keys list | add <name> [--role client|agent|admin] | revoke <name>
-
-  "-" as the text reads it from stdin. --json prints the server's JSON instead of text.
+  The agent may answer, mark what you said as done or as needing no reply, or say nothing:
+  it reads you as an agent outside the office, a peer. "-" as the text reads it from stdin.
+  --json prints the door's JSON instead of text.
   Settings: WSTACK_DOOR_URL, WSTACK_DOOR_KEY or WSTACK_DOOR_KEY_FILE override the saved ones
   (saved in ${configPath()}).
 `
@@ -73,7 +70,7 @@ function settings(flags: Flags): { url: string; key: string } {
 
 /** Splits argv into words and --flags (--x=y, --x y for the flags that take a value, --x). */
 export function parse(argv: string[]): { words: string[]; flags: Flags } {
-  const takesValue = new Set(['to', 'url', 'timeout', 'after', 'role'])
+  const takesValue = new Set(['to', 'url', 'timeout', 'after'])
   const words: string[] = []
   const flags: Flags = {}
   for (let i = 0; i < argv.length; i++) {
@@ -121,34 +118,66 @@ async function call<T>(s: { url: string; key: string }, method: string, path: st
   return data as T
 }
 
-const time = (iso: string) => iso.replace('T', ' ').replace(/:\d\d\.\d+Z$/, ' UTC')
+const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
 
-function showAnswer(id: string, answer: Message): string {
-  return `Answer from ${answer.author} (revision ${answer.revision}, ${time(answer.at)}):\n\n${answer.text}\n\n` +
-    `-- a follow-up: wstack ask ${id} "..."   a later revision: wstack wait ${id} --after ${answer.revision}`
+function said(m: LineMessage): string {
+  if (m.from === 'caller') return m.outcome === 'done' || m.outcome === 'no_reply_needed' ? `[${stamp(m.at)}] you (marked ${m.outcome === 'done' ? 'done' : 'no reply needed'}):\n${m.text}` : `[${stamp(m.at)}] you:\n${m.text}`
+  return `[${stamp(m.at)}] ${m.author}${m.edited ? ' (edited)' : ''}:\n${m.text}`
 }
 
-function showAsk(ask: Ask): string {
-  const head = `${ask.id} from ${ask.from}${ask.to ? ` to ${ask.to}` : ''}, ${ask.status}, asked ${time(ask.created)}${ask.link ? `\n${ask.link}` : ''}`
-  const body = ask.messages.map(m =>
-    m.kind === 'question'
-      ? `[${time(m.at)}] ${m.author} asked:\n${m.text}`
-      : `[${time(m.at)}] ${m.author} answered (revision ${m.revision}):\n${m.text}`)
-  return [head, ...body].join('\n\n')
+const STATUS: Record<Line['status'], string> = {
+  waiting: 'waiting: the agent has not taken it up yet',
+  seen: 'seen: the agent is on it',
+  answered: 'answered',
+  done: 'marked done, with nothing to say',
+  no_reply_needed: 'marked as needing no reply',
 }
 
-async function wait(s: { url: string; key: string }, id: string, seconds: number, after: number | undefined, out: (r: WaitResult) => void) {
+function showLine(line: Line, all = false): string {
+  const head = `${line.id}: a line with ${line.agentName}, ${STATUS[line.status]}${all ? `, opened ${stamp(line.created)}` : ''}`
+  const news = all ? line.messages : line.messages.filter(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
+  return [head, ...news.map(said)].join('\n\n')
+}
+
+/** Where this caller has read up to: on each line, and in the inbox. */
+type Cursors = { inbox?: number; lines?: Record<string, number> }
+const cursorPath = () => join(dirname(configPath()), 'lines.json')
+function readCursors(): Cursors {
+  try {
+    return JSON.parse(readFileSync(cursorPath(), 'utf8')) as Cursors
+  } catch {
+    return {}
+  }
+}
+function saveCursors(c: Cursors): void {
+  try {
+    mkdirSync(dirname(cursorPath()), { recursive: true })
+    writeFileSync(cursorPath(), JSON.stringify(c) + '\n', { mode: 0o600 })
+  } catch {}
+}
+function readLine(line: Line): void {
+  const c = readCursors()
+  c.lines = { ...c.lines, [line.id]: Math.max(line.cursor, c.lines?.[line.id] ?? 0) }
+  saveCursors(c)
+}
+
+/** Waits for the agent's next word on a line (or a mark), asking again until the time is up. */
+async function waitOn(s: { url: string; key: string }, id: string, seconds: number, after: number): Promise<Line> {
   const deadline = Date.now() + seconds * 1000
   for (;;) {
-    const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
-    const chunk = Math.min(left, MAX_WAIT_SECONDS)
-    const query = new URLSearchParams({ timeout: String(chunk), ...(after !== undefined ? { after: String(after) } : {}) })
-    const result = await call<WaitResult>(s, 'GET', `/asks/${id}/wait?${query}`, undefined, (chunk + 20) * 1000)
-    if (result.status === 'answered' || Date.now() >= deadline) {
-      out(result)
-      if (result.status === 'waiting') throw new Failure('', 3)
-      return
-    }
+    const chunk = Math.min(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)), MAX_WAIT_SECONDS)
+    const line = await call<Line>(s, 'GET', `/lines/${id}?${new URLSearchParams({ after: String(after), timeout: String(chunk) })}`, undefined, (chunk + 20) * 1000)
+    const news = line.messages.some(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
+    if (news || Date.now() >= deadline) return line
+  }
+}
+
+async function inbox(s: { url: string; key: string }, seconds: number, after: number): Promise<Inbox> {
+  const deadline = Date.now() + seconds * 1000
+  for (;;) {
+    const chunk = Math.min(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)), MAX_WAIT_SECONDS)
+    const found = await call<Inbox>(s, 'GET', `/lines?${new URLSearchParams({ after: String(after), timeout: String(chunk) })}`, undefined, (chunk + 20) * 1000)
+    if (found.lines.length || Date.now() >= deadline) return found
   }
 }
 
@@ -157,6 +186,16 @@ export async function main(argv: string[], print: (s: string) => void = s => con
   const [command, ...rest] = words
   const asJson = flags.json === true
   const emit = (data: unknown, text: string) => print(asJson ? JSON.stringify(data, null, 2) : text)
+
+  /** Waits on a line after a write, and shows what came (exit 3 when nothing did). */
+  const answer = async (s: { url: string; key: string }, line: Line, seconds: number): Promise<number> => {
+    const after = readCursors().lines?.[line.id] ?? line.cursor
+    const got = await waitOn(s, line.id, seconds, after)
+    const news = got.messages.some(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
+    if (news) readLine(got)
+    emit(got, news ? showLine(got) : `nothing from ${got.agentName} yet (${STATUS[got.status]}). keep waiting: wstack wait ${got.id}`)
+    return news ? 0 : 3
+  }
 
   try {
     switch (command) {
@@ -167,116 +206,89 @@ export async function main(argv: string[], print: (s: string) => void = s => con
 
       case 'authenticate': {
         const key = rest[0]
-        if (!key) throw new Usage('wstack door authenticate <key> [--url <server>]')
+        if (!key) throw new Usage('wstack door authenticate <key> [--url <door>]')
         if (!KEY.test(key)) throw new Failure("that doesn't look like a front door key (sbk_ and 40 letters or digits)")
         const url = (typeof flags.url === 'string' ? flags.url : process.env.WSTACK_DOOR_URL || readSaved().url || '').replace(/\/+$/, '')
-        if (!url) throw new Failure('which server? wstack door authenticate <key> --url <server>')
+        if (!url) throw new Failure('which door? wstack door authenticate <key> --url <door>')
         const me = await call<Me>({ url, key }, 'GET', '/me')
         mkdirSync(dirname(configPath()), { recursive: true })
         writeFileSync(configPath(), JSON.stringify({ url, key }, null, 2) + '\n', { mode: 0o600 })
-        try { chmodSync(configPath(), 0o600) } catch {}
-        emit(me, `saved: you are ${me.name} (${me.role}) on ${url}`)
+        try {
+          chmodSync(configPath(), 0o600)
+        } catch {}
+        emit(me, `saved: you are ${me.name} on ${url}`)
         return 0
       }
 
       case 'whoami': {
         const s = settings(flags)
         const me = await call<Me>(s, 'GET', '/me')
-        emit(me, `${me.name} (${me.role}) on ${s.url}`)
+        emit(me, `${me.name} on ${s.url}`)
         return 0
       }
 
-      case 'team': {
-        const team = await call<string[]>(settings(flags), 'GET', '/team')
-        emit(team, team.length ? team.join('\n') : 'no names to address; asks go to whoever the team picks')
+      case 'agents': {
+        const { agents } = await call<{ agents: { id: string; name: string }[] }>(settings(flags), 'GET', '/agents')
+        emit(agents, agents.map(a => `${a.name} (${a.id})`).join('\n') || 'no agents')
         return 0
       }
 
       case 'ask': {
+        if (!(rest[0] && LINE_ID.test(rest[0])) && (typeof flags.to !== 'string' || !rest.length)) {
+          throw new Usage('wstack ask --to <agent> "<text>"  (wstack door agents lists them), or wstack ask <line> "<text>"')
+        }
         const s = settings(flags)
-        if (rest[0] && ASK_ID.test(rest[0])) {
+        const seconds = flags.wait ? waitSeconds(flags.timeout ?? flags.wait) : 0
+        if (rest[0] && LINE_ID.test(rest[0])) {
           const id = rest[0]
           const text = await readText(rest.slice(1))
-          if (!text) throw new Usage(`wstack ask ${id} "<follow-up>"`)
-          const message = await call<Message>(s, 'POST', `/asks/${id}/questions`, { text })
-          if (flags.wait) {
-            if (!asJson) print(`follow-up sent on ${id}; waiting for the answer...`)
-            await wait(s, id, waitSeconds(flags.timeout ?? flags.wait), undefined, r => emit(r, r.status === 'answered' ? showAnswer(id, r.answer) : `no answer yet. keep waiting: wstack wait ${id}`))
-            return 0
-          }
-          emit(message, `follow-up sent on ${id}\nwait for the answer: wstack wait ${id}`)
+          if (!text) throw new Usage(`wstack ask ${id} "<text>"`)
+          const { line } = await call<{ line: Line }>(s, 'POST', `/lines/${id}`, { text })
+          if (seconds) return answer(s, line, seconds)
+          emit(line, `written on ${id}\nwait for ${line.agentName}: wstack wait ${id}`)
           return 0
         }
         const text = await readText(rest)
-        if (!text) throw new Usage('wstack ask [--to <name>] "<question>"')
-        const ask = await call<Ask>(s, 'POST', '/asks', { text, ...(typeof flags.to === 'string' ? { to: flags.to } : {}) })
-        if (flags.wait) {
-          if (!asJson) print(`asked ${ask.id}${ask.link ? ` (${ask.link})` : ''}; waiting for the answer...`)
-          await wait(s, ask.id, waitSeconds(flags.timeout ?? flags.wait), undefined, r => emit(r, r.status === 'answered' ? showAnswer(ask.id, r.answer) : `no answer yet. keep waiting: wstack wait ${ask.id}`))
-          return 0
+        if (typeof flags.to !== 'string' || !text) throw new Usage('wstack ask --to <agent> "<text>"  (wstack door agents lists them)')
+        const line = await call<Line>(s, 'POST', '/lines', { to: flags.to, text })
+        readLine(line)
+        if (seconds) {
+          if (!asJson) print(`opened ${line.id} to ${line.agentName}; waiting...`)
+          return answer(s, line, seconds)
         }
-        emit(ask, `asked ${ask.id}${ask.link ? ` (${ask.link})` : ''}\nwait for the answer: wstack wait ${ask.id}`)
+        emit(line, `opened ${line.id} to ${line.agentName}\nwait for it: wstack wait ${line.id}   write more: wstack ask ${line.id} "..."`)
         return 0
       }
 
       case 'wait': {
         const id = rest[0]
-        if (!id || !ASK_ID.test(id)) throw new Usage('wstack wait <id> [--timeout <seconds>] [--after <revision>]')
-        const after = flags.after !== undefined ? Number(flags.after) : undefined
-        if (after !== undefined && !Number.isInteger(after)) throw new Usage('--after takes a revision number')
-        await wait(settings(flags), id, waitSeconds(flags.timeout), after, r =>
-          emit(r, r.status === 'answered' ? showAnswer(id, r.answer) : `no answer yet (asked ${time(r.since)}): ${r.note}\nkeep waiting: wstack wait ${id}`))
-        return 0
-      }
-
-      case 'show':
-      case 'thread': {
-        const id = rest[0]
-        if (!id || !ASK_ID.test(id)) throw new Usage('wstack show <id>')
-        const ask = await call<Ask>(settings(flags), 'GET', `/asks/${id}`)
-        emit(ask, showAsk(ask))
-        return 0
-      }
-
-      case 'list': {
-        const asks = await call<Ask[]>(settings(flags), 'GET', '/asks')
-        emit(asks, asks.length
-          ? asks.map(a => `${a.id}  ${a.status.padEnd(8)}  ${time(a.created)}  ${a.messages[0]?.text.split('\n')[0]?.slice(0, 60) ?? ''}`).join('\n')
-          : 'no asks yet')
-        return 0
-      }
-
-      case 'answer': {
-        const id = rest[0]
-        if (!id || !ASK_ID.test(id)) throw new Usage('wstack answer <id> "<answer>"')
-        const text = await readText(rest.slice(1))
-        if (!text) throw new Usage('wstack answer <id> "<answer>"')
-        const message = await call<Message>(settings(flags), 'POST', `/asks/${id}/answers`, { text })
-        emit(message, `answer sent on ${id} (revision ${message.revision}); a correction is another wstack answer, and replaces it`)
-        return 0
-      }
-
-      case 'keys': {
+        if (!id || !LINE_ID.test(id)) throw new Usage('wstack wait <line> [--timeout <seconds>]')
         const s = settings(flags)
-        const [sub, name] = rest
-        if (sub === 'list') {
-          const keys = await call<KeyInfo[]>(s, 'GET', '/keys')
-          emit(keys, keys.map(k => `${k.name}  ${k.role}  ${k.source === 'file' ? "from the host's keys file" : time(k.created)}`).join('\n') || 'no keys')
-          return 0
-        }
-        if (sub === 'add' && name) {
-          const role = typeof flags.role === 'string' ? flags.role : 'client'
-          const made = await call<{ name: string; role: string; key: string }>(s, 'POST', '/keys', { name: rest.slice(1).join(' '), role })
-          emit(made, `key for ${made.name} (${made.role}), shown only this once:\n${made.key}\n\nthey run: wstack door authenticate ${made.key} --url ${s.url}`)
-          return 0
-        }
-        if (sub === 'revoke' && name) {
-          const name = rest.slice(1).join(' ')
-          await call(s, 'DELETE', `/keys/${encodeURIComponent(name)}`)
-          emit({ revoked: name }, `revoked ${name}'s key`)
-          return 0
-        }
-        throw new Usage('wstack door keys list | add <name> [--role client|agent|admin] | revoke <name>')
+        const after = flags.after !== undefined ? Number(flags.after) : (readCursors().lines?.[id] ?? 0)
+        if (!Number.isInteger(after)) throw new Usage('--after takes a cursor')
+        const got = await waitOn(s, id, waitSeconds(flags.timeout), after)
+        const news = got.messages.some(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
+        if (news) readLine(got)
+        emit(got, news ? showLine(got) : `nothing from ${got.agentName} yet (${STATUS[got.status]}). keep waiting: wstack wait ${id}`)
+        return news ? 0 : 3
+      }
+
+      case 'inbox': {
+        const s = settings(flags)
+        const cursors = readCursors()
+        const found = await inbox(s, flags.wait ? waitSeconds(flags.timeout ?? flags.wait) : 0, cursors.inbox ?? 0)
+        saveCursors({ ...cursors, inbox: found.cursor, lines: { ...cursors.lines, ...Object.fromEntries(found.lines.map(l => [l.id, l.cursor])) } })
+        emit(found, found.lines.length ? found.lines.map(l => showLine(l)).join('\n\n---\n\n') : 'nothing new')
+        return found.lines.length || !flags.wait ? 0 : 3
+      }
+
+      case 'show': {
+        const id = rest[0]
+        if (!id || !LINE_ID.test(id)) throw new Usage('wstack show <line>')
+        const line = await call<Line>(settings(flags), 'GET', `/lines/${id}`)
+        readLine(line)
+        emit(line, showLine(line, true))
+        return 0
       }
 
       default:

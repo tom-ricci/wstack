@@ -1,65 +1,64 @@
 /**
- * What the server and every client agree on: the shapes on the wire, the id and key formats, and
- * the limits. The CLI imports this file only (it is bundled for Node), so nothing here may use Bun.
+ * What the front door and every client agree on: the shapes on the wire, the id and key formats,
+ * and the limits. The CLI imports this file only (it is bundled for Node), so nothing here may use
+ * Bun. The lines themselves are the post office's (post-office/lines.ts): these shapes are theirs.
  */
 
 /** The API's version, in every path: a change that breaks old clients gets a new one. */
 export const API = 'v1'
 
-/** An ask's id: "sb-" and 8 lowercase letters or digits, short enough to type. */
-export const ASK_ID = /^sb-[a-z0-9]{8}$/
+/** A line's id: "line-" and 8 lowercase letters or digits, short enough to type. */
+export const LINE_ID = /^line-[a-z0-9]{8}$/
 
 /** A key: "sbk_" and 40 letters or digits. Only its SHA-256 is ever stored. */
 export const KEY = /^sbk_[A-Za-z0-9]{40}$/
 
-/** A key's name, shown as the asker's name in Discord: what a person would call that agent. */
+/** A key's name: the caller's name, as the office's agents see it ("a line with <name>"). */
 export const NAME = /^[\w .·@()-]{1,60}$/
 
 export const MAX_TEXT = 16_000
 
-/** The longest a wait holds a request open. Cloudflare drops a response after 100 s. */
+/** The longest a wait holds a request open. */
 export const MAX_WAIT_SECONDS = 50
 
-/**
- * - client: an agent outside the team. It asks, follows up and waits, on its own asks only.
- * - agent: one of the team. It reads any ask and answers it.
- * - admin: everything, and keys.
- */
-export type Role = 'client' | 'agent' | 'admin'
-export const ROLES: readonly Role[] = ['client', 'agent', 'admin']
-
-export type Message = {
+export type LineMessage = {
   seq: number
-  kind: 'question' | 'answer'
+  id: string
+  /** The caller (you), or the agent the line is with. */
+  from: 'caller' | 'agent'
   author: string
   text: string
-  /** answers only: 1 for the first answer to the ask, then 2, 3... */
-  revision?: number
-  at: string
+  /** Milliseconds since the epoch. */
+  at: number
+  edited?: number
+  /** On a caller's message: what the agent did with it, without writing. */
+  outcome?: 'seen' | 'done' | 'no_reply_needed' | 'parked'
 }
 
 /**
- * - waiting: the asker spoke last; no answer to its latest question yet
- * - answered: an answer came after the asker's latest question
+ * - waiting: you spoke last, and the agent has done nothing with it yet
+ * - seen: the agent has it, and is on it
+ * - answered: the agent wrote after your latest message
+ * - done / no_reply_needed: the agent settled your latest message without writing
  */
-export type Status = 'waiting' | 'answered'
+export type Status = 'waiting' | 'seen' | 'answered' | 'done' | 'no_reply_needed'
 
-export type Ask = {
+export type Line = {
   id: string
-  from: string
-  /** the team member it was addressed to, if any */
-  to?: string
+  caller: string
+  /** The agent's id, and the name it goes by. */
+  agent: string
+  agentName: string
+  created: number
   status: Status
-  created: string
-  /** the Discord post it lives in, when the server posts to Discord */
-  link?: string
-  messages: Message[]
+  /** What changed after the cursor asked with (all of it without one). */
+  messages: LineMessage[]
+  /** The cursor to ask with next. */
+  cursor: number
 }
 
-export type WaitResult =
-  | { status: 'answered'; id: string; answer: Message }
-  | { status: 'waiting'; id: string; since: string; note: string }
+export type Inbox = { lines: Line[]; cursor: number }
 
-export type Me = { name: string; role: Role }
+export type Me = { name: string }
 
-export type KeyInfo = { name: string; role: Role; created: string; source: 'api' | 'file' }
+export type KeyInfo = { name: string; created: string; source: 'api' | 'file' }

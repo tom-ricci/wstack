@@ -71,6 +71,19 @@ export type Admin = {
 const ADMIN_CALL = ['bun', '/opt/wstack/parts/post-office/admin-call.ts']
 /** The backup program's command in its container, and where it runs. */
 export const BACKUP = { deployment: 'deploy/backup', container: 'backup', command: 'wstack-backup' }
+/** The front door program's keys command in its container (parts/front-door/frontdoor.ts). */
+export const DOOR = { deployment: 'deploy/front-door', container: 'front-door', command: ['bun', '/opt/wstack/parts/front-door/frontdoor.ts', 'keys'] }
+
+type LineMessage = { from: 'caller' | 'agent'; author: string; text: string; at: number; outcome?: string }
+type LineView = { id: string; caller: string; agentName: string; created: number; status: string; messages: LineMessage[] }
+
+const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+
+export function lineText(line: LineView): string {
+  const head = `${line.id}: ${line.caller} and ${line.agentName}, ${line.status}, opened ${stamp(line.created)}`
+  const body = line.messages.map(m => `[${stamp(m.at)}] ${m.author}${m.outcome && m.outcome !== 'seen' ? ` (${m.outcome})` : ''}:\n${m.text}`)
+  return [head, ...body].join('\n\n')
+}
 
 const where = (a: Admin) => [...(a.context ? ['--context', a.context] : []), '-n', a.namespace]
 
@@ -194,6 +207,38 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
       const keys = await office<{ id: string; name: string; key: string | null; error?: string }[]>(a, 'GET', '/signing-keys')
       // each line is one for git's allowed_signers file: the agent's id, then its key
       show(keys, keys.map(k => (k.key ? `${k.id} ${k.key}` : `# ${k.id}: ${k.error ?? 'no key yet (it is made on the first start)'}`)).join('\n') || 'no agents')
+      return 0
+    }
+
+    case 'lines': {
+      // the lines with agents outside the office: private to the two on each, and to the admins
+      const id = words[0]
+      if (id) {
+        const line = await office<LineView>(a, 'GET', `/lines/${id}`)
+        show(line, lineText(line))
+        return 0
+      }
+      const { lines } = await office<{ lines: LineView[] }>(a, 'GET', '/lines')
+      show(
+        lines,
+        lines.map(l => `${l.id}  ${l.status.padEnd(15)}  ${l.caller} and ${l.agentName}  ${(l.messages[0]?.text ?? '').split('\n')[0]!.slice(0, 50)}`).join('\n') || 'no lines yet',
+      )
+      return 0
+    }
+
+    case 'keys': {
+      // the front door's keys, made and revoked in its pod: whoever may exec there is an admin
+      const [sub, ...name] = words
+      const who = name.join(' ')
+      if (!((sub === 'add' || sub === 'revoke') && who) && sub !== 'list') throw new Usage('wstack door keys list | add <name> | revoke <name>')
+      const r = await a.kube.run([...where(a), 'exec', DOOR.deployment, '-c', DOOR.container, '--', ...DOOR.command, sub, ...(who ? [who] : [])])
+      if (r.code !== 0) throw new Failure((r.stderr || r.stdout).trim() || `kubectl exec failed (${r.code})`)
+      const out = r.stdout.trim()
+      if (sub === 'add') show({ name: who, key: out }, `key for ${who}, shown only this once:\n${out}\n\nthey run: wstack door authenticate ${out} --url <the door's address>`)
+      else if (sub === 'list') {
+        const keys = JSON.parse(out || '[]') as { name: string; created: string; source: string }[]
+        show(keys, keys.map(k => `${k.name}  ${k.source === 'file' ? 'from the keys file' : k.created}`).join('\n') || 'no keys')
+      } else show({ revoked: who }, out)
       return 0
     }
 
