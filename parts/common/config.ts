@@ -64,7 +64,7 @@ export type Reactions = {
   done: string
   /** The agent read it and has nothing to add. */
   noted: string
-  /** Waiting for the agent to come back from a deploy: it is parked, and gets it after. */
+  /** Waiting for the agent to come back (its pod is being stopped): it is parked, and gets it after. */
   parked: string
 }
 

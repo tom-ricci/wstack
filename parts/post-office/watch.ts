@@ -95,7 +95,7 @@ export class SessionWatch {
    * Why nothing is handed to the session just now, or null. While this says anything, messages
    * wait in the record, marked with the parked reaction, and the presence says why; those that
    * waited go at the first tick after. It is worked out afresh each time and never set: the
-   * session is away (whoever runs the harness says so: parked for a deploy, a link that is down),
+   * session is away (whoever runs the harness says so: parked while its pod stops, a link that is down),
    * or it is out of usage (the session host recorded until when).
    */
   holding(now = this.now()): string | null {

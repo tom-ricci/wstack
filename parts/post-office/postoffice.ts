@@ -17,7 +17,8 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
-import { pollHandovers, routing, type ManagerService, type Orders } from './agent.ts'
+import { pollHandovers, routing, type ManagerService } from './agent.ts'
+import { notesAfter, type PatchNote } from './announce.ts'
 import type { Config } from '@wstack/common/config.ts'
 import { Core } from './core.ts'
 import { AgentLink, LinkServer, type Outbox } from '@wstack/common/link.ts'
@@ -63,6 +64,8 @@ export type PostOfficeOptions = {
    * an agent's own container does.
    */
   manager?: ManagerService
+  /** The office's patch notes, which every agent is handed once (announce.ts). */
+  patchNotes?: PatchNote[]
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
   onLongAway?: (mailbox: Mailbox, downForMs: number) => void
   longAwayMs?: number
@@ -100,6 +103,8 @@ export class Mailbox {
   private longTimer: ReturnType<typeof setTimeout> | null = null
   onLongAway: ((downForMs: number) => void) | null = null
   longAwayMs = 5 * 60_000
+  /** The office's patch notes (the values' patchNotes): each is handed to the agent once. */
+  patchNotes: PatchNote[] = []
   private ticker: ReturnType<typeof setInterval> | null = null
   private handovers: ReturnType<typeof setInterval> | null = null
   private started = false
@@ -107,7 +112,7 @@ export class Mailbox {
   private signedIn = false
   /** The link has been down longer than a reconnect takes. */
   private away = false
-  /** The agent said it is parked for a deploy, and has not said otherwise since. */
+  /** The agent said its pod is shutting down (parked), and has not said otherwise since. */
   private parked = false
   private readonly manager: ManagerService | null
 
@@ -148,12 +153,12 @@ export class Mailbox {
 
   private handle(): void {
     const { link, core, store, config } = this
-    // signing in says both ways what stands: the session's state here, a deploy's orders there
+    // signing in says what the session is doing
     link.handle('hello', async (state?: SessionState) => {
       if (state) this.heard(state)
       this.signedIn = true
       this.look()
-      return { ...hello(), orders: await this.orders() }
+      return hello()
     })
     const hello = () => ({
       agent: this.id,
@@ -173,10 +178,8 @@ export class Mailbox {
     link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))
     link.handle('stop-gate', ({ alreadyBlocked }: { alreadyBlocked: boolean }) => stopGate(store, Date.now(), alreadyBlocked) ?? {})
     link.handle('fresh-start', ({ marker }: { marker: string }) => core.announceFreshStart(marker))
-    // the agent has handed off and parked for a deploy: the manager hears it from the mailbox, which knows who is speaking
-    link.handle('ready', ({ id, written }: { id: string; written: boolean }) => this.manager?.ready({ agent: this.transport.me().id, id, written }))
-    // the session's state, whole: as an event whenever it changes, and as a call when the agent
-    // parks, so that it knows the mailbox has heard before it ends its session
+    // the session's state, whole: as an event whenever it changes, and as a call when its pod
+    // starts shutting down, so that it knows the mailbox has heard before it ends its session
     link.on('session', (state: SessionState) => this.heard(state))
     link.handle('session', (state: SessionState) => this.heard(state))
   }
@@ -199,19 +202,18 @@ export class Mailbox {
     this.look()
   }
 
-  /** The deploy orders standing for this agent, as the manager has them. */
-  private async orders(): Promise<Orders | null> {
-    try {
-      return (await this.manager?.orders(this.transport.me().id)) ?? null
-    } catch (e) {
-      this.log(`orders: ${e}`)
-      return null
-    }
-  }
-
-  /** The manager's orders changed: the agent is told, if it is there. It is told again whenever it signs in. */
-  tellOrders(): void {
-    void this.orders().then(orders => orders && this.link.emit('orders', orders))
+  /**
+   * The office's notes the agent has not been told yet, as a local message from wstack: kept until
+   * it takes it, like any delivery, so an agent that is away gets them when it is back. Called as
+   * the mailbox opens, whether or not Discord is reachable.
+   */
+  tellNotes(): void {
+    const told = Number(this.store.getFact('patch_note') ?? 0)
+    const notes = notesAfter(this.patchNotes, told)
+    if (!notes) return
+    this.link.deliver({ say: { from: 'wstack', text: `What changed in the office since you were last told:\n${notes.text}` } } satisfies Delivery)
+    this.store.setFact('patch_note', String(notes.highest))
+    this.log(`patch notes up to ${notes.highest} handed over`)
   }
 
   /** Has the harness look again now, when what holds it back may have changed. */
@@ -221,12 +223,12 @@ export class Mailbox {
 
   /**
    * Why nothing is handed to this agent's session just now, or null: worked out from what is so,
-   * never set. The agent said it is parked for a deploy (and it says so again each time it signs
+   * never set. The agent said its pod is shutting down (and it says so again each time it signs
    * in, so a link that drops or a post office that restarts does not forget it); it has not signed
    * in yet since this mailbox opened; or its link has been down longer than a reconnect takes.
    */
   hold(): string | null {
-    if (this.parked) return 'Parked for a deploy: back soon'
+    if (this.parked) return 'Restarting: back soon'
     if (!this.signedIn) return 'Starting up: back soon'
     return this.away ? 'Restarting: back soon' : null
   }
@@ -235,7 +237,6 @@ export class Mailbox {
     await this.core.start()
     this.started = true
     await this.core.tick()
-    this.tellOrders()
     this.ticker = setInterval(() => void this.core.tick().catch(e => this.log(`tick failed: ${e}`)), 1000)
     if (this.manager) this.handovers = pollHandovers(this.core, this.manager, () => this.transport.me().id, this.log)
   }
@@ -294,6 +295,10 @@ export class PostOffice {
       const mailboxLog = (line: string) => log(`${spec.id}: ${line}`)
       const mailbox = new Mailbox(spec.id, config, options.transportFor(config), options.awayAfterMs ?? 15_000, mailboxLog, options.answer, options.manager)
       if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs
+      if (options.patchNotes) {
+        mailbox.patchNotes = options.patchNotes
+        mailbox.tellNotes()
+      }
       if (options.onLongAway) mailbox.onLongAway = ms => options.onLongAway!(mailbox, ms)
       this.mailboxes.set(spec.id, mailbox)
       this.links.set(spec.id, mailbox.link)
@@ -303,10 +308,6 @@ export class PostOffice {
     this.server = new LinkServer(this.links, token => senders.who(token, 'agent')?.name ?? null, log, (agent, up) => this.mailboxes.get(agent)?.linkChanged(up))
   }
 
-  /** A deploy was ordered or released: every mailbox tells its agent. */
-  ordersChanged(): void {
-    for (const mailbox of this.mailboxes.values()) mailbox.tellOrders()
-  }
 
   /** For programs (GET /agents, with a program token): each agent and what its session is doing. */
   agents(request: Request): Response {

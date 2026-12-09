@@ -423,9 +423,9 @@ describe('outcomes', () => {
     expect(a.store.open()).toHaveLength(0)
   })
 
-  test('parked for a deploy, messages wait with 💤, and the session after the restart gets them', async () => {
+  test('parked while its pod stops, messages wait with 💤, and the session after the restart gets them', async () => {
     let parked = false
-    const w = world(['agentA'], undefined, { hold: () => (parked ? 'Parked for a deploy: back soon' : null) })
+    const w = world(['agentA'], undefined, { hold: () => (parked ? 'Restarting: back soon' : null) })
     await w.start()
     let a = w.agents.agentA!
     parked = true
@@ -435,7 +435,7 @@ describe('outcomes', () => {
     await w.tick()
     expect(a.got).toHaveLength(0)
     expect(w.server.reactionsOf('agentA', asked.id)).toEqual(['💤'])
-    expect(w.server.presences.get('agentA')?.text).toBe('Parked for a deploy: back soon')
+    expect(w.server.presences.get('agentA')?.text).toBe('Restarting: back soon')
     await a.transport.stop()
     parked = false
 
@@ -570,11 +570,11 @@ describe('restarts', () => {
   test('what the router said about a message waits with it through a restart, and it can still be passed on', async () => {
     const selector: Selector = async () => ({ wake: ['agentA'], reading: 'asks who can look at the build' })
     let parked = false
-    const hold = (id: string) => (parked && id === 'agentA' ? 'Parked for a deploy: back soon' : null)
+    const hold = (id: string) => (parked && id === 'agentA' ? 'Restarting: back soon' : null)
     const w = world(['agentA', 'agentB'], selector, { hold, features: {}, passer: () => async () => ({ next: 'Bo', reasons: [] }) })
     await w.start()
     let a = w.agents.agentA!
-    // parked, as for a deploy: the router still says whom a message is for, but nothing is handed over
+    // parked, as while its pod stops: the router still says whom a message is for, but nothing is handed over
     parked = true
     const asked = w.server.post(ADMIN, GENERAL, 'can someone look at the build?')
     await w.settle()
@@ -1191,28 +1191,6 @@ describe('the manager', () => {
     await new Promise(r => setTimeout(r, 4200))
     expect(started).toEqual([['Ada', true]])
     expect(await manager.report({ agent: 'nobody', event: 'failed', error: 'invalid_request' })).toEqual({ action: 'unknown agent' })
-  })
-
-  test('a deploy: the agents named get the order with who else is parking, report ready, and are released', () => {
-    const agents: ManagedAgent[] = [agent, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }]
-    const manager = createManager({ port: 0, model: 'test', agents }, runner([]))
-    const made = manager.prepare({ agents: ['agentA', 'bo', 'nobody'], reason: 'deploy 4d1a2b0', notes: '- tables' })
-    expect(made.agents).toEqual(['Ada', 'Bo'])
-    expect(made.unknown).toEqual(['nobody'])
-    expect(made.waiting).toEqual(['Ada', 'Bo'])
-    expect(manager.orders('agentA').prepare).toEqual({ id: made.id, reason: 'deploy 4d1a2b0', notes: '- tables', others: ['Bo'] })
-    expect(manager.orders('agentC').prepare).toBeNull()
-    expect(manager.ready({ agent: 'agentA', id: made.id, written: true })).toEqual({ action: 'noted' })
-    // ready: the order is not handed out again (a restarted agent would hand off twice)
-    expect(manager.orders('agentA').prepare).toBeNull()
-    expect(manager.prepareStatus(made.id)).toMatchObject({ ready: ['Ada'], waiting: ['Bo'], unwritten: [] })
-    manager.ready({ agent: 'agentB', id: made.id, written: false })
-    expect(manager.prepareStatus(made.id)).toMatchObject({ ready: ['Ada', 'Bo'], waiting: [], unwritten: ['Bo'] })
-    const before = manager.orders('agentA').releasedAt
-    expect(manager.release().released).toEqual(['Ada', 'Bo'])
-    expect(manager.orders('agentA').releasedAt).toBeGreaterThan(before)
-    expect(manager.prepareStatus(made.id)).toBeNull()
-    expect(manager.prepare({ agents: 'all' }).agents).toEqual(['Ada', 'Bo', 'Cy'])
   })
 
   test('fresh starts are capped per hour', () => {

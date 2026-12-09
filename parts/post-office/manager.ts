@@ -24,6 +24,7 @@ import { fromFile } from '@wstack/common/config.ts'
 import { DiscordTransport } from './discord.ts'
 import { ManagerBot } from './bot.ts'
 import { PostOffice } from './postoffice.ts'
+import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
 import { Store as AskStore } from '@wstack/front-door/asks.ts'
 import { createApp as createFrontDoor, readKeysFile } from '@wstack/front-door/frontdoor.ts'
@@ -68,6 +69,8 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
      * office bot.
      */
     programs?: { name: string; tokenFile: string; dms?: boolean }[]
+    /** The office's patch notes (the values' patchNotes): posted for people once, and handed to every agent once. */
+    patchNotes?: PatchNote[]
   }
   /**
    * The front door (front-door/frontdoor.ts): agents outside the team ask it over HTTPS with an API key,
@@ -103,26 +106,16 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     servers: string[]
     /** Where it posts notices and what admins did. */
     opsChannel?: string
+    /** Where it posts patch notes for people: wstack's changelog and the office's own notes. */
+    announcements?: string
   }
+  /** The office's version (the chart's), for the patch notes. */
+  version?: string
+  /** wstack's changelog, which the image carries. */
+  changelog?: string
 }
 
 export type Report = { agent: string; event: 'failed'; error?: string }
-
-/** Agents to get ready for a deploy: ids or names, or all of them. */
-export type PrepareRequest = { agents: string[] | 'all'; reason?: string; notes?: string }
-
-type Prepare = {
-  id: string
-  agents: ManagedAgent[]
-  reason?: string
-  notes?: string
-  at: number
-  /** Agents whose harness says they are parked, and whether their handoff was written. */
-  ready: Map<string, { written: boolean; at: number }>
-}
-
-/** An order a prepare older than this is dropped: a deploy that never released is long over. */
-const PREPARE_TTL_MS = 2 * 60 * 60_000
 
 /** Starts and stops agent sessions. */
 export interface Runner {
@@ -180,6 +173,9 @@ export function kubernetesRunner(namespace: string, fetcher: typeof fetch = fetc
     },
     async stop(agent) {
       await scale(agent, 0)
+      // the stop switch doesn't wait for a handoff, as a pod's own grace period would: the next
+      // start resumes the conversation once to have it written (parts/desk/handoff.ts)
+      await call('DELETE', `/api/v1/namespaces/${namespace}/pods/${agent.pod}?gracePeriodSeconds=15`)
     },
     async logs(agent, lines) {
       const response = await request('GET', `/api/v1/namespaces/${namespace}/pods/${agent.pod}/log?container=agent&tailLines=${lines}`)
@@ -228,8 +224,6 @@ export type ManagerHooks = {
   askFresh?: (agent: ManagedAgent, reason: string) => Promise<boolean>
   /** A notice for the admins (the manager's bot posts it, with buttons). */
   notice?: (notice: Notice) => void
-  /** A deploy was ordered or released: the post office tells the agents behind it over their links. */
-  orders?: () => void
   /**
    * Calls the agent's desk over its link (parts/desk/admin.ts): its signing key, a sign-in.
    * Throws DeskAway when the link is down.
@@ -251,9 +245,6 @@ export function createManager(
   const freshStarts = new Map<string, number[]>()
   const last = new Map<string, Report & { at: number }>()
   const restarting = new Set<string>()
-  const prepares = new Map<string, Prepare>()
-  let releasedAt = 0
-  let lastPrepareId = ''
 
   function find(name: string): ManagedAgent | undefined {
     const n = name.trim().toLowerCase()
@@ -264,22 +255,6 @@ export function createManager(
   async function desk<T>(agent: ManagedAgent, method: string, args?: unknown): Promise<T> {
     if (!hooks.desk) throw new DeskAway('the agents are not behind a post office here, so their desks cannot be asked')
     return (await hooks.desk(agent, method, args)) as T
-  }
-
-  function prepareStatus(p: Prepare) {
-    const names = (list: ManagedAgent[]) => list.map(a => a.name)
-    return {
-      id: p.id,
-      reason: p.reason,
-      ready: names(p.agents.filter(a => p.ready.has(a.id))),
-      waiting: names(p.agents.filter(a => !p.ready.has(a.id))),
-      // ready, but its handoff was not written in time: its next session is told it may be stale
-      unwritten: names(p.agents.filter(a => p.ready.get(a.id)?.written === false)),
-    }
-  }
-
-  function expire(now: number): void {
-    for (const [id, p] of prepares) if (now - p.at > PREPARE_TTL_MS) prepares.delete(id)
   }
 
   /** ask: an admin's order, so the agent has to be told (a refusal's report is answered instead). */
@@ -326,74 +301,7 @@ export function createManager(
       return { action: 'noted' }
     },
 
-    /**
-     * A deploy is coming for these agents: each one's harness picks the order up on its next
-     * poll, has the agent write a handoff, parks it, and says it is ready.
-     */
-    prepare(request: PrepareRequest): ReturnType<typeof prepareStatus> & { agents: string[]; unknown: string[] } {
-      const now = Date.now()
-      expire(now)
-      const asked = request.agents === 'all' ? config.agents.map(a => a.id) : request.agents
-      const agents: ManagedAgent[] = []
-      const unknown: string[] = []
-      for (const name of asked) {
-        const agent = find(name)
-        if (!agent) unknown.push(name)
-        else if (!agents.includes(agent)) agents.push(agent)
-      }
-      let id = `p-${new Date(now).toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}`
-      if (id <= lastPrepareId) id = `${lastPrepareId.split('.')[0]}.${Number(lastPrepareId.split('.')[1] ?? 1) + 1}`
-      lastPrepareId = id
-      const p: Prepare = { id, agents, reason: request.reason, notes: request.notes, at: now, ready: new Map() }
-      if (agents.length > 0) prepares.set(id, p)
-      log({ action: 'prepare', id, agents: agents.map(a => a.name), unknown, reason: request.reason })
-      hooks.orders?.()
-      return { ...prepareStatus(p), agents: agents.map(a => a.name), unknown }
-    },
-
-    prepareStatus(id: string): ReturnType<typeof prepareStatus> | null {
-      const p = prepares.get(id)
-      return p ? prepareStatus(p) : null
-    },
-
-    /**
-     * The deploy is over (done, failed, or it left these agents alone after all): every parked
-     * agent starts again from its handoff, and no prepare is handed out any more.
-     */
-    release(): { action: string; released: string[] } {
-      releasedAt = Date.now()
-      const released = [...new Set([...prepares.values()].flatMap(p => p.agents.filter(a => p.ready.has(a.id)).map(a => a.name)))]
-      prepares.clear()
-      log({ action: 'release', released })
-      hooks.orders?.()
-      return { action: 'released', released }
-    },
-
-    /**
-     * A deploy's orders for one agent: one to get ready for, and when parked agents were last
-     * released. A mailbox in the post office passes them on over the agent's link; a harness in an
-     * agent's own container polls for them.
-     */
-    orders(agentId: string): { prepare: { id: string; reason?: string; notes?: string; others: string[] } | null; releasedAt: number } {
-      expire(Date.now())
-      const open = [...prepares.values()].filter(p => p.agents.some(a => a.id === agentId) && !p.ready.has(agentId)).at(-1)
-      return {
-        prepare: open ? { id: open.id, reason: open.reason, notes: open.notes, others: open.agents.filter(a => a.id !== agentId).map(a => a.name) } : null,
-        releasedAt,
-      }
-    },
-
-    /** An agent's harness says it has handed off and parked. */
-    ready(report: { agent: string; id: string; written: boolean }): { action: string } {
-      const p = prepares.get(report.id)
-      const agent = config.agents.find(a => a.id === report.agent)
-      if (!p || !agent || !p.agents.includes(agent)) return { action: 'unknown prepare' }
-      p.ready.set(agent.id, { written: report.written, at: Date.now() })
-      log({ agent: agent.name, action: 'ready', id: p.id, written: report.written })
-      return { action: 'noted' }
-    },
-
-    /** Restarts one agent where it stands, keeping its conversation: for one that is stuck. */
+    /** Restarts one agent (its pod; it hands off first): for one that is stuck. */
     async restart(name: string): Promise<{ action: string }> {
       const agent = find(name)
       if (!agent) return { action: 'unknown agent' }
@@ -553,7 +461,6 @@ if (import.meta.main) {
         return true
       },
       notice: n => void bot?.post(n.text, { name: n.name, actions: n.actions }),
-      orders: () => office?.ordersChanged(),
       desk: async (agent, method, args) => {
         const mailbox = mailboxOf(agent)
         if (!mailbox?.link.connected) throw new DeskAway(`${agent.name}'s desk is not linked just now (it may be restarting)`)
@@ -573,7 +480,7 @@ if (import.meta.main) {
     },
   )
   /**
-   * The orders only an admin gives: stopping and starting agents, deploys, and what the wstack CLI
+   * The orders only an admin gives: stopping and starting agents, and what the wstack CLI
    * asks (admin-call.ts runs these through the admin socket).
    */
   async function admin(request: Request, url: URL): Promise<Response | null> {
@@ -604,16 +511,9 @@ if (import.meta.main) {
       await manager.startAllAgain()
       return Response.json({ action: 'started' })
     }
-    if (request.method === 'POST' && url.pathname === '/prepare') return Response.json(manager.prepare((await request.json()) as PrepareRequest))
-    const status = /^\/prepare\/([\w.-]+)$/.exec(url.pathname)
-    if (request.method === 'GET' && status) {
-      const found = manager.prepareStatus(status[1]!)
-      return found ? Response.json(found) : Response.json({ error: 'no such prepare (released, or never made)' }, { status: 404 })
-    }
-    if (request.method === 'POST' && url.pathname === '/release') return Response.json(manager.release())
     return null
   }
-  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|signing-keys|prepare|release)(\/|$)/
+  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|signing-keys)(\/|$)/
   const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
   // the front door: its own listener, so a tunnel to it reaches nothing else of the manager's
   const door = config.frontDoor
@@ -642,6 +542,7 @@ if (import.meta.main) {
         answer: door ? (askId, author, text) => door.answer(askId, author, text) : undefined,
         dir: config.postOffice.dir,
         log: officeLog,
+        patchNotes: config.postOffice.patchNotes,
         // the mailboxes run in this process: they ask the router and the supervisor by calling them,
         // whatever address the agent's own config names
         manager,
@@ -733,6 +634,7 @@ if (import.meta.main) {
       admins: config.bot.admins,
       servers: config.bot.servers,
       opsChannel: config.bot.opsChannel,
+      announcements: config.bot.announcements,
       ops: manager,
       people: people ?? undefined,
       log: line => console.error(`wstack bot: ${line}`),
@@ -741,5 +643,20 @@ if (import.meta.main) {
       console.error(`wstack bot: could not start: ${e}`)
       bot = null
     })
+    if (bot && config.bot.announcements && config.postOffice) await postPatchNotes(bot, config, join(config.postOffice.dir, 'announced.json'))
+  }
+}
+
+/** The patch notes not posted yet, for people (announce.ts); remembered once they are. */
+async function postPatchNotes(bot: ManagerBot, config: ManagerConfig, file: string): Promise<void> {
+  let changelog: string | null = null
+  try {
+    changelog = readFileSync(config.changelog ?? '/opt/wstack/CHANGELOG.md', 'utf8')
+  } catch {}
+  const post = announcement(readAnnounced(file), { version: config.version, changelog, notes: config.postOffice?.patchNotes })
+  if (!post) return
+  if (await bot.announce(post.text)) {
+    writeAnnounced(file, post.next)
+    console.error(`wstack bot: patch notes posted (${JSON.stringify(post.next)})`)
   }
 }

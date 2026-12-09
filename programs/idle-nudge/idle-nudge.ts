@@ -74,7 +74,7 @@ async function main(): Promise<void> {
     if (!r.ok) return log(`the post office answered ${r.status}`)
     for (const a of (await r.json()) as Agent[]) {
       if (only.length && !only.includes(a.id) && !only.includes(a.name)) continue
-      // a session that is not there (restarting, parked for a deploy, out of usage) is not idle
+      // a session that is not there (restarting, parked while its pod stops, out of usage) is not idle
       const busy = !a.linked || a.parked || a.session === 'working' || (a.limitedUntil ?? 0) > now
       const idle = idleOf(a)
       const s = step(states.get(a.id) ?? { lastBusy: now, lastNudge: 0, gapMin: idle }, busy, now, idle, maxGapMin)

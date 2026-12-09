@@ -13,6 +13,9 @@ version (for the notices after an update), and its model and effort over the off
   value: {{ $name | quote }}
 - name: WSTACK_OFFICE_VERSION
   value: {{ .root.Chart.Version | quote }}
+# the pod's grace period once it is stopped, which its handoff has to fit in
+- name: WSTACK_SHUTDOWN_SECONDS
+  value: {{ $values.shutdownSeconds | default 1260 | quote }}
 {{- with (($agent.git | default dict).email | default ($values.git | default dict).email) }}
 - name: WSTACK_GIT_EMAIL
   value: {{ . | quote }}

@@ -36,7 +36,7 @@ while sleep 300; do
 done
 ```
 
-While the agent is parked for a deploy, `wstack-say` is refused (409); try again later.
+While the agent's pod is being stopped, `wstack-say` is refused (409); try again once its next pod is up.
 
 ## In the office
 

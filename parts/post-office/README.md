@@ -52,11 +52,10 @@ Tools: `reply`, `mark`, `status`, `fetch_messages` (paged), `search_messages` (o
 record), `react`, `edit_message`, `download_attachment`, `create_thread`, `create_forum_post`,
 `open_dm`, and `paper_cut` when a paper-cuts forum is set.
 
-Deploys can wait for the agents: `bun prepare.ts --socket <admin socket> prepare (--all |
-AGENT...) --reason … --notes-file …` has each agent write a handoff and park, and returns once all
-are ready; `… release` lets parked agents go on. `… announce --notes-file … --webhook-file …` posts
-the deploy's patch notes for people through a Discord webhook. See
-[docs/running.md](../../docs/running.md#deploys).
+Patch notes (`announce.ts`): with `bot.announcements` set, the office bot posts there, once each,
+the changelog of every version the office moves to and the office's own `patchNotes`, and each
+mailbox hands its agent every note once, as a local message from `wstack`. See
+[docs/running.md](../../docs/running.md#patch-notes).
 
 Discord does not render markdown tables, so `reply` and `edit_message` convert them. A table
 that fits a phone (40 columns) becomes an aligned code block. A wider one is drawn as a PNG
@@ -76,7 +75,7 @@ what they did is logged in the ops channel:
 | Verb | What |
 | --- | --- |
 | `status` | Every agent: running or stopped, its link, its session, what it has open |
-| `restart agent` | Restart it where it stands, keeping its conversation |
+| `restart agent` | Restart it: it finishes its turn and hands off first |
 | `fresh agent [reason]` | Start it afresh, with a new conversation (it is told why) |
 | `stop agent\|all`, `start agent\|all` | The stop switch, and back |
 | `logs agent [lines]` | Its last lines of log (100 if not said), as a file |
@@ -215,6 +214,6 @@ check the transcript of the room against a golden file.
 | `discord.ts` | The Discord transport (discord.js) |
 | `bot.ts`, `people.ts` | The office bot, and programs asking people through it |
 | `senders.ts` | Link and program tokens, and who they name |
-| `prepare.ts`, `announce.ts`, `admin-call.ts` | Deploys, their patch notes, and one call to the admin socket |
+| `announce.ts`, `admin-call.ts` | Patch notes, and one call to the admin socket |
 | `../common/store.ts`, `../common/format.ts`, `../common/fake.ts` | The record (SQLite), what the agent reads, and the in-memory Discord for tests |
 | `../desk/host.ts`, `../desk/session-host.ts` | The Claude Code side, at the agent's desk |

@@ -26,9 +26,10 @@
  * session stops again before writing one (it may be what crashes), the next start is fresh, told
  * the latest note may be stale. A fresh start the manager asked for is never resumed.
  *
- * A deploy coming (prepare): the same request, with the deploy's words, and once the note is
- * written the agent parks instead of restarting, until the deploy restarts its container (or the
- * manager releases it). See DESIGN.md, "Deploys that wait for the agents".
+ * The pod shutting down (drain: Kubernetes sent SIGTERM, for an upgrade, a restart or a node
+ * going down): the same request, told why, and once the note is written the process ends instead
+ * of restarting, and the pod goes. Its grace period (the chart's shutdownSeconds) covers the turn
+ * running and the note. See docs/design.md, "Upgrades that wait for the agents".
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
@@ -42,28 +43,18 @@ export type HandoffOptions = {
   hardRatio?: number
   /** How long the agent gets to write it before the host restarts anyway. */
   writeTimeoutMs?: number
+  /**
+   * When the pod is shutting down: how long the turn running and the note get before the turn is
+   * stopped, then how long the note gets after that (each half of the pod's grace period, less a
+   * margin; at most writeTimeoutMs).
+   */
+  drainStepMs?: number
   /** Idle this long, with at least idleTokens of context: ask for it (50 min, 200k). */
   idleMs?: number
   idleTokens?: number
 }
 
-type Phase = 'running' | 'asked' | 'restarting' | 'parked'
-
-/** A deploy coming (from the manager): hand off, then park until the restart. */
-export type PrepareOrder = {
-  id: string
-  /** What is coming, in a few words ("deploy 4d1a2b0"). */
-  reason?: string
-  /** What the deploy changes, for the next session (patch notes). */
-  notes?: string
-  /** The names of the other agents parking for the same deploy. */
-  others?: string[]
-}
-
-/** "B", "B and C", "B, C and D". */
-function names(list: string[]): string {
-  return list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`
-}
+type Phase = 'running' | 'asked' | 'restarting' | 'stopping'
 
 export class Handoff {
   readonly dir: string
@@ -76,12 +67,13 @@ export class Handoff {
   private readonly soft: number
   private readonly hard: number
   private readonly writeTimeoutMs: number
+  private readonly drainStepMs: number
   private readonly idleMs: number
   private readonly idleTokens: number
   private tokens = 0
   private turnEndedAt: number | null = null
-  private order: PrepareOrder | null = null
-  private readonly notesFile: string
+  /** The pod is shutting down: once the note is written, stop instead of restarting. */
+  private draining = false
 
   constructor(
     options: HandoffOptions,
@@ -92,8 +84,8 @@ export class Handoff {
       interrupt(): Promise<void>
       /** End this process so that the container starts a fresh session. */
       restart(reason: string): void
-      /** End the session and wait for the deploy, telling the manager this agent is ready. */
-      park?(order: PrepareOrder, written: boolean): void
+      /** End the session and this process: the pod is going away. */
+      stop?(written: boolean): void
       log(line: string): void
       now?(): number
     },
@@ -101,10 +93,10 @@ export class Handoff {
     this.dir = join(options.stateDir, 'handoffs')
     this.plannedMarker = join(options.stateDir, 'handoff-planned')
     this.resumedMarker = join(options.stateDir, 'handoff-resumed')
-    this.notesFile = join(options.stateDir, 'deploy-notes.md')
     this.soft = options.softRatio ?? 0.8
     this.hard = options.hardRatio ?? 0.9
     this.writeTimeoutMs = options.writeTimeoutMs ?? 10 * 60_000
+    this.drainStepMs = Math.min(options.drainStepMs ?? this.writeTimeoutMs, this.writeTimeoutMs)
     this.idleMs = options.idleMs ?? 50 * 60_000
     this.idleTokens = options.idleTokens ?? 200_000
     mkdirSync(this.dir, { recursive: true })
@@ -165,58 +157,44 @@ export class Handoff {
     const notice = planned
       ? `This is a fresh session. Your previous one ended by writing a handoff for you: read ${file} first, and carry on from it.`
       : `This is a fresh session after a restart that did not come from a handoff (a deploy, a rebuild or a crash). Your latest handoff is ${file}, and your previous session went on after writing it, so it may be stale: read it first, and check what it does not cover before relying on it.`
-    return notice + this.takeNotes()
-  }
-
-  /** The patch notes of the deploy this agent parked for, once, for the session after it. */
-  private takeNotes(): string {
-    if (!existsSync(this.notesFile)) return ''
-    const notes = readFileSync(this.notesFile, 'utf8').trim()
-    rmSync(this.notesFile, { force: true })
-    return notes ? `\n\nWhat changed in the deploy you were restarted for:\n${notes}` : ''
+    return notice
   }
 
   /**
-   * A deploy is coming: write a handoff, then park until the restart. A handoff already asked
-   * for is asked again with the deploy's words, under a new id; a second order for the same
-   * deploy changes nothing.
+   * The pod is shutting down: write a handoff, then stop. The request waits behind the turn
+   * running, if any; a handoff already asked for is asked again, told why, under a new id. False
+   * when there is nothing to wait for (a restart is already under way), so the caller ends now.
    */
-  prepare(order: PrepareOrder): void {
-    if (this.phase === 'restarting' || this.phase === 'parked' || this.order?.id === order.id) return
-    this.order = order
-    if (order.notes?.trim()) writeFileSync(this.notesFile, order.notes.trim() + '\n')
-    else rmSync(this.notesFile, { force: true })
+  drain(): boolean {
+    if (this.phase === 'restarting' || this.phase === 'stopping') return false
+    if (this.draining) return true
+    this.draining = true
     if (this.timer) clearTimeout(this.timer)
-    this.actions.log(`handoff: deploy ${order.id} coming; asking for a handoff, then parking`)
-    const others = order.others ?? []
+    this.actions.log('handoff: the pod is shutting down; asking for a handoff, then stopping')
     this.ask(
-      `A deploy is coming${order.reason ? ` (${order.reason})` : ''}. Your container, or even the whole machine it runs on, may be restarted in a few minutes. Pause what you are doing and save your work: commit or stash what should survive, write down what is only in your head, and get it ready to be set up again once you are running`,
+      'Your pod is shutting down (wstack is being updated, you are being restarted, or the machine is going down), and this session ends in a few minutes. Save your work first: commit or push what should survive, write down what is only in your head, and get it ready to be picked up again once you are running',
       [
-        'Once you write your handoff, your session will end. From the moment you send it off, anything you do until you are restarted might not be saved.',
-        others.length > 0
-          ? `${names(others)} ${others.length === 1 ? 'is' : 'are'} being redeployed as well, and ${others.length === 1 ? 'is' : 'are'} going through the same process as you. Do not try to communicate with ${others.length === 1 ? 'it' : 'them'}: ${others.length === 1 ? 'it' : 'they'} won't be able to respond. If your work depends on ${others.length === 1 ? 'it' : 'them'}, you can catch up once you're redeployed.`
-          : '',
+        'Once you write your handoff, your session ends: anything you do after it might not be saved.',
         'Messages that come in meanwhile wait for you, and you get them after the restart.',
-      ]
-        .filter(Boolean)
-        .join('\n'),
+      ].join('\n'),
     )
-    // the deploy waits: no note by the first deadline, the turn is stopped and the agent is asked
-    // again; by the second, it parks anyway
+    // no note by the first deadline: the turn is stopped and the agent asked again; by the
+    // second, it stops anyway
     if (this.timer) clearTimeout(this.timer)
-    this.timer = setTimeout(() => void this.pressDeploy(), this.writeTimeoutMs)
+    this.timer = setTimeout(() => void this.press(), this.drainStepMs)
+    return true
   }
 
-  /** The first deadline for a deploy's handoff passed without a note: stop the turn and ask again. */
-  private async pressDeploy(): Promise<void> {
-    if (this.phase !== 'asked' || !this.order) return
+  /** The first deadline for a shutdown's handoff passed without a note: stop the turn and ask again. */
+  private async press(): Promise<void> {
+    if (this.phase !== 'asked' || !this.draining) return
     if (this.written()) return this.finish(true)
-    this.actions.log(`handoff: no note for deploy ${this.order.id} yet; interrupting and asking again`)
+    this.actions.log('handoff: no note yet for the shutdown; interrupting and asking again')
     await this.actions.interrupt()
     this.actions.send(
-      `Your turn was stopped: a deploy is waiting for your handoff, and you have not written it yet. Write it now to ${this.file(this.id!)}, as asked above, then end your turn. In ${Math.round(this.writeTimeoutMs / 60_000)} minutes your session ends whether it is written or not.`,
+      `Your turn was stopped: your pod is shutting down, and you have not written your handoff yet. Write it now to ${this.file(this.id!)}, as asked above, then end your turn. In ${Math.max(1, Math.round(this.drainStepMs / 60_000))} minutes your session ends whether it is written or not.`,
     )
-    this.timer = setTimeout(() => this.finish(this.written()), this.writeTimeoutMs)
+    this.timer = setTimeout(() => this.finish(this.written()), this.drainStepMs)
   }
 
   /** The context's size in tokens and the model's context window, after a step; busy: a turn is running. */
@@ -240,7 +218,7 @@ export class Handoff {
    * complete; with no request open, ask for one.
    */
   onCompacted(): void {
-    if (this.phase === 'restarting' || this.phase === 'parked') return
+    if (this.phase === 'restarting' || this.phase === 'stopping') return
     if (this.phase === 'asked' && this.written()) {
       this.actions.log(`handoff: compacted after ${this.id} was written; asking the agent to check it`)
       this.actions.send(
@@ -303,14 +281,14 @@ export class Handoff {
   }
 
   private finish(written: boolean): void {
-    if (this.phase === 'restarting' || this.phase === 'parked') return
+    if (this.phase === 'restarting' || this.phase === 'stopping') return
     if (this.timer) clearTimeout(this.timer)
     if (written) writeFileSync(this.plannedMarker, this.file(this.id!))
     rmSync(this.resumedMarker, { force: true })
-    if (this.order && this.actions.park) {
-      this.phase = 'parked'
-      this.actions.log(written ? `handoff: ${this.id} written; parked for deploy ${this.order.id}` : `handoff: ${this.id} not written in time; parked for deploy ${this.order.id} anyway`)
-      this.actions.park(this.order, written)
+    if (this.draining && this.actions.stop) {
+      this.phase = 'stopping'
+      this.actions.log(written ? `handoff: ${this.id} written; stopping for the shutdown` : `handoff: ${this.id} not written in time; stopping for the shutdown anyway`)
+      this.actions.stop(written)
       return
     }
     this.phase = 'restarting'

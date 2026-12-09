@@ -157,14 +157,26 @@ describe.skipIf(!helm)('the Helm chart', () => {
 
   test("the manager's bot: its own token, the team's admins and servers", () => {
     {
-      const docs = render({ ...team, bot: { enabled: true, opsChannel: '777' } })
+      const docs = render({ ...team, bot: { enabled: true, opsChannel: '777', announcements: '778' } })
       const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
-      expect(config.bot).toEqual({ tokenFile: '/secrets/bot/token', admins: ['1'], servers: ['900'], opsChannel: '777' })
+      expect(config.bot).toEqual({ tokenFile: '/secrets/bot/token', admins: ['1'], servers: ['900'], opsChannel: '777', announcements: '778' })
       const sources = find(docs, 'Deployment', 'manager').spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
       expect(sources[0].secret).toEqual({ name: 'manager-bot', items: [{ key: 'DISCORD_BOT_TOKEN', path: 'bot/token' }] })
       expect(sources.length).toBe(5)
     }
     expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).bot).toBeUndefined()
+  })
+
+  test('patch notes and shutdowns: the notes go to the post office, and an agent being stopped gets its grace period', () => {
+    const notes = [{ n: 6, text: 'Verity has the GPU now.' }]
+    const docs = render({ ...team, patchNotes: notes, shutdownSeconds: 900 })
+    const config = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(config.postOffice.patchNotes).toEqual(notes)
+    expect(config.version).toBeTruthy()
+    const pod = find(docs, 'StatefulSet', 'agent-ada').spec.template.spec
+    expect(pod.terminationGracePeriodSeconds).toBe(900)
+    expect(pod.containers[0].env).toContainEqual({ name: 'WSTACK_SHUTDOWN_SECONDS', value: '900' })
+    expect(find(render(team), 'StatefulSet', 'agent-ada').spec.template.spec.terminationGracePeriodSeconds).toBe(1260)
   })
 
   test('programs: each its own Deployment with its own token, reaching only the manager', () => {

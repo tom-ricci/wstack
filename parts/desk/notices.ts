@@ -4,7 +4,7 @@
  * when neither, the agent itself was restarted without asking for it (its pod deleted, a crash).
  *
  * The desk keeps what it saw last in its state dir (seen.json). A restart the desk chose itself (a
- * fresh start, a handoff, parking for a deploy) leaves the marker planned-exit, and says nothing:
+ * fresh start, a handoff, a handoff as its pod stops) leaves the marker planned-exit, and says nothing:
  * the agent is told about those elsewhere.
  */
 

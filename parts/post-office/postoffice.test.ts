@@ -2,11 +2,10 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import type { ManagerService, Orders } from './agent.ts'
+import type { ManagerService } from './agent.ts'
 import type { Config, Features } from '@wstack/common/config.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { linkedSide, type Side } from '@wstack/desk/linked.ts'
-import { createManager, selfRunner } from './manager.ts'
 import { PostOffice } from './postoffice.ts'
 import { Store } from '@wstack/common/store.ts'
 import type { Notification, SendOptions } from '@wstack/common/types.ts'
@@ -37,7 +36,7 @@ class FilesTransport extends FakeTransport {
   }
 }
 
-async function world(options: { awayAfterMs?: number; manager?: ManagerService; features?: Partial<Features> } = {}) {
+async function world(options: { awayAfterMs?: number; manager?: ManagerService; features?: Partial<Features>; patchNotes?: { n: number; text: string }[] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'po-'))
   const server = new FakeServer()
   server.addUser(ADMIN, 'Sam')
@@ -54,6 +53,7 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
       awayAfterMs: options.awayAfterMs ?? 200,
       programs: [{ name: 'idle-nudge', token: 'nudge-token-0123456789abcdef' }],
       manager: options.manager,
+      patchNotes: options.patchNotes,
     })
     const http = Bun.serve({
       port,
@@ -127,8 +127,6 @@ describe('the post office', () => {
       pass: async () => ({ next: null, reasons: [] }),
       report: async () => ({}),
       handovers: () => [],
-      orders: () => null,
-      ready: () => {},
     }
     const w = await world({ manager, features: {} })
     const { side } = w.agent()
@@ -209,40 +207,7 @@ describe('the post office', () => {
     expect(w.mailbox.core.isParked()).toBe(false)
   })
 
-  test("a deploy's orders reach the agent over its link, its ready goes back the same way, and so does the release", async () => {
-    let changed = () => {}
-    const manager = createManager({ port: 0, model: 'test', agents: [{ id: 'botA', name: 'Ada' }] }, selfRunner, () => {}, { orders: () => changed() })
-    const w = await world({ manager })
-    changed = () => w.office.ordersChanged()
-    const { side } = w.agent()
-    await side.start()
-    const heard: Orders[] = []
-    const ready = side.orders(o => void heard.push(o))!
-    // what stood when it signed in: nothing
-    await until(() => heard.length === 1)
-    expect(heard[0]).toEqual({ prepare: null, releasedAt: 0 })
-
-    const made = manager.prepare({ agents: 'all', reason: 'deploy abc1234', notes: '- a fix' })
-    await until(() => heard.length === 2)
-    expect(heard[1]!.prepare).toEqual({ id: made.id, reason: 'deploy abc1234', notes: '- a fix', others: [] })
-    expect(manager.prepareStatus(made.id)).toMatchObject({ ready: [], waiting: ['Ada'] })
-
-    // an agent that signs in again in the middle of it is told again
-    w.cut()
-    await until(() => heard.length === 3, 15_000)
-    expect(heard[2]!.prepare?.id).toBe(made.id)
-
-    await ready(made.id, true)
-    expect(manager.prepareStatus(made.id)).toMatchObject({ ready: ['Ada'], waiting: [], unwritten: [] })
-
-    const before = Date.now()
-    manager.release()
-    await until(() => heard.length === 4)
-    expect(heard[3]!.prepare).toBeNull()
-    expect(heard[3]!.releasedAt).toBeGreaterThanOrEqual(before)
-  })
-
-  // an agent parked for a deploy has ended its session and waits for its container to restart. It
+  // an agent whose pod is shutting down is ending its session, and the next pod takes over. It
   // says so each time it signs in, so neither a link that drops nor a post office that restarts
   // has the mailbox hand messages to a session that is not there
   const parkedAgent = async () => {
@@ -258,9 +223,9 @@ describe('the post office', () => {
   const stillParkedThenRestarted = async (w: Awaited<ReturnType<typeof world>>, side: Side, askedId: string) => {
     await Bun.sleep(1200) // more than a tick
     expect(w.got).toHaveLength(0)
-    expect(w.server.presences.get('botA')?.text).toBe('Parked for a deploy: back soon')
+    expect(w.server.presences.get('botA')?.text).toBe('Restarting: back soon')
     expect(w.server.reactionsOf('botA', askedId)).toEqual(['💤'])
-    // the restart the deploy was for: a new process, with a session
+    // the next pod: a new process, with a session
     await side.stop()
     w.setParked(false)
     await w.agent().side.start()
@@ -269,7 +234,7 @@ describe('the post office', () => {
     expect(w.mailbox.core.isParked()).toBe(false)
   }
 
-  test('a mailbox parked for a deploy is still parked after its link drops and comes back', async () => {
+  test('a mailbox parked for a shutdown is still parked after its link drops and comes back', async () => {
     const { w, side } = await parkedAgent()
     const asked = w.server.post(ADMIN, GENERAL, '<@botA> are you there?')
     w.cut()
@@ -284,6 +249,18 @@ describe('the post office', () => {
     const asked = w.server.post(ADMIN, GENERAL, '<@botA> are you there?')
     await until(() => w.mailbox.link.connected)
     await stillParkedThenRestarted(w, side, asked.id)
+  })
+
+  test("the office's patch notes are handed to the agent once, even across a post office that restarts", async () => {
+    const w = await world({ patchNotes: [{ n: 6, text: 'Verity has the GPU now.' }, { n: 5, text: 'The office moved to wstack.' }] })
+    const { side } = w.agent()
+    await side.start()
+    await until(() => w.said.length === 1)
+    expect(w.said[0]).toEqual(['wstack', 'What changed in the office since you were last told:\n- The office moved to wstack.\n- Verity has the GPU now.'])
+    await w.reopen()
+    await until(() => w.mailbox.link.connected)
+    await Bun.sleep(300)
+    expect(w.said).toHaveLength(1)
   })
 
   test('a delivery sent again after a reconnect is handed to the session only once', async () => {

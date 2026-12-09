@@ -22,7 +22,7 @@ function setup(timeout = 60_000, dir = mkdtempSync(join(tmpdir(), 'handoff-'))) 
       },
       interrupt: async () => void events.push('interrupt'),
       restart: reason => void events.push(`restart ${reason.replace(/h-[\d-]+/, 'ID')}`),
-      park: (order, written) => void events.push(`park ${order.id} ${written ? 'written' : 'unwritten'}`),
+      stop: written => void events.push(`stop ${written ? 'written' : 'unwritten'}`),
       log: () => {},
       now: () => now,
     },
@@ -151,63 +151,65 @@ describe('handoffs, with compaction as the safety net', () => {
   })
 })
 
-describe('handoffs for a deploy', () => {
-  const order = { id: 'p-1', reason: 'deploy 4d1a2b0', notes: '- tables go out as images', others: ['Agent C', 'Agent D'] }
-
-  test('the agent is told what is coming and who else is parking; once the note is written it parks, and does not restart', () => {
+describe('handoffs when the pod shuts down', () => {
+  test('the agent is told its pod is shutting down; once the note is written it stops, and does not restart', () => {
     const { h, events, sent, write } = setup()
-    h.prepare(order)
-    expect(events).toEqual(['send A deploy is coming (deploy 4d1a2b0)'])
-    expect(sent[0]).toContain('Your container, or even the whole machine it runs on, may be restarted')
-    expect(sent[0]).toContain('Once you write your handoff, your session will end.')
-    expect(sent[0]).toContain('Agent C and Agent D are being redeployed as well, and are going through the same process as you. Do not try to communicate with them')
-    h.prepare(order) // the same order again, from the next poll: nothing new
+    expect(h.drain()).toBe(true)
+    expect(events).toEqual(['send Your pod is shutting down (wstack is being updated, you are being restarted, or the machine is going down), and this session ends in a few minutes'])
+    expect(sent[0]).toContain('Once you write your handoff, your session ends')
+    expect(sent[0]).toContain('Messages that come in meanwhile wait for you')
+    expect(h.drain()).toBe(true) // a second signal: nothing new
     expect(events).toHaveLength(1)
     write()
     h.onTurnEnd()
-    expect(events).toEqual(['send A deploy is coming (deploy 4d1a2b0)', 'park p-1 written'])
+    expect(events.at(-1)).toBe('stop written')
     h.onCompacted()
     h.checkIdle(false)
     expect(events).toHaveLength(2)
   })
 
-  test('the session after the deploy starts from the note as a current one, with the patch notes, once', () => {
+  test('the session in the next pod starts from the note as a current one', () => {
     const first = setup()
-    first.h.prepare(order)
+    first.h.drain()
     first.write()
     first.h.onTurnEnd()
     const next = setup(60_000, first.dir)
     expect(next.h.shouldResume(true, false)).toBe(false)
-    const notice = next.h.startNotice()!
-    expect(notice).toContain('Your previous one ended by writing a handoff for you')
-    expect(notice).toContain('What changed in the deploy you were restarted for:\n- tables go out as images')
-    expect(setup(60_000, first.dir).h.startNotice()).not.toContain('What changed')
+    expect(next.h.startNotice()).toContain('Your previous one ended by writing a handoff for you')
   })
 
-  test('a handoff already asked for is asked again with the deploy\'s words; no note by the first deadline: the turn is stopped and it is asked again; by the second, it parks anyway', () => {
+  test('a handoff already asked for is asked again, told why; no note by the first deadline: the turn is stopped and it is asked again; by the second, it stops anyway', () => {
     const { h, events } = setup(50)
     h.onCompacted() // asks for an ordinary handoff
-    h.prepare({ id: 'p-2', others: [] })
-    expect(events.map(e => e.split(' (')[0])).toEqual(['send Your conversation was just compacted', 'send A deploy is coming'])
+    h.drain()
+    expect(events.map(e => e.split(' (')[0])).toEqual(['send Your conversation was just compacted', 'send Your pod is shutting down'])
     return new Promise<void>(resolve =>
       setTimeout(() => {
-        expect(events.slice(2)).toEqual(['interrupt', 'send Your turn was stopped: a deploy is waiting for your handoff, and you have not written it yet', 'park p-2 unwritten'])
+        expect(events.slice(2)).toEqual(['interrupt', 'send Your turn was stopped: your pod is shutting down, and you have not written your handoff yet', 'stop unwritten'])
         resolve()
       }, 200),
     )
   })
 
-  test('written after the turn was stopped: it parks with the note at the turn end', () => {
+  test('written after the turn was stopped: it stops with the note at the turn end', () => {
     const { h, events, write } = setup(50)
-    h.prepare({ id: 'p-3', others: [] })
+    h.drain()
     return new Promise<void>(resolve =>
       setTimeout(() => {
-        expect(events.at(-1)).toBe('send Your turn was stopped: a deploy is waiting for your handoff, and you have not written it yet')
+        expect(events.at(-1)).toBe('send Your turn was stopped: your pod is shutting down, and you have not written your handoff yet')
         write()
         h.onTurnEnd()
-        expect(events.at(-1)).toBe('park p-3 written')
+        expect(events.at(-1)).toBe('stop written')
         resolve()
       }, 75),
     )
+  })
+
+  test('a restart already under way: nothing to wait for', () => {
+    const { h, write } = setup()
+    h.onCompacted()
+    write()
+    h.onTurnEnd() // restarting
+    expect(h.drain()).toBe(false)
   })
 })

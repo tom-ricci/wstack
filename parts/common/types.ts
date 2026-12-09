@@ -176,7 +176,7 @@ export type SessionState = {
   alive?: number
   /** Out of usage until then; 0 when it is not. */
   limitedUntil?: number
-  /** Parked for a deploy: the session has ended, and a new one starts after the restart. */
+  /** Parked: the pod is being stopped, and the session in the next one gets what waits. */
   parked: boolean
 }
 

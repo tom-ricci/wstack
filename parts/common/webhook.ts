@@ -1,6 +1,6 @@
 /**
- * Posting through a Discord webhook, for the two things that do: a deploy's patch notes
- * (announce.ts) and the front door's asks (sb/webhook.ts). A webhook's URL is a secret (it posts
+ * Posting through a Discord webhook, for the front door's asks (front-door/webhook.ts). A
+ * webhook's URL is a secret (it posts
  * as the webhook), so error text never carries it.
  */
 

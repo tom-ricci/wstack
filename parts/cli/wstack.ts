@@ -16,7 +16,7 @@ for admins, through your kubeconfig (kubectl on PATH):
   wstack status                              every agent: its pod, its link, its session, what it has open
   wstack logs <id> [-f] [--lines <n>]        an agent's log (100 lines if not said)
   wstack say <id> "<text>" [--from <name>]   a message to an agent's session (a local one, from "admin")
-  wstack restart <id>                        restart it where it stands, keeping its conversation
+  wstack restart <id>                        restart it: it finishes its turn and hands off first
   wstack fresh <id> [--reason <why>]         start it afresh, with a new conversation
   wstack stop <id>|all, wstack start <id>|all
   wstack login <id> [--console]              sign its Claude Code in: a link, then the code its page shows
