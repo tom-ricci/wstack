@@ -88,9 +88,11 @@ let
     home = "/home/claude";
   };
 
-  # git that won't rewrite or delete a default branch (parts/desk/git/git.sh)
+  # git that won't rewrite or delete a default branch, and keeps a commit's message the agent's
+  # own, without Claude Code's attribution (parts/desk/git)
   hooks = runCommand "wstack-git-hooks" { } ''
     install -D -m 0755 ${../parts/desk/git/pre-push.sh} $out/pre-push
+    install -D -m 0755 ${../parts/desk/git/prepare-commit-msg.sh} $out/prepare-commit-msg
     patchShebangs $out
   '';
   guardedGit = symlinkJoin {

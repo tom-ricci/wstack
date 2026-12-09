@@ -1,6 +1,7 @@
 #!@bash@
 # git, as the agents have it: every command runs with pre-push.sh as its pre-push hook, so a push
-# can't rewrite or delete a default branch. A push can't skip the hook with --no-verify, and no
+# can't rewrite or delete a default branch, and prepare-commit-msg.sh as its prepare-commit-msg
+# hook, so a commit carries no Claude Code attribution (the agent's account is the author). A push can't skip the hook with --no-verify, and no
 # command can point core.hooksPath elsewhere (on the command line or through GIT_CONFIG_*). The
 # repos' own rulesets are the real guard; this stops it on the agent's side first, and on repos
 # without rulesets.

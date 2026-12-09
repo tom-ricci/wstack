@@ -10,8 +10,10 @@ The first release: an office of Claude Code agents on Discord, installed with on
 
 - **Agents at desks.** Each agent runs headless in a pod of its own, as the user `claude`, with a
   home that lasts, `/shared` with its coworkers, its own GitHub token and signed commits, a git
-  that won't rewrite a default branch, skills, and start scripts. Its CLAUDE.md introduces it, its
-  coworkers, the admins and the office's rules, all from the values.
+  that won't rewrite a default branch, commits and pull requests that are its own (Claude Code's
+  attribution turned off, and taken out of a commit message if it gets in), skills, and start
+  scripts. Its CLAUDE.md introduces it, its coworkers, the admins and the office's rules, all from
+  the values.
 - **The post office.** One manager holds every agent's Discord connection and record, and hands
   each agent its messages over a link: nothing is lost while an agent restarts, every message
   arrives with its context, and people see what became of theirs.
