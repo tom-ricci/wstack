@@ -42,6 +42,8 @@ describe.skipIf(!gitBin || !bash)('the guarded git', () => {
     mkdirSync(hooks)
     copyFileSync(join(import.meta.dir, 'pre-push.sh'), join(hooks, 'pre-push'))
     chmodSync(join(hooks, 'pre-push'), 0o755)
+    copyFileSync(join(import.meta.dir, 'prepare-commit-msg.sh'), join(hooks, 'prepare-commit-msg'))
+    chmodSync(join(hooks, 'prepare-commit-msg'), 0o755)
     mkdirSync(join(dir, 'bin'))
     git = join(dir, 'bin', 'git')
     const script = readFileSync(join(import.meta.dir, 'git.sh'), 'utf8').replaceAll('@bash@', bash!).replaceAll('@git@', gitBin!).replaceAll('@hooks@', hooks)
@@ -119,5 +121,27 @@ describe.skipIf(!gitBin || !bash)('the guarded git', () => {
     const r = run(['push', '-q', 'origin', 'main'])
     expect(r.ok).toBe(false)
     expect(r.err).toContain('own hook ran')
+  })
+
+  test("a commit keeps the agent's message, without Claude Code's attribution, even with --no-verify", () => {
+    const message = [
+      'Fix the router port',
+      '',
+      'It listens on 8766. Co-Authored-By: lines for people stay.',
+      '',
+      'Co-Authored-By: Sam <sam@example.com>',
+      'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+      'Claude-Session: https://claude.ai/code/session_0123',
+      '',
+      '🤖 Generated with [Claude Code](https://claude.com/claude-code)',
+      '',
+    ].join('\n')
+    for (const extra of [[], ['--no-verify']]) {
+      writeFileSync(join(dir, 'work', 'file'), `${Math.random()}`)
+      expect(run(['add', 'file']).ok).toBe(true)
+      expect(run(['commit', '-q', ...extra, '-m', message]).ok).toBe(true)
+      const got = Bun.spawnSync([git, 'log', '-1', '--format=%B'], { cwd: join(dir, 'work'), env: env() }).stdout.toString().trimEnd()
+      expect(got).toBe('Fix the router port\n\nIt listens on 8766. Co-Authored-By: lines for people stay.\n\nCo-Authored-By: Sam <sam@example.com>')
+    }
   })
 })

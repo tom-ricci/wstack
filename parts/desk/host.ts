@@ -228,9 +228,17 @@ session = query({
     // CLAUDE_CODE_ARTIFACT is set, and AskUserQuestion, plan mode and SendToProject unless the host
     // takes permission prompts; so it does (canUseTool), in every mode
     env: { ...process.env, CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? '1' },
-    // with handoffs, an idle agent hands off (handoff.ts checkIdle) instead of Claude Code
-    // compacting it while idle
-    ...(handoff ? { settings: { idleCompaction: false } } : {}),
+    settings: {
+      // a commit or a pull request is the agent's, under its own name and account: no
+      // Co-Authored-By, no "Generated with Claude Code", no Claude-Session link. (The guarded git
+      // takes out of a commit what gets through anyway: parts/desk/git/prepare-commit-msg.sh.)
+      attribution: { commit: '', pr: '', sessionUrl: false },
+      // the same, for a Claude Code from before the attribution setting
+      includeCoAuthoredBy: false,
+      // with handoffs, an idle agent hands off (handoff.ts checkIdle) instead of Claude Code
+      // compacting it while idle
+      ...(handoff ? { idleCompaction: false } : {}),
+    },
     canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal),
     // with WSTACK_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
     // Otherwise nothing asks, and only what needs a person reaches canUseTool: plan approval goes
