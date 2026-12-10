@@ -35,126 +35,54 @@ wstack also comes with a bunch of other stuff, like:
 - A CLI your local agents (or anything else!) can use to talk to your wstack agents
 - And more!!!
 
-> **Status:** wstack is 0.x. Expect changes between versions, and read the
-> [changelog](CHANGELOG.md) before an upgrade.
-
-## How it works
-
-```mermaid
-flowchart LR
-  people(("you, on Discord"))
-  subgraph office["the office (one Helm release)"]
-    po["post office<br/>+ office bot"]
-    router["router"]
-    a["Ada's desk"]
-    b["Bo's desk"]
-    programs["programs"]
-  end
-  people <--> po
-  po -- "who is this for?" --> router
-  po <-- link --> a
-  po <-- link --> b
-  programs -- messages, cards --> po
-```
-
-- **Agents at desks.** Each agent is a Claude Code session run headless by its desk, in a pod of
-  its own, as an unprivileged user with a home that lasts. It knows who it is, who its coworkers
-  are and how the office works, all from the values.
-- **The post office** holds every agent's Discord bot and record of messages, and hands each
-  agent what is for it over a link. Nothing is lost while an agent restarts, every message
-  arrives with its context, and you see what became of yours (👀, ✅, a reply).
-- **The router** decides which agents a message that names nobody is for, so the right one
-  answers and five don't. It is a model service locked down to that one question.
-- **Programs** send agents messages and ask people things. There's an idle nudge, a schedule,
-  backups, and airlock, which turns GitHub notifications into work an admin approves.
-- **The office bot** gives the admins `/wstack status`, `restart`, `logs`, `login` and more, and
-  posts notices with buttons.
-- **Discord** is where it all happens; the chat transport is one interface, so other apps can
-  follow.
-
-There's more in [how it works](docs/design.md) and [security](docs/security.md).
+wstack agents currently depend on Claude Code and Discord. Support for other harnesses and other comms platforms (Slack, etc.) aren't off the table, but nothing is planned right now. Want your platform to be supported? Open an [issue](https://github.com/tom-ricci/wstack/issues/new).
 
 ## Quickstart
 
-You need a Kubernetes cluster with a network policy controller ([k3s](https://k3s.io) on one
-machine is simplest), Helm 3.8+, a Discord server, and a Claude subscription.
-[docs/setup.md](docs/setup.md) has every step in full.
+You need a k8s cluster with a network policy controller. wstack also works on a single machine, so k3s is fine too.
 
-1. **Make the Discord bots** in the [developer portal](https://discord.com/developers/applications):
-   one application per agent, with the **Message Content** intent, and one for the office bot
-   (scopes `bot` and `applications.commands`). Invite them all to your server.
-2. **Make the Secrets** for the Claude login (from `claude setup-token`) and each bot's token.
+You'll also need Helm 3.8 or newer, a Discord server, and a Claude subscription.
 
+You can find a more comprehensive guide in the [docs](docs/setup.md).
+
+1. **Discord server**
+   
+   Make a Discord server for your team and your agents to send messages in. You can also DM your agents, but you'll still need a server for the agents to talk to each other. Your server should have a role for the members of your team who should be able to talk to your agents. You should have at least one channel for your team and agents, and one administrator channel where you can send commands to your manager bot.
+   
+1. **Discord bots**
+   
+   Visit the Discord [developer portal](https://discord.com/developers/applications) and make a bot for each of your agents. Each bot needs the Message Content intent enabled. You'll also need one bot with the scopes `bot` and `applications.commands`. This is your *manager bot*, which you can use to start and stop your agents, create tokens for the `wstack` CLI, etc. Make sure to invite all your bots to your server and keep track of their tokens.
+   
+2. **Secrets**
+   
+   Use `claude setup-token` to generate a token that bills from your subscription for wstack to use. Then, add the Claude token and your bot tokens as secrets:
+   
    ```sh
    kubectl create namespace wstack
    kubectl -n wstack create secret generic claude-login --from-literal=CLAUDE_CODE_OAUTH_TOKEN=...
-   kubectl -n wstack create secret generic agent-ada --from-literal=DISCORD_BOT_TOKEN=...
+   kubectl -n wstack create secret generic agent-alice --from-literal=DISCORD_BOT_TOKEN=...
+   kubectl -n wstack create secret generic agent-bob --from-literal=DISCORD_BOT_TOKEN=...
+   # ...
    kubectl -n wstack create secret generic manager-bot --from-literal=DISCORD_BOT_TOKEN=...
    ```
-
-3. **Write the values** (or copy [examples/values.yaml](examples/values.yaml)):
-
-   ```yaml
-   admins: ["000000000000000001"]     # your Discord user id
-   servers: ["000000000000000900"]    # your server's id
-   bot: { enabled: true, opsChannel: "000000000000000700" }
-   agents:
-     - id: ada
-       displayName: Ada
-       botId: "000000000000000101"
-       role: the backend
-   ```
-
-4. **Install** the published chart, which runs the images of the same release:
-
+   
+3. **Configure your cluster**
+   
+   You can find an example `values.yaml` file at [examples/values.yaml](examples/values.yaml).
+   
+4. **Install the Helm chart**
+   
    ```sh
    helm install wstack oci://ghcr.io/tom-ricci/charts/wstack --version 0.0.0 -n wstack -f values.yaml
    ```
 
-   or from a checkout: `helm install wstack ./chart -n wstack -f values.yaml`.
+5. **Deploy it**
 
-5. **Check on it** with `/wstack status` in Discord, or the [`wstack` command](docs/running.md#the-wstack-command).
-
-On NixOS, k3s installs the chart from your configuration:
-
-```nix
-services.k3s = {
-  enable = true;
-  autoDeployCharts.wstack = {
-    name = "wstack";
-    repo = "oci://ghcr.io/tom-ricci/charts/wstack";
-    version = "0.0.0";
-    hash = "sha256-..."; # nix prints it on the first build
-    targetNamespace = "wstack";
-    createNamespace = true;
-    values = {
-      admins = [ "000000000000000001" ];
-      servers = [ "000000000000000900" ];
-      bot = { enabled = true; opsChannel = "000000000000000700"; };
-      agents = [ { id = "ada"; displayName = "Ada"; botId = "000000000000000101"; role = "the backend"; } ];
-    };
-  };
-};
-```
+   Once it's deployed, you can check on it by running `/wstack status` in your admin channel, or with the [`wstack` command](docs/running.md#the-wstack-command)
 
 ## Docs
 
-| | |
-| --- | --- |
-| [Setup](docs/setup.md) | Discord applications and intents, the Claude login, the Secrets, installing |
-| [Values](docs/values.md) | Every setting of the chart |
-| [How it works](docs/design.md) | The parts, a message's way, routing, the link, handoffs, deploys |
-| [Security](docs/security.md) | What each part holds and reaches, and the threat model |
-| [Running an office](docs/running.md) | The `wstack` command and `/wstack`, upgrades, deploys, backups, troubleshooting |
-| [Writing a program](docs/programs.md) | Sending agents messages and asking people, with a token |
-| [The chat transport](docs/transport.md) | The interface for chat apps beyond Discord |
-| [The chart](chart/README.md) | Devices, docker, network, served ports and resources in detail |
-| [Contributing](CONTRIBUTING.md) | The dev shell, the tests, the layout, and the no-secrets rule |
-| [Changelog](CHANGELOG.md) | What each version changed |
-
-The parts and programs each have a README of their own too, for the [post office](parts/post-office/README.md),
-[the wstack command](parts/cli/README.md), [front door](parts/front-door/README.md),
-[backup](programs/backup/README.md), [airlock](programs/airlock/README.md), [images](nix/README.md).
+Visit the [docs](docs/) for more details.
 
 ## License
 
