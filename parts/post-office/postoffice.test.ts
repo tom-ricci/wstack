@@ -352,7 +352,7 @@ describe('the post office', () => {
     expect((await say('nudge-token-0123456789abcdef', { agent: 'nobody', text: 'hi' })).status).toBe(404)
     expect((await say('nudge-token-0123456789abcdef', { agent: 'ada', text: ' ' })).status).toBe(400)
     // the agent is not there yet: kept, and handed over when it signs in
-    const r = await say('nudge-token-0123456789abcdef', { agent: 'ada', text: 'you have been idle for 30 min', from: 'Thomas' })
+    const r = await say('nudge-token-0123456789abcdef', { agent: 'ada', text: 'you have been idle for 30 min', from: 'Sam' })
     expect(await r.json()).toEqual({ seq: 1, delivered: false })
     const { side } = w.agent()
     await side.start()

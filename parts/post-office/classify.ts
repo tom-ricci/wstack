@@ -48,7 +48,7 @@ export class Classifier {
     if (this.config.admins.includes(authorId)) return 'admin'
     if (this.isMember(authorId)) return 'member'
     // a webhook in a channel listened in was made there by someone who runs the server: what it
-    // posts counts as a member's message (Thomas: "a message is a message"), and can wake an agent
+    // posts counts as a member's message, and can wake an agent
     if (webhook) return 'member'
     return 'stranger'
   }

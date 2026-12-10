@@ -1,6 +1,6 @@
 /**
- * How much of the Claude plan is used, on every message an agent gets (Thomas: "so you know how
- * much usage you have, and so you can plan for running out of it"). The numbers are /usage's: the
+ * How much of the Claude plan is used, on every message an agent gets, so it knows how much it
+ * has left and can plan for running out. The numbers are /usage's: the
  * five-hour and weekly windows, each with how much is used and when it resets. The whole team
  * shares one plan, so each agent sees the same numbers.
  *
