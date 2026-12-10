@@ -197,7 +197,7 @@ Type: object.
 
 ## bot
 
-the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. opsChannel: where notices, what admins did, and programs' cards that name no one go. announcements: where patch notes for people go, once each: the changelog of each version the office moves to, and the office's own patchNotes (below)
+the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. /wstack is registered in servers and in the servers of opsChannel and announcements. opsChannel: where notices, what admins did, and programs' cards that name no one go. announcements: where patch notes for people go, once each: the changelog of each version the office moves to, and the office's own patchNotes (below)
 
 Type: object.
 

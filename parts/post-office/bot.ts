@@ -279,7 +279,10 @@ export function cardMessage(card: Card) {
 
 export type BotOptions = BotDeps & {
   token: string
-  /** The servers to register the command in (it shows at once there; a global one takes an hour). */
+  /**
+   * The servers to register the command in (it shows at once there; a global one takes an hour).
+   * The servers of the ops and announcements channels get it too (commandServers).
+   */
   servers: string[]
   /** Where notices and the log of what admins did go. */
   opsChannel?: string
@@ -288,6 +291,30 @@ export type BotOptions = BotDeps & {
   /** Programs asking people (people.ts): their cards and the admins' DMs go through this bot. */
   people?: People
   log?: (line: string) => void
+}
+
+/**
+ * Where /wstack is registered: the servers named, and the server of each channel the bot posts in
+ * (the ops channel, the announcements), so an office that listens by channel, naming no servers,
+ * still has the command where its admins are. A channel that can't be fetched is skipped.
+ */
+export async function commandServers(
+  servers: string[],
+  channels: (string | undefined)[],
+  serverOf: (channel: string) => Promise<string | null>,
+  log: (line: string) => void = () => {},
+): Promise<string[]> {
+  const out = new Set(servers)
+  for (const channel of channels) {
+    if (!channel) continue
+    try {
+      const server = await serverOf(channel)
+      if (server) out.add(server)
+    } catch (e) {
+      log(`could not find the server of channel ${channel}: ${e}`)
+    }
+  }
+  return [...out]
 }
 
 export class ManagerBot implements OfficeChat {
@@ -311,7 +338,11 @@ export class ManagerBot implements OfficeChat {
     await ready
     this.ready = true
     const defs = commands(this.options.ops.agents())
-    for (const server of this.options.servers) {
+    const servers = await commandServers(this.options.servers, [this.options.opsChannel, this.options.announcements], async id => {
+      const channel = await this.client.channels.fetch(id)
+      return channel && !channel.isDMBased() ? channel.guildId : null
+    }, line => this.log(line))
+    for (const server of servers) {
       try {
         const guild = await this.client.guilds.fetch(server)
         // set replaces the whole list: the old /status, /restart... go
@@ -321,7 +352,7 @@ export class ManagerBot implements OfficeChat {
       }
     }
     this.options.people?.attach(this)
-    this.log(`ready as ${this.client.user?.tag}, /wstack in ${this.options.servers.length} server(s)`)
+    this.log(`ready as ${this.client.user?.tag}, /wstack in ${servers.length} server(s)`)
   }
 
   async stop(): Promise<void> {
