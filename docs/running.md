@@ -168,7 +168,7 @@ you're sure. Putting the same `id` back brings the agent back with its home.
 | No Remote Control session | The agent needs `remoteControl` and a full login: `wstack login <id>`, then `wstack restart <id>` |
 | A changed Secret isn't used | Pods read Secrets when they start: `wstack restart <id>`, or `kubectl rollout restart deploy/manager` |
 | The docker sidecar crashes | The node's kernel (6.3+), idmapped mounts and containerd (2.0+): [the chart's README](../chart/README.md#how-the-agents-sit-on-the-machine) |
-| `/wstack` doesn't show in Discord | The office bot was invited without `applications.commands`, or the server isn't in `servers` |
+| `/wstack` doesn't show in Discord | The office bot was invited without `applications.commands`, or the server is neither in `servers` nor the server of `bot.opsChannel` or `bot.announcements` |
 
 Agents also log what trips them up as [paper cuts](design.md#what-an-agent-is-told), when
 `paperCuts` names a forum. Read those first.

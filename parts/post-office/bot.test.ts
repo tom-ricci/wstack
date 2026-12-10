@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { buttons, cardMessage, commands, form, press, respond, submit, type BotDeps, type Ops } from './bot.ts'
+import { buttons, cardMessage, commandServers, commands, form, press, respond, submit, type BotDeps, type Ops } from './bot.ts'
 import { createManager, DeskAway, type ManagedAgent, type Runner } from './manager.ts'
 
 function fakeOps() {
@@ -173,5 +173,27 @@ describe('the manager behind the bot', () => {
     expect(await m.start('Ada')).toEqual({ action: 'started' })
     expect(await m.stop('nobody')).toEqual({ action: 'unknown agent' })
     expect(calls).toEqual(['stop Ada', 'start Ada'])
+  })
+})
+
+describe('where /wstack is registered', () => {
+  const serverOf = async (channel: string) => ({ ops: 's1', news: 's2', dm: null })[channel] ?? null
+
+  test('the servers named and the servers of the ops and announcements channels, once each', async () => {
+    expect(await commandServers(['s1'], ['ops', 'news'], serverOf)).toEqual(['s1', 's2'])
+  })
+
+  test('an office that names no servers still gets it where its ops channel is', async () => {
+    expect(await commandServers([], ['ops', undefined], serverOf)).toEqual(['s1'])
+  })
+
+  test("a channel that can't be fetched is skipped and logged", async () => {
+    const logged: string[] = []
+    const failing = async (channel: string) => {
+      if (channel === 'gone') throw new Error('Unknown Channel')
+      return serverOf(channel)
+    }
+    expect(await commandServers([], ['gone', 'dm', 'news'], failing, l => logged.push(l))).toEqual(['s2'])
+    expect(logged).toEqual(['could not find the server of channel gone: Error: Unknown Channel'])
   })
 })
