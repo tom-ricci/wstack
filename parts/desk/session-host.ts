@@ -7,6 +7,8 @@
 import { randomUUID } from 'crypto'
 import { stopGate } from '@wstack/common/stopgate.ts'
 import type { Store } from '@wstack/common/store.ts'
+import { claudeEvents } from './claude-events.ts'
+import type { SessionEvent } from './harness.ts'
 
 /** The facts the session host keeps: the record, or behind a post office, a copy that also tells it. */
 export type Facts = Pick<Store, 'getFact' | 'setFact'>
@@ -21,8 +23,8 @@ export type UserMessage = {
   priority: 'now' | 'next' | 'later'
 }
 
-/** What the host needs of a running session: its output, and a way to stop the turn. */
-export type Session = AsyncIterable<unknown> & { interrupt(): Promise<unknown> }
+/** What the host needs of a running session to stop its turn. */
+export type Session = { interrupt(): Promise<unknown> }
 
 export type PermissionResult = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string }
 
@@ -30,7 +32,6 @@ export type PermissionResult = { behavior: 'allow'; updatedInput?: Record<string
 export type Asker = (request: PermissionRequest) => Promise<void>
 
 type Cron = { schedule: string; recurring?: boolean; prompt?: string }
-type RateLimitInfo = { status: 'allowed' | 'allowed_warning' | 'rejected'; resetsAt?: number; overageStatus?: string }
 
 /** A turn's error that means the plan ran out, when no rate_limit_event said so first. */
 const LIMIT_ERROR = /usage limit|rate[ _]limit|limit reached/i
@@ -191,45 +192,47 @@ export class SessionHost {
     return stopGate(this.store as Store, this.now(), alreadyBlocked) ?? {}
   }
 
-  /** Reads one message from the session's output and keeps the state up to date. */
+  /** Reads one message from a Claude Code session's output (see claude-events.ts). */
   observe(m: unknown): void {
-    const message = m as { type?: string; subtype?: string; command_uuid?: string; state?: string; errors?: string[] }
-    if (message.type === 'command_lifecycle' && message.command_uuid && message.state) {
-      this.recent.push({ uuid: message.command_uuid, state: message.state, at: this.now(), what: this.what.get(message.command_uuid) ?? 'unknown' })
+    for (const e of claudeEvents(m)) this.event(e)
+  }
+
+  /** What the session reports, whatever runs it, and keeps the state up to date. */
+  event(e: SessionEvent): void {
+    if (e.type === 'lifecycle') {
+      this.recent.push({ uuid: e.uuid, state: e.state, at: this.now(), what: this.what.get(e.uuid) ?? 'unknown' })
       if (this.recent.length > 50) this.recent.shift()
-      if (message.state === 'started') {
-        const read = this.carried.get(message.command_uuid)
+      if (e.state === 'started') {
+        const read = this.carried.get(e.uuid)
         if (read) this.onRead?.(read)
       }
-      if (message.state === 'started' && !this.busy) {
+      if (e.state === 'started' && !this.busy) {
         this.busy = true
         this.turn = []
         this.setSession('working')
       }
-      if (message.state === 'started') this.turn.push(message.command_uuid)
-    } else if (message.type === 'rate_limit_event') {
-      this.onRateLimit((m as { rate_limit_info?: RateLimitInfo }).rate_limit_info)
-    } else if (message.type === 'result') {
+      if (e.state === 'started') this.turn.push(e.uuid)
+    } else if (e.type === 'rate-limit') {
+      this.onRateLimit(e)
+    } else if (e.type === 'turn-end') {
       this.busy = false
       // a turn stopped on purpose is not a failure
-      const failed = message.subtype !== 'success' && !this.interrupting
+      const failed = !e.ok && !this.interrupting
       this.interrupting = false
-      const error = `${message.subtype}${message.errors?.length ? `: ${message.errors.join('; ')}` : ''}`
-      if (failed && (this.limitedUntil > this.now() || LIMIT_ERROR.test(error))) this.limited(error)
+      const error = e.error ?? 'failed'
+      if (failed && (e.limit || this.limitedUntil > this.now() || LIMIT_ERROR.test(error))) this.limited(error)
       else if (failed) this.setSession('failed', error)
       else this.setSession('idle')
-    } else if (message.type === 'assistant' || message.type === 'user') {
-      if ((m as { error?: string }).error === 'rate_limit' && !(this.limitedUntil > this.now())) this.setLimit(this.now() + RETRY_WITHOUT_RESET_MS)
+    } else if (e.type === 'activity') {
+      if (e.rateLimited && !(this.limitedUntil > this.now())) this.setLimit(this.now() + RETRY_WITHOUT_RESET_MS)
       this.store.setFact('alive', String(this.now()))
     }
   }
 
-  /** What the CLI says about the plan's limits: rejected means out of usage until it resets. */
-  private onRateLimit(info: RateLimitInfo | undefined): void {
-    if (!info) return
-    const overage = info.overageStatus === 'allowed' || info.overageStatus === 'allowed_warning'
-    if (info.status === 'rejected' && !overage) {
-      this.setLimit(info.resetsAt ? info.resetsAt * 1000 : this.now() + RETRY_WITHOUT_RESET_MS)
+  /** What the session says about the plan's limits: rejected means out of usage until it resets. */
+  private onRateLimit(info: Extract<SessionEvent, { type: 'rate-limit' }>): void {
+    if (info.status === 'rejected' && !info.overage) {
+      this.setLimit(info.resetsAt ?? this.now() + RETRY_WITHOUT_RESET_MS)
     } else if (this.limitedUntil && info.status !== 'rejected') {
       this.setLimit(0)
     }

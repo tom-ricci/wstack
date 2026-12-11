@@ -174,7 +174,10 @@ agent it is. An agent is whoever holds its link token.
 ## The desk
 
 The desk ([parts/desk/host.ts](../parts/desk/host.ts)) runs Claude Code headless through the
-Agent SDK and is its host. It writes the session's input and reads everything it reports.
+Agent SDK and is its host. It writes the session's input and reads everything it reports. What
+runs the session is a harness ([harness.ts](../parts/desk/harness.ts)): Claude Code's
+([claude.ts](../parts/desk/claude.ts)) is the only one today. It reports what happens in the desk's
+own terms, so the queue, usage limits, permission cards and handoffs don't depend on it.
 
 - **Every message handed over has an id**, and Claude Code reports when it is queued, started,
   finished or cancelled; every turn ends with a result. So the desk knows, rather than guesses,
