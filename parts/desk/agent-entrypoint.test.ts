@@ -154,4 +154,20 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     start()
     expect(readFileSync(join(home, '.local', 'state', 'wstack', 'record.sqlite'), 'utf8')).toBe('kept')
   })
+
+  test('a Codex agent: AGENTS.md for the introduction and its own instructions, its skills where Codex looks', () => {
+    const { root, home, start, ran } = office()
+    writeFileSync(join(root, 'introduction.md'), 'You are Ada.\n')
+    writeFileSync(join(root, 'own.md'), 'Work on the engine.\n')
+    const out = start({ WSTACK_HARNESS: 'codex', WSTACK_INTRODUCTION: join(root, 'introduction.md'), AGENT_INSTRUCTIONS: join(root, 'own.md') })
+    expect(out).toContain('harness: codex')
+    expect(readFileSync(join(home, '.codex', 'AGENTS.md'), 'utf8')).toBe('You are Ada.\n')
+    expect(readFileSync(join(home, 'desk', 'AGENTS.md'), 'utf8')).toBe('Work on the engine.\n')
+    expect(readFileSync(join(home, '.agents', 'skills', 'find-skills', 'SKILL.md'), 'utf8')).toBe('find skills\n')
+    // nothing of Claude Code's
+    expect(existsSync(join(home, '.claude.json'))).toBe(false)
+    expect(existsSync(join(home, 'desk', 'CLAUDE.md'))).toBe(false)
+    expect(existsSync(join(home, '.claude', 'skills'))).toBe(false)
+    expect(ran()).toContain(`${home}/desk\n`)
+  })
 })

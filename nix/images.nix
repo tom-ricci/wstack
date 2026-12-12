@@ -3,7 +3,8 @@
   image as a tarball (`$(nix build --print-out-paths .#agent-image) | docker load`).
 
   - agent: an agent, as the chart runs it (parts/desk/agent-entrypoint.sh), as the user claude
-    (uid and gid 1500) with its home in /home/claude. Claude Code, wstack at /opt/wstack, and the
+    (uid and gid 1500) with its home in /home/claude. Claude Code, Codex with its system config
+    (/etc/codex/config.toml, from parts/desk/codex/config.toml), wstack at /opt/wstack, and the
     tools an agent reaches for: the guarded git (parts/desk/git), gh, the skills cli with the
     find-skills skill, docker's client, python. It carries Nix and its database, owned by the
     agent, so it can still `nix shell` whatever it lacks. mkAgentImage { extraPackages } bakes in
@@ -28,6 +29,7 @@
   writeShellScript,
   wstack,
   claude-code,
+  codex,
   bun,
   bash,
   runCommand,
@@ -171,6 +173,7 @@ let
         })
         wstack
         claude-code
+        codex
         bun
         # node and npm (npx): the entrypoint edits Claude Code's settings with it, and the skills
         # cli runs on it
@@ -211,8 +214,9 @@ let
         layout
         + nixConf
         + ''
-          mkdir -p .${agentUser.home} etc/wstack/skills/find-skills
+          mkdir -p .${agentUser.home} etc/wstack/skills/find-skills etc/codex
           cp ${findSkills} etc/wstack/skills/find-skills/SKILL.md
+          cp ${../parts/desk/codex/config.toml} etc/codex/config.toml
         '';
       fakeRootCommands = ''
         chown ${agentUser.uid}:${agentUser.uid} nix nix/store .${agentUser.home}

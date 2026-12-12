@@ -1,0 +1,256 @@
+/**
+ * The Codex harness against the real `codex app-server`, with a fake model (fake-responses.ts) in
+ * place of OpenAI's: no login, no network. Skipped unless CODEX_BIN names a Codex binary.
+ */
+
+import { afterEach, describe, expect, test } from 'bun:test'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
+import type { SessionEvent, StartOptions } from '../harness.ts'
+import { SessionHost } from '../session-host.ts'
+import { codexHarness, codexUsage } from './codex.ts'
+import { spawnAppServer } from './rpc.ts'
+import type { Rpc } from './rpc.ts'
+import { fakeResponses, type Step, userTexts } from './fake-responses.ts'
+
+const CODEX = process.env.CODEX_BIN
+// bwrap, where it can make a mount namespace (some CI runners forbid that)
+const BWRAP = Bun.which('bwrap') !== null && Bun.spawnSync(['bwrap', '--dev-bind', '/', '/', '--tmpfs', '/etc', 'true']).exitCode === 0
+const here = import.meta.dir
+
+describe('codexUsage', () => {
+  test('the shorter window is the five hours, the longer the week', () => {
+    const u = codexUsage({
+      primary: { usedPercent: 12, windowDurationMins: 300, resetsAt: 1_800_000_000 },
+      secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: 1_800_500_000 },
+      rateLimitReachedType: null,
+    })
+    expect(u.rate_limits_available).toBe(true)
+    expect(u.rate_limits!.five_hour).toEqual({ utilization: 12, resets_at: new Date(1_800_000_000_000).toISOString() })
+    expect(u.rate_limits!.seven_day!.utilization).toBe(40)
+  })
+  test('no windows: nothing to say', () => {
+    expect(codexUsage({ primary: null, secondary: null, rateLimitReachedType: null }).rate_limits_available).toBe(false)
+  })
+})
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!()
+})
+
+/** A Codex home with the fake model, the office's tools and the Stop hook, as the image sets them. */
+function office(script: Step[], options: { system?: boolean } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'wstack-codex-'))
+  const home = join(root, 'codex-home')
+  const state = join(root, 'state')
+  const bin = join(root, 'bin')
+  const cwd = join(root, 'desk')
+  for (const d of [home, state, bin, cwd]) mkdirSync(d, { recursive: true })
+  const fake = fakeResponses(script)
+  for (const [name, file] of [['wstack-codex-hook', 'hook.ts'], ['wstack-codex-tools', 'tools.ts']]) {
+    writeFileSync(join(bin, name!), `#!/bin/sh\nexec bun ${join(here, file!)} "$@"\n`)
+    chmodSync(join(bin, name!), 0o755)
+  }
+  const provider = `model = "fake-model"
+model_provider = "fake"
+
+[model_providers.fake]
+name = "fake"
+base_url = "${fake.url}"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+`
+  // the image's system config (config.toml beside codex.ts), in /etc/codex or with the user's
+  const etc = join(root, 'etc-codex')
+  mkdirSync(etc)
+  const system = readFileSync(join(here, 'config.toml'), 'utf8')
+  if (options.system) {
+    writeFileSync(join(etc, 'config.toml'), system)
+    writeFileSync(join(home, 'config.toml'), provider)
+  } else writeFileSync(join(home, 'config.toml'), `${provider}\n${system}`)
+  const before = { CODEX_HOME: process.env.CODEX_HOME, PATH: process.env.PATH, WSTACK_STATE_DIR: process.env.WSTACK_STATE_DIR }
+  process.env.CODEX_HOME = home
+  process.env.PATH = `${bin}:${process.env.PATH}`
+  process.env.WSTACK_STATE_DIR = state
+  cleanups.push(() => {
+    fake.stop()
+    Object.assign(process.env, before)
+    rmSync(root, { recursive: true, force: true })
+  })
+  return { fake, state, cwd, etc }
+}
+
+type Run = {
+  host: SessionHost
+  events: SessionEvent[]
+  calls: { name: string; args: unknown }[]
+  stops: boolean[]
+  session: ReturnType<ReturnType<typeof codexHarness>['start']>
+  /** Resolves once a turn ends (the nth, counting from 1). */
+  turnEnd(n?: number): Promise<void>
+}
+
+function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean } = {}): Run {
+  const facts = new Map<string, string>()
+  const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, () => {})
+  const events: SessionEvent[] = []
+  const calls: { name: string; args: unknown }[] = []
+  const stops: boolean[] = []
+  // with the system config: codex in a mount namespace whose /etc/codex is the test's
+  const transport = extra.system
+    ? () => {
+        // /etc as it is, on a tmpfs where /etc/codex can be made
+        const keep = readdirSync('/etc').flatMap(f => ['--bind', `/etc/${f}`, `/etc/${f}`])
+        return spawnAppServer(['bwrap', '--dev-bind', '/', '/', '--tmpfs', '/etc', ...keep, '--bind', o.etc, '/etc/codex', CODEX!, 'app-server'], process.env, () => {}).transport
+      }
+    : undefined
+  delete extra.system
+  const session = codexHarness({ stateDir: o.state, ...(transport ? { transport } : {}) }).start({
+    cwd: o.cwd,
+    input: host.input(),
+    tools: {
+      instructions: 'You are on Discord. Answer with reply.',
+      list: () => [{ name: 'reply', description: 'Send a message', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }],
+      call: async (name, args) => {
+        calls.push({ name, args })
+        return { content: [{ type: 'text', text: 'sent' }] }
+      },
+    },
+    resume: false,
+    ask: false,
+    handoffs: true,
+    canUseTool: async () => ({ behavior: 'allow' }),
+    onStop: async active => {
+      stops.push(active)
+      return {}
+    },
+    onCompacted: () => {},
+    log: line => process.env.DEBUG && console.error(line),
+    ...extra,
+  })
+  const waiters: { n: number; resolve: () => void }[] = []
+  let ended = 0
+  void (async () => {
+    for await (const e of session.events) {
+      events.push(e)
+      if (e.type !== 'log' && e.type !== 'step') host.event(e)
+      if (e.type === 'turn-end') {
+        ended++
+        for (const w of waiters.filter(w => w.n <= ended)) w.resolve()
+      }
+    }
+  })()
+  cleanups.push(() => session.close())
+  return {
+    host,
+    events,
+    calls,
+    stops,
+    session,
+    turnEnd: (n = 1) =>
+      new Promise<void>((resolve, reject) => {
+        if (ended >= n) return resolve()
+        waiters.push({ n, resolve })
+        setTimeout(() => reject(new Error(`turn ${n} did not end; events: ${JSON.stringify(events).slice(0, 2000)}`)), 25_000)
+      }),
+  }
+}
+
+describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
+  test('a message starts a turn, is read, and the turn ends', async () => {
+    const o = office([{ text: 'hello back' }])
+    const r = run(o)
+    const uuid = r.host.send('hello')
+    await r.turnEnd()
+    expect(r.events).toContainEqual({ type: 'lifecycle', uuid, state: 'started' })
+    expect(r.events).toContainEqual({ type: 'turn-end', ok: true })
+    expect(r.host.probe().status).toBe('idle')
+    expect(userTexts(o.fake.requests[0]!)).toContain('hello')
+    // the context, against the model's window
+    const u = await r.session.contextUsage()
+    expect(u.totalTokens).toBe(1010)
+    expect(u.maxTokens).toBeGreaterThan(0)
+    // the Stop hook asked the desk
+    expect(r.stops).toEqual([false])
+  }, 30_000)
+
+  test("the office's tools reach the desk", async () => {
+    const o = office([{ tool: 'reply', args: { text: 'hi there' } }, { text: 'sent it' }])
+    const r = run(o)
+    r.host.send('say hi')
+    await r.turnEnd()
+    expect(r.calls).toEqual([{ name: 'reply', args: { text: 'hi there' } }])
+    // the tools came with the post office's instructions
+    expect(JSON.stringify(o.fake.requests[0])).toContain('You are on Discord. Answer with reply.')
+  }, 30_000)
+
+  test('a message while a turn runs goes into that turn', async () => {
+    const o = office([{ text: 'first', delayMs: 2000 }, { text: 'second' }])
+    const r = run(o)
+    r.host.send('one')
+    await Bun.sleep(700)
+    const two = r.host.send('two')
+    await r.turnEnd()
+    await Bun.sleep(300)
+    expect(r.events.filter(e => e.type === 'turn-end')).toHaveLength(1)
+    expect(r.events).toContainEqual({ type: 'lifecycle', uuid: two, state: 'started' })
+    expect(userTexts(o.fake.requests.at(-1)!)).toContain('two')
+  }, 30_000)
+
+  test('the Stop gate can keep the turn going once', async () => {
+    const o = office([{ text: 'done?' }, { text: 'answered them' }])
+    let blocked = false
+    const r = run(o, {
+      onStop: async () => {
+        if (blocked) return {}
+        blocked = true
+        return { decision: 'block', reason: 'Sam is still waiting for an answer.' }
+      },
+    })
+    r.host.send('hi')
+    await r.turnEnd()
+    expect(o.fake.requests).toHaveLength(2)
+    expect(JSON.stringify(o.fake.requests[1])).toContain('Sam is still waiting for an answer.')
+  }, 30_000)
+
+  test('the conversation goes on after a restart', async () => {
+    const o = office([{ text: 'noted' }, { text: 'still here' }])
+    const first = run(o)
+    first.host.send('remember the word banana')
+    await first.turnEnd()
+    first.session.close()
+    // Codex lets one process write a thread at a time
+    await (first.session.raw as Rpc).closed
+    await Bun.sleep(500)
+    expect(codexHarness({ stateDir: o.state }).hasConversation(o.cwd)).toBe(true)
+    const second = run(o, { resume: true })
+    second.host.send('what was the word?')
+    await second.turnEnd()
+    expect(userTexts(o.fake.requests.at(-1)!)).toEqual(expect.arrayContaining(['remember the word banana', 'what was the word?']))
+  }, 40_000)
+
+  test('interrupting stops the turn', async () => {
+    const o = office([{ text: 'slow', delayMs: 5000 }])
+    const r = run(o)
+    r.host.send('take your time')
+    await Bun.sleep(800)
+    await r.host.interrupt(r.session)
+    await r.turnEnd()
+    const end = r.events.find(e => e.type === 'turn-end')
+    expect(end).toMatchObject({ ok: false })
+    // stopped on purpose: not a failure
+    expect(r.host.probe().status).toBe('idle')
+  }, 30_000)
+
+  test.skipIf(!BWRAP)("the image's system config: the tools and the Stop gate from /etc/codex", async () => {
+    const o = office([{ tool: 'reply', args: { text: 'from etc' } }, { text: 'ok' }], { system: true })
+    const r = run(o, { system: true })
+    r.host.send('hi')
+    await r.turnEnd()
+    expect(r.calls).toEqual([{ name: 'reply', args: { text: 'from etc' } }])
+    expect(r.stops).toEqual([false])
+  }, 30_000)
+})

@@ -43,7 +43,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: test
         run: |
-          nix shell nixpkgs#bun nixpkgs#kubernetes-helm nixpkgs#restic --command bash -euo pipefail -c '
+          # the desk's Codex tests run the image's Codex (in bwrap, for its /etc/codex)
+          export CODEX_BIN=$(nix build --print-out-paths .#codex)/bin/codex
+          nix shell nixpkgs#bun nixpkgs#kubernetes-helm nixpkgs#restic nixpkgs#bubblewrap --command bash -euo pipefail -c '
             bun install --frozen-lockfile
             bunx tsc --noEmit
             bun test

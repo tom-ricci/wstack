@@ -1,0 +1,23 @@
+# Codex's system config in the agent image (/etc/codex/config.toml): what every Codex session of an
+# agent runs with. The office's tools and the Stop gate reach the desk over its socket
+# (parts/desk/codex); the desk trusts these hooks when it starts. The model, its effort, and the
+# approval and sandbox settings come from the desk with each thread.
+check_for_update_on_startup = false
+
+[mcp_servers.discord]
+command = "wstack-codex-tools"
+env_vars = ["WSTACK_STATE_DIR", "PATH", "HOME"]
+default_tools_approval_mode = "approve"
+required = true
+startup_timeout_sec = 30
+# sending files or downloading attachments can take a while
+tool_timeout_sec = 600
+
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "wstack-codex-hook stop"
+timeout = 30
+
+[projects."/home/claude/desk"]
+trust_level = "trusted"

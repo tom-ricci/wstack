@@ -89,5 +89,7 @@ runCommand "wstack" { passthru = { inherit deps; }; } ''
   chmod +x $out/bin/wstack
   ${tool "wstack-desk" "parts/desk/host.ts"}
   ${tool "wstack-say" "parts/desk/say.ts"}
+  ${tool "wstack-codex-tools" "parts/desk/codex/tools.ts"}
+  ${tool "wstack-codex-hook" "parts/desk/codex/hook.ts"}
   ${tool "idle-nudge" "programs/idle-nudge/idle-nudge.ts"}
 ''

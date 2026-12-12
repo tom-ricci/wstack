@@ -1,10 +1,11 @@
 #!/usr/bin/env bun
 /**
  * The desk: the host of an agent's headless session. The harness that runs it is Claude Code
- * (claude.ts) behind the interface in harness.ts; the desk owns the session's input and reads what
- * the session reports, so its state is known. See session-host.ts for the session side.
+ * (claude.ts) or Codex (codex/codex.ts, with WSTACK_HARNESS=codex), behind the interface in
+ * harness.ts. The desk owns the session's input and reads what the session reports, so its state
+ * is known. See session-host.ts for the session side.
  *
- * The harness (Discord, the record, the rules for what reaches the agent) runs in the post office
+ * The office's side (Discord, the record, the rules for what reaches the agent) runs in the post office
  * (postoffice.ts), and this process holds no Discord token. It signs in to the post office over
  * its link (config.postOffice), which hands it messages and runs its tool calls, and it keeps only
  * the session (linked.ts).
@@ -22,6 +23,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { configProblems, loadConfig } from '@wstack/common/config.ts'
 import { claude } from './claude.ts'
+import { codex } from './codex/codex.ts'
 import type { Harness, HarnessSession } from './harness.ts'
 import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
@@ -77,7 +79,7 @@ function say(from: string, text: string): string | null {
   return host.send(channelTag('local', { from }, text), `local ${from}`.trim())
 }
 
-// the harness is in the post office: the session's facts go there, where the harness reads them
+// the office's side is in the post office: the session's facts go there, where it reads them
 const side: Side = linkedSide(config, store, log, {
   deliver,
   say: (from, text) => say(from, text) !== null,
@@ -93,7 +95,7 @@ host.onRead = messageId => side.markRead(messageId)
 // runs its own bridge, under this name (see remote-control.ts)
 const remoteName = process.env.WSTACK_REMOTE_CONTROL
 async function remoteControl(): Promise<void> {
-  if (!remoteName || !session) return
+  if (!remoteName || !session || harness !== claude) return
   const on = await enableRemoteControl(session.raw, store, remoteName, log, config.features.handoff)
   if (on === false) setTimeout(() => void remoteControl(), 60_000)
 }
@@ -116,8 +118,8 @@ Bun.serve({
   },
 })
 
-/** What runs the session. */
-const harness: Harness = claude
+/** What runs the session: Claude Code, or Codex with WSTACK_HARNESS=codex. */
+const harness: Harness = process.env.WSTACK_HARNESS === 'codex' ? codex : claude
 const hasConversation = (cwd: string) => harness.hasConversation(cwd)
 
 // with handoffs, every session starts fresh from the last handoff (but see resume, below)
