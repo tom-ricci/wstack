@@ -41,7 +41,8 @@
       "description": "where the office's own images come from: <registry>/wstack-<part>:<tag>",
       "properties": {
         "registry": { "type": "string", "description": "the registry and owner (default ghcr.io/tom-ricci); empty for images loaded by hand" },
-        "tag": { "type": "string", "description": "the images' tag; empty for the chart's appVersion" }
+        "tag": { "type": "string", "description": "the images' tag; empty for the chart's appVersion" },
+        "pullPolicy": { "enum": ["IfNotPresent", "Always", "Never"], "description": "how they are pulled: Never for images loaded into the node and in no registry, so a pod waits for its image to be loaded" }
       },
       "additionalProperties": false
     },

@@ -40,7 +40,7 @@ spec:
       containers:
         - name: converter
           image: {{ include "wstack.image" (dict "root" $ "part" "convert" "image" .Values.convert.image) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [bun, /opt/wstack/parts/converter/convert.ts]
           env:
             - name: WSTACK_CONVERT_CONFIG

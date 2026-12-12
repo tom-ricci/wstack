@@ -23,6 +23,7 @@ Type: object.
 | --- | --- | --- | --- |
 | `images.registry` | string | `ghcr.io/tom-ricci` | the registry and owner (default ghcr.io/tom-ricci); empty for images loaded by hand |
 | `images.tag` | string | `""` | the images' tag; empty for the chart's appVersion |
+| `images.pullPolicy` | "IfNotPresent" \| "Always" \| "Never" | `IfNotPresent` | how they are pulled: IfNotPresent, or Never for images loaded into the node and in no registry (k3s's own images folder, say): a pod then waits for its image to be loaded |
 
 ## image
 

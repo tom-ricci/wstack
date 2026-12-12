@@ -92,6 +92,15 @@ describe.skipIf(!helm)('the agents', () => {
     expect(env(render(office), 'ada').WSTACK_GIT_EMAIL).toBeUndefined()
   })
 
+  test("the office's images are pulled IfNotPresent, or Never when they are loaded into the node", () => {
+    const policies = (docs: Obj[]) =>
+      docs.flatMap(d => (d.spec?.template?.spec?.containers ?? []).filter((c: any) => /wstack-/.test(c.image)).map((c: any) => c.imagePullPolicy))
+    expect(new Set(policies(render(office)))).toEqual(new Set(['IfNotPresent']))
+    const loaded = policies(render({ ...office, images: { registry: '', tag: 'latest', pullPolicy: 'Never' } }))
+    expect(loaded.length).toBeGreaterThan(3)
+    expect(new Set(loaded)).toEqual(new Set(['Never']))
+  })
+
   test('the harness: claude by default, the office\'s, or the agent\'s own; a Codex agent gets the Codex model and effort', () => {
     const plain = render(office)
     expect(env(plain, 'ada').WSTACK_HARNESS).toBe('claude')

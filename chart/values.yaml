@@ -14,6 +14,9 @@
 images:
   registry: ghcr.io/tom-ricci
   tag: ""
+  # how they are pulled: IfNotPresent, or Never for images loaded into the node and in no registry
+  # (k3s's own images folder, say): a pod then waits for its image to be loaded
+  pullPolicy: IfNotPresent
 # the agents' image (big: the tools an agent works with): wstack-agent
 image: ""
 # the manager's image: wstack and bun, and nothing an agent needs (it holds no model login):

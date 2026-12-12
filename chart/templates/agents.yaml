@@ -66,7 +66,7 @@ spec:
       containers:
         - name: agent
           image: {{ include "wstack.image" (dict "root" $ "part" "agent" "image" ($agent.image | default $values.image)) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           env:
             - name: WSTACK_CONFIG
               value: /config/config.json
