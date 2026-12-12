@@ -72,7 +72,7 @@ spec:
       containers:
         - name: airlock
           image: {{ include "wstack.image" (dict "root" $ "part" "program" "image" .Values.programImage) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [bun, /opt/wstack/programs/airlock/src/airlock.ts]
           env:
             - name: AIRLOCK_CONFIG
@@ -190,7 +190,7 @@ spec:
       containers:
         - name: intake
           image: {{ include "wstack.image" (dict "root" $ "part" "router" "image" .Values.routerImage) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [bun, /opt/wstack/programs/airlock/src/intake-service.ts]
           env:
             - name: WSTACK_INTAKE_CONFIG

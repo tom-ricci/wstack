@@ -136,7 +136,7 @@ spec:
       containers:
         - name: manager
           image: {{ include "wstack.image" (dict "root" $ "part" "manager" "image" .Values.managerImage) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [bun, /opt/wstack/parts/post-office/manager.ts]
           env:
             - name: WSTACK_MANAGER_CONFIG

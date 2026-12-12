@@ -62,7 +62,7 @@ spec:
       containers:
         - name: front-door
           image: {{ include "wstack.image" (dict "root" $ "part" "program" "image" .Values.programImage) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [bun, /opt/wstack/parts/front-door/frontdoor.ts]
           env:
             # read by the server and by `wstack door keys` (kubectl exec ... frontdoor.ts keys)

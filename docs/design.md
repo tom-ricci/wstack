@@ -174,7 +174,18 @@ agent it is. An agent is whoever holds its link token.
 ## The desk
 
 The desk ([parts/desk/host.ts](../parts/desk/host.ts)) runs Claude Code headless through the
-Agent SDK and is its host. It writes the session's input and reads everything it reports.
+Agent SDK and is its host. It writes the session's input and reads everything it reports. What
+runs the session is a harness ([harness.ts](../parts/desk/harness.ts)): Claude Code
+([claude.ts](../parts/desk/claude.ts)), or Codex ([codex/](../parts/desk/codex/codex.ts)) with
+`WSTACK_HARNESS=codex`. Each reports what happens in the desk's own terms, so the queue, usage
+limits, permission cards and handoffs don't depend on it.
+
+Codex runs as `codex app-server`, which the desk drives over JSON-RPC: a message starts a turn, or
+is steered into the one running, and comes back tagged with the desk's id when the agent has it.
+The office's tools and the Stop gate reach the desk through a socket in the state folder, by way of
+`wstack-codex-tools` (an MCP server) and `wstack-codex-hook`, which the image's
+`/etc/codex/config.toml` sets up. The thread's id is kept in the state folder, so a restart resumes
+it.
 
 - **Every message handed over has an id**, and Claude Code reports when it is queued, started,
   finished or cancelled; every turn ends with a result. So the desk knows, rather than guesses,

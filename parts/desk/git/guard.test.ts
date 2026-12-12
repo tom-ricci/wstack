@@ -123,7 +123,7 @@ describe.skipIf(!gitBin || !bash)('the guarded git', () => {
     expect(r.err).toContain('own hook ran')
   })
 
-  test("a commit keeps the agent's message, without Claude Code's attribution, even with --no-verify", () => {
+  test("a commit keeps the agent's message, without Claude Code's or Codex's attribution, even with --no-verify", () => {
     const message = [
       'Fix the router port',
       '',
@@ -131,9 +131,11 @@ describe.skipIf(!gitBin || !bash)('the guarded git', () => {
       '',
       'Co-Authored-By: Sam <sam@example.com>',
       'Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>',
+      'Co-authored-by: Codex <noreply@openai.com>',
       'Claude-Session: https://claude.ai/code/session_0123',
       '',
       '🤖 Generated with [Claude Code](https://claude.com/claude-code)',
+      'Generated with [Codex](https://openai.com/codex/).',
       '',
     ].join('\n')
     for (const extra of [[], ['--no-verify']]) {

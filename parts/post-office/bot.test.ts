@@ -20,9 +20,10 @@ function fakeOps() {
     login: async n => {
       done.push(`login ${n}`)
       if (n === 'bo') throw new DeskAway("Bo's desk is not linked just now (it may be restarting)")
+      if (n === 'hal') return { action: 'waiting for the code to be entered', name: 'Hal', url: 'https://auth.openai.com/codex/device', code: 'WQ4H-35VUX' }
       return { action: 'waiting for the code', name: 'Ada', url: 'https://claude.example/oauth/authorize?x' }
     },
-    loginCode: async (n, code) => (done.push(`code ${n} ${code}`), code === 'good' ? { action: 'signed in', ok: true, message: 'Login successful.' } : { action: 'not signed in', ok: false, message: 'Invalid code' }),
+    loginCode: async (n, code) => (done.push(`code ${n} ${code}`), n === 'hal' ? (done.filter(d => d === 'code hal ').length > 1 ? { action: 'signed in', ok: true, message: 'signed in with ChatGPT' } : { action: 'not signed in', ok: false, message: 'not signed in yet: enter the code on the page, then try again' }) : code === 'good' ? { action: 'signed in', ok: true, message: 'Login successful.' } : { action: 'not signed in', ok: false, message: 'Invalid code' }),
     signingKeys: async () => [
       { id: 'ada', name: 'Ada', key: 'ssh-ed25519 AAAA ada' },
       { id: 'bo', name: 'Bo', key: null, error: "Bo's desk is not linked just now" },
@@ -69,6 +70,24 @@ describe('the office bot', () => {
     })
     expect((await respond(deps, 'admin1', 'Sam', 'logs', { agent: 'bo', lines: '20' })).reply).toBe("Bo's log is empty.")
     expect(done).toEqual(['logs ada 100', 'logs bo 20'])
+  })
+
+  test("a Codex agent's sign-in: the link and the code to type there, then Done until it is signed in", async () => {
+    const { deps, done } = fakeOps()
+    const started = await respond(deps, 'admin1', 'Sam', 'login', { agent: 'hal' })
+    expect(started.reply).toContain('https://auth.openai.com/codex/device')
+    expect(started.reply).toContain('**WQ4H-35VUX**')
+    expect(started.buttons).toEqual([['login-done:hal', 'Done']])
+    // no form: the code isn't sent back
+    expect(form(deps, 'admin1', 'login-done:hal')).toBeNull()
+    const early = await press(deps, 'admin1', 'Sam', 'login-done:hal')
+    expect(early.reply).toBe('hal: not signed in yet: enter the code on the page, then try again')
+    expect(early.buttons).toEqual([['login-done:hal', 'Done']])
+    const signed = await press(deps, 'admin1', 'Sam', 'login-done:hal')
+    expect(signed.reply).toContain('hal is signed in (signed in with ChatGPT)')
+    expect(signed.reply).toContain('/wstack restart agent:hal')
+    expect((await press(deps, 'someone', 'Mallory', 'login-done:hal')).reply).toContain('Only the admins')
+    expect(done).toEqual(['login hal', 'code hal ', 'code hal '])
   })
 
   test('a sign-in: the link, a button for the code, the code in a form, and the restart it needs', async () => {
@@ -164,6 +183,19 @@ describe('the manager behind the bot', () => {
     const m = createManager({ agents, port: 0, model: 'x' } as never, runner([]), () => {}, { notice: n => void notices.push(n) })
     await m.report({ agent: '101', event: 'failed', error: 'tool crashed' })
     expect(notices).toEqual([{ agent: '101', name: 'Ada', text: "Ada's turn failed: tool crashed", actions: ['restart', 'fresh'] }])
+  })
+
+  test('a turn that failed for want of a login says to sign the agent in again', async () => {
+    const notices: { text: string; actions: string[] }[] = []
+    const m = createManager({ agents, port: 0, model: 'x' } as never, runner([]), () => {}, { notice: n => void notices.push(n as never) })
+    await m.report({ agent: '101', event: 'failed', error: 'failed: unexpected status 401 Unauthorized (unauthorized)' })
+    await m.report({ agent: '101', event: 'failed', error: 'error_during_execution: OAuth token has expired. Please run /login' })
+    expect(notices).toHaveLength(2)
+    for (const n of notices) {
+      expect(n.text).toContain("Ada isn't signed in")
+      expect(n.text).toContain('/wstack login agent:101')
+      expect(n.actions).toEqual(['restart'])
+    }
   })
 
   test('stop and start one agent by name', async () => {

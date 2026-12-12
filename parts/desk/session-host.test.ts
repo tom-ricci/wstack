@@ -25,7 +25,6 @@ function fakeSession(host: SessionHost) {
   }
   const started = new Set<string>()
   const session: Session = {
-    async *[Symbol.asyncIterator]() {},
     async interrupt() {
       if (running) {
         interrupts.push(running)

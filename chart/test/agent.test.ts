@@ -44,7 +44,7 @@ describe.skipIf(!helm)('the agents', () => {
   test('each is introduced to itself, its coworkers, the admins and the office', () => {
     const docs = render({ ...office, policy: 'Be kind.', agents: [{ ...office.agents[0], notes: 'You keep the database.' }, ...office.agents.slice(1)] })
     const text = intro(docs, 'ada')
-    expect(text).toStartWith('You are Ada Lovelace (ada), one of the Claude Code agents of the office workshop: a team of agents that work together on Discord. Your part is the backend.')
+    expect(text).toStartWith('You are Ada Lovelace (ada), one of the agents of the office workshop: a team of agents that work together on Discord. Your part is the backend.')
     expect(text).toContain('Your coworkers, each in a container and home of its own:\n\n- Bo (bo), <@102>: the frontend\n- Cy (older spelling) (cy), <@103>\n')
     expect(text).not.toContain('(ada), <@101>')
     expect(text).toContain('Mention a coworker when you need something from it, not to acknowledge or thank')
@@ -63,7 +63,7 @@ describe.skipIf(!helm)('the agents', () => {
   test("an agent's own policy replaces the office's; a lone agent has no coworkers", () => {
     const docs = render({ image: 'x', admins: [], policy: 'Office rules.', agents: [{ id: 'solo', botId: '1', policy: 'My rules.' }] })
     const text = intro(docs, 'solo')
-    expect(text).toStartWith('You are solo (solo), one of the Claude Code agents of a wstack office')
+    expect(text).toStartWith('You are solo (solo), one of the agents of a wstack office')
     expect(text).toContain("You are the office's only agent for now.")
     expect(text).not.toContain('admins:')
     expect(text).toEndWith('\n\nMy rules.')
@@ -90,6 +90,37 @@ describe.skipIf(!helm)('the agents', () => {
     expect(env(docs, 'bo').WSTACK_OFFICE_VERSION).toBe(version)
     // nothing set: no email (the entrypoint makes a placeholder) and no login
     expect(env(render(office), 'ada').WSTACK_GIT_EMAIL).toBeUndefined()
+  })
+
+  test("the office's images are pulled IfNotPresent, or Never when they are loaded into the node", () => {
+    const policies = (docs: Obj[]) =>
+      docs.flatMap(d => (d.spec?.template?.spec?.containers ?? []).filter((c: any) => /wstack-/.test(c.image)).map((c: any) => c.imagePullPolicy))
+    expect(new Set(policies(render(office)))).toEqual(new Set(['IfNotPresent']))
+    const loaded = policies(render({ ...office, images: { registry: '', tag: 'latest', pullPolicy: 'Never' } }))
+    expect(loaded.length).toBeGreaterThan(3)
+    expect(new Set(loaded)).toEqual(new Set(['Never']))
+  })
+
+  test('the harness: claude by default, the office\'s, or the agent\'s own; a Codex agent gets the Codex model and effort', () => {
+    const plain = render(office)
+    expect(env(plain, 'ada').WSTACK_HARNESS).toBe('claude')
+    const docs = render({
+      ...office,
+      model: 'opus',
+      effort: 'high',
+      codex: { model: 'gpt-6.3-astra', effort: 'medium' },
+      agents: [{ ...office.agents[0], harness: 'codex', effort: 'max' }, office.agents[1]],
+    })
+    expect(env(docs, 'ada')).toMatchObject({ WSTACK_HARNESS: 'codex', WSTACK_CODEX_MODEL: 'gpt-6.3-astra', WSTACK_CODEX_EFFORT: 'max' })
+    // a Claude model is no use to Codex
+    expect(env(docs, 'ada').ANTHROPIC_MODEL).toBeUndefined()
+    expect(env(docs, 'bo')).toMatchObject({ WSTACK_HARNESS: 'claude', ANTHROPIC_MODEL: 'opus', CLAUDE_CODE_EFFORT_LEVEL: 'high' })
+    expect(env(docs, 'bo').WSTACK_CODEX_MODEL).toBeUndefined()
+    // the whole office on Codex, with the chart's default model
+    const all = render({ ...office, harness: 'codex' })
+    expect(env(all, 'bo')).toMatchObject({ WSTACK_HARNESS: 'codex', WSTACK_CODEX_MODEL: 'gpt-6.3-astra' })
+    // told it is one of the office's agents, not which harness it runs on
+    expect(intro(docs, 'ada')).toContain('one of the agents of the office workshop')
   })
 
   test('model and effort: the office default, each key the agent\'s own when it has one', () => {

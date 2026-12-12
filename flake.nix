@@ -21,7 +21,8 @@
 
       build = pkgs: rec {
         wstack = pkgs.callPackage ./nix/wstack.nix { };
-        images = pkgs.callPackage ./nix/images.nix { inherit wstack; };
+        codex = pkgs.callPackage ./nix/codex.nix { };
+        images = pkgs.callPackage ./nix/images.nix { inherit wstack codex; };
       };
     in
     {
@@ -31,7 +32,7 @@
           b = build pkgs;
         in
         {
-          inherit (b) wstack;
+          inherit (b) wstack codex;
           # each is a script that streams the image as a tarball: `$(nix build --print-out-paths
           # .#agent-image) | docker load`, or straight to a registry with skopeo
           agent-image = b.images.agent;

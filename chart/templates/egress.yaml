@@ -53,7 +53,7 @@ spec:
       containers:
         - name: proxy
           image: {{ include "wstack.image" (dict "root" $ "part" "proxy" "image" $proxy.image) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [/bin/tinyproxy, -d, -c, /config/tinyproxy.conf]
           ports:
             - containerPort: 3128

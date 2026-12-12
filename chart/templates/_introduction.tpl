@@ -13,7 +13,7 @@ CLAUDE.md (/etc/claude-code/CLAUDE.md): (dict "root" $ "agent" $agent). Then the
 {{- $agent := .agent -}}
 {{- $parts := list -}}
 
-{{- $me := printf "You are %s (%s), one of the Claude Code agents of %s: a team of agents that work together on Discord." (include "wstack.displayName" $agent) $agent.id (ternary (printf "the office %s" ($values.name | default "")) "a wstack office" (not (empty $values.name))) -}}
+{{- $me := printf "You are %s (%s), one of the agents of %s: a team of agents that work together on Discord." (include "wstack.displayName" $agent) $agent.id (ternary (printf "the office %s" ($values.name | default "")) "a wstack office" (not (empty $values.name))) -}}
 {{- with $agent.role }}{{ $me = printf "%s Your part is %s." $me . }}{{ end -}}
 {{- $parts = append $parts $me -}}
 

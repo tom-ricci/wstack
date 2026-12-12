@@ -37,7 +37,7 @@ wstack say ada "check the backups"     # a message to its session, as a local on
 wstack restart ada                     # restart it: it finishes its turn and hands off first
 wstack fresh ada --reason "stuck"      # start it afresh, with a new conversation (it is told why)
 wstack stop ada | wstack stop all      # the stop switch; start brings it back
-wstack login ada                       # sign its Claude Code in (for Remote Control)
+wstack login ada                       # sign it in with a login of its own (Claude, or ChatGPT for Codex)
 wstack signing-keys                    # each agent's public signing key, as allowed_signers lines
 wstack restore ada --from 2026-12-01   # its home from a backup (below)
 ```
@@ -57,7 +57,7 @@ can use them, only they see the answers, and what they did is logged in `bot.ops
 | `/wstack fresh <agent> [reason]` | start it afresh |
 | `/wstack stop <agent or all>`, `/wstack start <agent or all>` | the stop switch, and back |
 | `/wstack logs <agent> [lines]` | its last lines of log, as a file |
-| `/wstack login <agent>` | a link to sign in at, then **Enter code** for the code the page shows |
+| `/wstack login <agent>` | a link to sign in at, then **Enter code** for the code the page shows (for a Codex agent: a link and a code to enter there, then **Done**) |
 | `/wstack signing-keys` | every agent's public signing key |
 
 The bot also posts notices in the ops channel, with buttons. It tells you about an agent whose
@@ -165,7 +165,8 @@ you're sure. Putting the same `id` back brings the agent back with its home.
 | `ImagePullBackOff` | The images are `images.registry`/`wstack-<part>:<images.tag>`. Images loaded by hand need `images: { registry: "", tag: latest }` |
 | A pod stays `Pending` | `kubectl describe pod`: no storage class for its volume, a device no node offers (`devices`), or a full node |
 | Agents reach the LAN, or each other, when they shouldn't | The cluster has no network policy controller (k3s has one; some clusters need Calico or Cilium) |
-| No Remote Control session | The agent needs `remoteControl` and a full login: `wstack login <id>`, then `wstack restart <id>` |
+| No Remote Control session | The agent needs `remoteControl` and a login of its own: `wstack login <id>`, then `wstack restart <id>` (Claude agents only) |
+| "isn't signed in" notice | The agent's own login lapsed (or a Codex agent was never signed in): `wstack login <id>`, then `wstack restart <id>` |
 | A changed Secret isn't used | Pods read Secrets when they start: `wstack restart <id>`, or `kubectl rollout restart deploy/manager` |
 | The docker sidecar crashes | The node's kernel (6.3+), idmapped mounts and containerd (2.0+): [the chart's README](../chart/README.md#how-the-agents-sit-on-the-machine) |
 | `/wstack` doesn't show in Discord | The office bot was invited without `applications.commands`, or the server is neither in `servers` nor the server of `bot.opsChannel` or `bot.announcements` |

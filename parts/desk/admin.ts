@@ -5,19 +5,25 @@
  * The link's calls, from the post office to the desk:
  *
  *   signing-key                → { key: string | null }   ~/.ssh/signing_ed25519.pub, made on the first start
- *   login-start { console? }   → { url }                  starts `claude auth login`; url is where to sign in
- *   login-code { code }        → { ok, message }          the code the sign-in page shows, typed into that login
+ *   login-start { console? }   → { url, code? }           starts the sign-in; url is where to sign in
+ *   login-code { code }        → { ok, message }          Claude Code: the code the sign-in page shows,
+ *                                                         typed into that login. Codex: waits a while
+ *                                                         for the sign-in to finish (code is ignored)
  *
  * Signing in is Claude Code's own flow for a machine without a browser: `claude auth login` prints
  * a link, the page behind it shows a code once the person has signed in, and the command waits for
  * that code on its input. The person opens the link wherever they are, and the code comes back the
  * same way it went. A login waits ten minutes for its code, then gives up. The login it makes is
  * kept in the agent's home (~/.claude/.credentials.json); the session uses it once it starts again.
+ *
+ * A Codex agent (WSTACK_HARNESS=codex) signs in with ChatGPT the other way round: the link comes
+ * with a code that the person types on OpenAI's page, and nothing comes back (codex/login.ts).
  */
 
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import type { Peer } from '@wstack/common/link.ts'
+import { CodexLogin } from './codex/login.ts'
 
 /** How long a started login waits for its code. */
 export const LOGIN_WAIT_MS = 10 * 60_000
@@ -156,8 +162,14 @@ export function signingKey(home = process.env.HOME ?? ''): string | null {
   }
 }
 
+/** What signs the agent in: Claude Code's login, or Codex's (codex/login.ts). */
+export type SignIn = {
+  start(console?: boolean): Promise<{ url: string; code?: string }>
+  code(code: string): Promise<{ ok: boolean; message: string }>
+}
+
 /** Answers the admins' calls on this desk's link. */
-export function answerAdmins(link: Peer, login = new Login(), home?: string): void {
+export function answerAdmins(link: Peer, login: SignIn = process.env.WSTACK_HARNESS === 'codex' ? new CodexLogin() : new Login(), home?: string): void {
   link.handle('signing-key', () => ({ key: signingKey(home) }))
   link.handle('login-start', (args?: { console?: boolean }) => login.start(args?.console === true))
   link.handle('login-code', ({ code }: { code: string }) => login.code(String(code ?? '')))

@@ -1,14 +1,11 @@
 #!/usr/bin/env bun
 /**
- * The desk: the host of a headless Claude Code session (the Agent SDK, which runs the CLI in
- * stream-json mode).
+ * The desk: the host of an agent's headless session. The harness that runs it is Claude Code
+ * (claude.ts) or Codex (codex/codex.ts, with WSTACK_HARNESS=codex), behind the interface in
+ * harness.ts. The desk owns the session's input and reads what the session reports, so its state
+ * is known. See session-host.ts for the session side.
  *
- * The harness owns the session's input and reads its output, so the session's state is known: each message handed over has a uuid, and the CLI reports when it is queued, started,
- * completed or cancelled; a turn ends with a result. A follow-up that should stop the turn is sent
- * after interrupt(), which stops exactly what was running at that moment: a message enqueued after
- * it is never stopped by it. See session-host.ts for the session side.
- *
- * The harness (Discord, the record, the rules for what reaches the agent) runs in the post office
+ * The office's side (Discord, the record, the rules for what reaches the agent) runs in the post office
  * (postoffice.ts), and this process holds no Discord token. It signs in to the post office over
  * its link (config.postOffice), which hands it messages and runs its tool calls, and it keeps only
  * the session (linked.ts).
@@ -22,18 +19,18 @@
  * period, WSTACK_SHUTDOWN_SECONDS, bounds it all.
  */
 
-import { query, type Query } from '@anthropic-ai/claude-agent-sdk'
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { configProblems, loadConfig } from '@wstack/common/config.ts'
+import { claude } from './claude.ts'
+import { codex } from './codex/codex.ts'
+import type { Harness, HarnessSession } from './harness.ts'
 import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
-import { sdkUsage, UsageWatch } from './usage.ts'
+import { UsageWatch } from './usage.ts'
 import { Store } from '@wstack/common/store.ts'
 
 let connected = false
@@ -52,7 +49,7 @@ if (!config.postOffice || !config.linkToken) process.exit(1)
 
 // the session's own facts (its timers, Remote Control's session)
 const store = new Store(join(config.stateDir, 'record.sqlite'))
-let session: Query | null = null
+let session: HarnessSession | null = null
 /** The pod is shutting down (SIGTERM): nothing new is handed to the session. */
 let stopping = false
 /** The pod's grace period after SIGTERM, which the handoff has to fit in (the chart sets it). */
@@ -82,7 +79,7 @@ function say(from: string, text: string): string | null {
   return host.send(channelTag('local', { from }, text), `local ${from}`.trim())
 }
 
-// the harness is in the post office: the session's facts go there, where the harness reads them
+// the office's side is in the post office: the session's facts go there, where it reads them
 const side: Side = linkedSide(config, store, log, {
   deliver,
   say: (from, text) => say(from, text) !== null,
@@ -98,8 +95,8 @@ host.onRead = messageId => side.markRead(messageId)
 // runs its own bridge, under this name (see remote-control.ts)
 const remoteName = process.env.WSTACK_REMOTE_CONTROL
 async function remoteControl(): Promise<void> {
-  if (!remoteName || !session) return
-  const on = await enableRemoteControl(session, store, remoteName, log, config.features.handoff)
+  if (!remoteName || !session || harness !== claude) return
+  const on = await enableRemoteControl(session.raw, store, remoteName, log, config.features.handoff)
   if (on === false) setTimeout(() => void remoteControl(), 60_000)
 }
 
@@ -121,15 +118,9 @@ Bun.serve({
   },
 })
 
-/** Whether Claude Code has a conversation to continue in this folder (it keeps them by folder). */
-function hasConversation(cwd: string): boolean {
-  const dir = join(process.env.HOME ?? '', '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
-  try {
-    return readdirSync(dir).some(f => f.endsWith('.jsonl'))
-  } catch {
-    return false
-  }
-}
+/** What runs the session: Claude Code, or Codex with WSTACK_HARNESS=codex. */
+const harness: Harness = process.env.WSTACK_HARNESS === 'codex' ? codex : claude
+const hasConversation = (cwd: string) => harness.hasConversation(cwd)
 
 // with handoffs, every session starts fresh from the last handoff (but see resume, below)
 const handoff = config.features.handoff
@@ -210,76 +201,35 @@ await side.start().catch(e => {
 })
 clearTimeout(deadline)
 
-// the tools are offered here and passed on to the post office
-const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: side.instructions() })
-tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: side.tools() }))
-tools.server.setRequestHandler(CallToolRequestSchema, async request =>
-  side.call(request.params.name, request.params.arguments as Record<string, unknown> | undefined),
-)
-
-session = query({
-  prompt: host.input() as AsyncIterable<never>,
-  options: {
-    cwd: process.cwd(),
-    pathToClaudeCodeExecutable: process.env.CLAUDE_BIN ?? Bun.which('claude') ?? 'claude',
-    systemPrompt: { type: 'preset', preset: 'claude_code' },
-    settingSources: ['user', 'project', 'local'],
-    // the same tools as an interactive session. An SDK session leaves out the Artifact tools unless
-    // CLAUDE_CODE_ARTIFACT is set, and AskUserQuestion, plan mode and SendToProject unless the host
-    // takes permission prompts; so it does (canUseTool), in every mode
-    env: { ...process.env, CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? '1' },
-    settings: {
-      // a commit or a pull request is the agent's, under its own name and account: no
-      // Co-Authored-By, no "Generated with Claude Code", no Claude-Session link. (The guarded git
-      // takes out of a commit what gets through anyway: parts/desk/git/prepare-commit-msg.sh.)
-      attribution: { commit: '', pr: '', sessionUrl: false },
-      // the same, for a Claude Code from before the attribution setting
-      includeCoAuthoredBy: false,
-      // with handoffs, an idle agent hands off (handoff.ts checkIdle) instead of Claude Code
-      // compacting it while idle
-      ...(handoff ? { idleCompaction: false } : {}),
-    },
-    canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => host.canUseTool(toolName, input, signal),
-    // with WSTACK_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
-    // Otherwise nothing asks, and only what needs a person reaches canUseTool: plan approval goes
-    // to the admins as a card, and a question for a person is turned back to be asked on Discord
-    ...(process.env.WSTACK_PERMISSIONS === 'ask'
-      ? { permissionMode: 'default' as const }
-      : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
-    // the conversation goes on across restarts, unless the manager asked for a fresh one (or
-    // there has never been one: continuing nothing is an error). An agent moving over from an
-    // interactive session continues that one
-    ...(resume || (!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd()))) ? { continue: true } : {}),
-    mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
-    hooks: {
-      // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
-      ...(handoff ? { PostCompact: [{ hooks: [async () => (handoff.onCompacted(), {})] }] } : {}),
-      Stop: [
-        {
-          hooks: [
-            async input => {
-              const i = input as { stop_hook_active?: boolean; session_crons?: unknown }
-              host.rememberCrons(i.session_crons)
-              return side.stopGate(i.stop_hook_active === true).catch(e => {
-                log(`stop gate: ${e}`)
-                return {}
-              })
-            },
-          ],
-        },
-      ],
-    },
-    stderr: data => process.stderr.write(data),
+session = harness.start({
+  cwd: process.cwd(),
+  input: host.input(),
+  tools: { instructions: side.instructions(), list: () => side.tools(), call: (name, args) => side.call(name, args) },
+  // the conversation goes on across restarts, unless the manager asked for a fresh one (or
+  // there has never been one: continuing nothing is an error). An agent moving over from an
+  // interactive session continues that one
+  resume: resume || (!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd()))),
+  ask: process.env.WSTACK_PERMISSIONS === 'ask',
+  handoffs: handoff !== null,
+  canUseTool: (toolName, input, signal) => host.canUseTool(toolName, input, signal),
+  onStop: (alreadyBlocked, crons) => {
+    host.rememberCrons(crons)
+    return side.stopGate(alreadyBlocked).catch(e => {
+      log(`stop gate: ${e}`)
+      return {}
+    })
   },
+  onCompacted: () => handoff?.onCompacted(),
+  log,
 })
 
 // how much of the plan is used, on every message (usage.ts): asked of the session every few minutes
-const askUsage = sdkUsage(session)
+const askUsage = session.usage
 if (askUsage) {
   const usage = new UsageWatch(askUsage, log)
   usage.start()
   host.usage = () => usage.text()
-} else log('usage: the SDK has no usage call under the name usage.ts knows; messages go without it')
+} else log(`usage: the ${harness.name} session can't say how much of the plan is used; messages go without it`)
 
 if (fresh !== null) void side.announceFreshStart(`${Date.now()}:${fresh}`).catch(e => log(`fresh start notice: ${e}`))
 if (handoff) setInterval(() => handoff.checkIdle(host.probe().status === 'busy'), 60_000)
@@ -307,29 +257,24 @@ void remoteControl()
 
 let checkingUsage = false
 try {
-  for await (const message of session) {
-    host.observe(message)
-    if (handoff) {
-      const t = (message as { type?: string }).type
-      if (t === 'result') handoff.onTurnEnd()
-      // after each step, how full the context is against the compaction threshold (from the last
-      // response's usage and local estimates: no extra model calls)
-      if ((t === 'assistant' || t === 'result') && !checkingUsage) {
-        checkingUsage = true
-        void session
-          .getContextUsage({ detail: 'summary' })
-          .then(u => {
-            // the model's own window, so the marks follow whatever model the agent runs
-            return handoff.onUsage(u.totalTokens, u.maxTokens, host.probe().status === 'busy')
-          })
-          .catch(e => log(`handoff: could not read the context usage (${e})`))
-          .finally(() => (checkingUsage = false))
-      }
+  for await (const event of session.events) {
+    if (event.type === 'log') {
+      log(event.line)
+      continue
     }
-    const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
-    if (m.type === 'command_lifecycle') log(`${m.command_uuid} ${m.state}`)
-    else if (m.type === 'result') log(`turn ended: ${m.subtype}`)
-    else if (m.type === 'system' && m.subtype === 'bridge_state') log(`remote control: ${(message as { state?: string }).state}`)
+    if (event.type !== 'step') host.event(event)
+    if (!handoff) continue
+    if (event.type === 'turn-end') handoff.onTurnEnd()
+    // after each step, how full the context is against the compaction threshold
+    if (event.type === 'step' && !checkingUsage) {
+      checkingUsage = true
+      void session
+        .contextUsage()
+        // the model's own window, so the marks follow whatever model the agent runs
+        .then(u => handoff.onUsage(u.totalTokens, u.maxTokens, host.probe().status === 'busy'))
+        .catch(e => log(`handoff: could not read the context usage (${e})`))
+        .finally(() => (checkingUsage = false))
+    }
   }
 } catch (e) {
   // closing the session for a shutdown ends it this way too
