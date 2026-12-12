@@ -131,20 +131,20 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     expect(readFileSync(join(home, '.claude', 'skills', 'find-skills', 'SKILL.md'), 'utf8')).toBe('find skills, newer\n')
   })
 
-  test('the office token, unless Remote Control has a full login in the home', () => {
+  test("the agent's own login when its home has one, the office token otherwise", () => {
     const { home, start, ran } = office()
-    start()
+    expect(start()).toContain('wstack login ada')
     expect(ran()).toContain('token=office-token')
-    // Remote Control without a full login: the token, and word of how to get one
-    expect(start({ WSTACK_REMOTE_CONTROL: 'Ada' })).toContain('wstack login ada')
+    // Remote Control without its own login: the token, and word that it needs one
+    expect(start({ WSTACK_REMOTE_CONTROL: 'Ada' })).toContain('no Remote Control until it has its own')
     expect(ran()).toContain('token=office-token')
     mkdirSync(join(home, '.claude'), { recursive: true })
     writeFileSync(join(home, '.claude', '.credentials.json'), '{"claudeAiOauth":{}}')
+    // its own login wins, with Remote Control or without
+    expect(start()).toContain('login: its own')
+    expect(ran()).toContain('token=\n')
     start({ WSTACK_REMOTE_CONTROL: 'Ada' })
     expect(ran()).toContain('token=\n')
-    // without Remote Control a full login left in the home is not used
-    start()
-    expect(ran()).toContain('token=office-token')
   })
 
   test('the state folder under its old name is moved once', () => {

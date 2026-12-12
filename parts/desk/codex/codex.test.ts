@@ -253,4 +253,20 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     expect(r.calls).toEqual([{ name: 'reply', args: { text: 'from etc' } }])
     expect(r.stops).toEqual([false])
   }, 30_000)
+
+  test("the agent's memory comes in at the start", async () => {
+    const o = office([{ text: 'ok' }])
+    const home = join(o.cwd, '..', 'home')
+    mkdirSync(join(home, 'memory'), { recursive: true })
+    writeFileSync(join(home, 'memory', 'MEMORY.md'), '- [Deploys](deploys.md) — deploys wait for Sam\n')
+    const before = process.env.HOME
+    process.env.HOME = home
+    cleanups.push(() => (process.env.HOME = before))
+    const r = run(o)
+    r.host.send('hi')
+    await r.turnEnd()
+    const sent = JSON.stringify(o.fake.requests[0])
+    expect(sent).toContain('deploys wait for Sam')
+    expect(sent).toContain(join(home, 'memory'))
+  }, 30_000)
 })

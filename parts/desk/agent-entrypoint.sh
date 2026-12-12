@@ -71,17 +71,18 @@ else
   fs.writeFileSync(path, JSON.stringify(config, null, 2))
   ' "$work"
 
-  # the login. Every agent gets the office's token (the Secret claude-login, from `claude
-  # setup-token`), but a token can't run Remote Control, which needs a full login (`wstack login
-  # <id>` keeps one in the home). Claude Code takes CLAUDE_CODE_OAUTH_TOKEN over a full login, so an
-  # agent with Remote Control and a full login of its own drops the token
-  if [ -n "${WSTACK_REMOTE_CONTROL:-}" ]; then
-    if [ -s "$HOME/.claude/.credentials.json" ]; then
-      unset CLAUDE_CODE_OAUTH_TOKEN
-      echo "login: the full login in this home (for Remote Control)"
-    else
-      echo "login: no full login in this home, so no Remote Control (wstack login ${WSTACK_AGENT_ID:-<id>})"
-    fi
+  # the login: the agent's own, when its home has one (`wstack login <id>` makes it), so each agent
+  # can be signed out alone and has Remote Control; otherwise the office's token (the Secret
+  # claude-login, from `claude setup-token`), which can't run Remote Control. Claude Code takes
+  # CLAUDE_CODE_OAUTH_TOKEN over a full login, so an agent with its own drops the token
+  if [ -s "$HOME/.claude/.credentials.json" ]; then
+    unset CLAUDE_CODE_OAUTH_TOKEN
+    echo "login: its own (in this home)"
+  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    echo "login: the office's token (wstack login ${WSTACK_AGENT_ID:-<id>} gives it its own)"
+    [ -n "${WSTACK_REMOTE_CONTROL:-}" ] && echo "login: so no Remote Control until it has its own"
+  else
+    echo "login: none: sign it in with wstack login ${WSTACK_AGENT_ID:-<id>}"
   fi
 fi
 

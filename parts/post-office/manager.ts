@@ -166,6 +166,11 @@ export function curedByFreshStart(error: string | undefined): boolean {
   return /invalid_request|safeguard|refus/i.test(error ?? '')
 }
 
+/** Whether a failed turn means the agent is no longer signed in (its login lapsed, or was never made). */
+export function signedOut(error: string | undefined): boolean {
+  return /unauthori[sz]ed|not logged in|please run \/login|authentication_(error|failed)|oauth token (has )?expired|invalid api key|\b401\b/i.test(error ?? '')
+}
+
 /** Whether another fresh start is allowed, given when the earlier ones were. */
 export function mayRestart(earlier: number[], now: number, perHour: number): boolean {
   return earlier.filter(t => now - t < 60 * 60_000).length < perHour
@@ -270,6 +275,15 @@ export function createManager(
         void freshStart(agent, 'a message was refused by the model').catch(e => log({ agent: agent.name, error: String(e) }))
         return { action: 'fresh start' }
       }
+      if (report.event === 'failed' && signedOut(report.error)) {
+        hooks.notice?.({
+          agent: agent.id,
+          name: agent.name,
+          text: `${agent.name} isn't signed in (${(report.error ?? '').slice(0, 200)}). Sign it in again with \`/wstack login agent:${agent.id}\`, then restart it.`,
+          actions: ['restart'],
+        })
+        return { action: 'noted' }
+      }
       if (report.event === 'failed') {
         hooks.notice?.({ agent: agent.id, name: agent.name, text: `${agent.name}'s turn failed: ${(report.error ?? 'no reason given').slice(0, 300)}`, actions: ['restart', 'fresh'] })
       }
@@ -359,16 +373,19 @@ export function createManager(
       return { action: 'read', name: agent.name, text: await runner.logs(agent, n) }
     },
 
-    /** Starts Claude Code's sign-in on the agent's desk: the link to sign in at. */
-    async login(name: string, console = false): Promise<{ action: string; name?: string; url?: string }> {
+    /**
+     * Starts the sign-in on the agent's desk: the link to sign in at. A Codex agent's comes with
+     * the code to type on that page; a Claude agent's page shows a code to send back (loginCode).
+     */
+    async login(name: string, console = false): Promise<{ action: string; name?: string; url?: string; code?: string }> {
       const agent = find(name)
       if (!agent) return { action: 'unknown agent' }
       log({ agent: agent.name, action: 'login' })
-      const { url } = await desk<{ url: string }>(agent, 'login-start', { console })
-      return { action: 'waiting for the code', name: agent.name, url }
+      const { url, code } = await desk<{ url: string; code?: string }>(agent, 'login-start', { console })
+      return code ? { action: 'waiting for the code to be entered', name: agent.name, url, code } : { action: 'waiting for the code', name: agent.name, url }
     },
 
-    /** The code the sign-in page showed, for the login started on the agent's desk. */
+    /** The code the sign-in page showed, for the login started on the agent's desk (for Codex: whether it finished). */
     async loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }> {
       const agent = find(name)
       if (!agent) return { action: 'unknown agent' }

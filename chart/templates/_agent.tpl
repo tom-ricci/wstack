@@ -1,6 +1,14 @@
 {{/*
+What runs an agent's session: its own harness, the office's, or claude. (dict "root" $ "agent" $agent)
+*/}}
+{{- define "wstack.harnessOf" -}}
+{{- .agent.harness | default .root.Values.harness | default "claude" -}}
+{{- end }}
+
+{{/*
 The agent's own environment: who it is, its git and GitHub identity, Remote Control, the office's
-version (for the notices after an update), and its model and effort over the office's.
+version (for the notices after an update), what runs its session, and its model and effort over
+the office's.
 (dict "root" $ "agent" $agent)
 */}}
 {{- define "wstack.agentEnv" -}}
@@ -32,13 +40,19 @@ version (for the notices after an update), and its model and effort over the off
 - name: CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX
   value: {{ $remote | quote }}
 {{- end }}
-{{- /* the office's env, its model and effort, then the agent's env, its model and effort: each key the agent's own when it has one */}}
+{{- $harness := include "wstack.harnessOf" (dict "root" .root "agent" $agent) }}
+- name: WSTACK_HARNESS
+  value: {{ $harness | quote }}
+{{- /* the office's env, its model and effort, then the agent's env, its model and effort: each key the agent's own when it has one. The model and effort are its harness's */}}
+{{- $modelKey := ternary "WSTACK_CODEX_MODEL" "ANTHROPIC_MODEL" (eq $harness "codex") }}
+{{- $effortKey := ternary "WSTACK_CODEX_EFFORT" "CLAUDE_CODE_EFFORT_LEVEL" (eq $harness "codex") }}
+{{- $officeDefaults := ternary ($values.codex | default dict) (dict "model" $values.model "effort" $values.effort) (eq $harness "codex") }}
 {{- $office := dict }}
-{{- with $values.model }}{{ $_ := set $office "ANTHROPIC_MODEL" . }}{{ end }}
-{{- with $values.effort }}{{ $_ := set $office "CLAUDE_CODE_EFFORT_LEVEL" . }}{{ end }}
+{{- with $officeDefaults.model }}{{ $_ := set $office $modelKey . }}{{ end }}
+{{- with $officeDefaults.effort }}{{ $_ := set $office $effortKey . }}{{ end }}
 {{- $own := dict }}
-{{- with $agent.model }}{{ $_ := set $own "ANTHROPIC_MODEL" . }}{{ end }}
-{{- with $agent.effort }}{{ $_ := set $own "CLAUDE_CODE_EFFORT_LEVEL" . }}{{ end }}
+{{- with $agent.model }}{{ $_ := set $own $modelKey . }}{{ end }}
+{{- with $agent.effort }}{{ $_ := set $own $effortKey . }}{{ end }}
 {{- range $k, $v := merge (dict) $own ($agent.env | default dict) $office ($values.env | default dict) }}
 - name: {{ $k }}
   value: {{ $v | quote }}

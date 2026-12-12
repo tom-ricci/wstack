@@ -1,12 +1,17 @@
 #!/usr/bin/env bun
 /**
- * wstack-codex-hook <event>: a Codex hook that asks the desk (over codex.sock in WSTACK_STATE_DIR).
- * `stop` is the Stop gate: a turn about to end with messages from people that have no outcome yet
- * goes on once, told which (common/stopgate.ts). Codex gives the hook its input on stdin and reads
- * its decision from stdout; if the desk can't be asked, the turn ends as it would have.
+ * wstack-codex-hook <event>: the desk's Codex hooks. Codex gives a hook its input on stdin and reads
+ * its answer from stdout.
+ *
+ * - `stop` is the Stop gate, asked of the desk (over codex.sock in WSTACK_STATE_DIR): a turn about to
+ *   end with messages from people that have no outcome yet goes on once, told which
+ *   (common/stopgate.ts). If the desk can't be asked, the turn ends as it would have.
+ * - `session-start` gives the session the agent's memory (memory.ts): how to keep it, and its
+ *   index, at every start, resume and compaction, as Claude Code does for its agents.
  */
 
 import { join } from 'path'
+import { memoryContext } from './memory.ts'
 
 const event = process.argv[2]
 const socket = join(process.env.WSTACK_STATE_DIR ?? join(process.env.HOME ?? '.', '.local', 'state', 'wstack'), 'codex.sock')
@@ -18,4 +23,6 @@ if (event === 'stop') {
   } catch {
     process.stdout.write('{}')
   }
+} else if (event === 'session-start') {
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: memoryContext() } }))
 } else process.stdout.write('{}')

@@ -186,8 +186,23 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
 
     case 'login': {
       const id = agentId(words, 'wstack login <id> [--console]')
-      const started = await office<{ action: string; name?: string; url?: string }>(a, 'POST', '/login', { agent: id, console: flags.console === true })
+      const started = await office<{ action: string; name?: string; url?: string; code?: string }>(a, 'POST', '/login', { agent: id, console: flags.console === true })
       if (!started.url) throw new Failure(`${id}: ${started.action}`)
+      // Codex: the code is typed on the page, and the agent waits for that
+      if (started.code) {
+        a.print(`Open this link and sign in with the ChatGPT account ${started.name ?? id} should use:\n\n  ${started.url}\n\nThen enter this code there: ${started.code} (it expires in fifteen minutes).`)
+        for (;;) {
+          const answer = (await a.ask('press enter once you have entered it (q to stop): ')).trim()
+          if (answer === 'q') throw new Failure('stopped; the sign-in on the agent gives up by itself')
+          const r = await office<{ action: string; ok?: boolean; message?: string }>(a, 'POST', '/login/code', { agent: id, code: '' })
+          if (r.ok) {
+            a.print(`${id} is signed in (${r.message}). Its session uses the new login once it starts again: wstack restart ${id}`)
+            return 0
+          }
+          a.print(`${id}: ${r.message ?? r.action}`)
+          if (!/try again/.test(r.message ?? '')) return 1
+        }
+      }
       a.print(`Open this link and sign in with the account ${started.name ?? id} should use:\n\n  ${started.url}\n\nThe page then shows a code. The sign-in waits ten minutes for it.`)
       for (let tries = 0; tries < 3; tries++) {
         const code = (await a.ask('code: ')).trim()

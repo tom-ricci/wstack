@@ -1,6 +1,6 @@
 apiVersion: v2
 name: wstack
-description: A team of Claude Code agents on Discord, the agentic office. The values describe the whole office.
+description: A team of Claude Code and Codex agents on Discord, the agentic office. The values describe the whole office.
 type: application
 # one version for the chart, its images and the CLI. A release (a v* tag) sets both to the tag's
 # version; appVersion is also the tag of the images the chart runs (images.tag in the values)

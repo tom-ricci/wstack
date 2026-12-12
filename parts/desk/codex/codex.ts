@@ -240,7 +240,8 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
       // the turn ended in between, or can't take it now (a compaction): it starts the next one
       log(`could not hand over ${m.uuid} now (${e instanceof Error ? e.message : e}); it waits for the turn to end`)
       waiting.push(m)
-      if (!active) void send(waiting.shift()!)
+      // no turn to wait for: try again in a moment
+      if (!active) setTimeout(() => !active && waiting.length && void send(waiting.shift()!), 2000)
     }
   }
 
