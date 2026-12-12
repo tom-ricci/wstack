@@ -35,7 +35,7 @@ export interface Ops {
   startAllAgain(): Promise<void>
   status(): Promise<AgentStatus[]>
   logs(name: string, lines?: number): Promise<{ action: string; name?: string; text?: string }>
-  login(name: string): Promise<{ action: string; name?: string; url?: string }>
+  login(name: string): Promise<{ action: string; name?: string; url?: string; code?: string }>
   loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }>
   signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]>
 }
@@ -159,6 +159,16 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
       case 'login': {
         const r = await deps.ops.login(target)
         if (!r.url) return { reply: `${target}: ${r.action}` }
+        // Codex: the code is typed on the page, and nothing comes back
+        if (r.code) {
+          return {
+            reply:
+              `Open this link and sign in with the ChatGPT account ${r.name} should use:\n${r.url}\n\n` +
+              `Then enter this code there: **${r.code}** (it expires in fifteen minutes). Press **Done** once you have.`,
+            buttons: [[`login-done:${target}`, 'Done']],
+            log: `${userName} started a sign-in for ${r.name}`,
+          }
+        }
         return {
           reply:
             `Open this link and sign in with the account ${r.name} should use:\n${r.url}\n\n` +
@@ -192,6 +202,11 @@ export async function press(deps: BotDeps, userId: string, userName: string, cus
   const name = rest.join(':')
   if (action === 'restart') return respond(deps, userId, userName, 'restart', { agent: name })
   if (action === 'fresh') return respond(deps, userId, userName, 'fresh', { agent: name })
+  if (action === 'login-done') {
+    const r = await deps.ops.loginCode(name, '')
+    if (r.ok) return { reply: `${name} is signed in (${r.message}). Its session uses the new login once it starts again: \`/wstack restart agent:${name}\`.`, log: `${userName} signed ${name} in` }
+    return { reply: `${name}: ${r.message ?? r.action}`, ...(/try again/.test(r.message ?? '') ? { buttons: [[`login-done:${name}`, 'Done']] } : {}) }
+  }
   return { reply: 'That button no longer does anything.' }
 }
 

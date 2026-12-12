@@ -7,11 +7,11 @@ Every setting of the chart. The values describe the whole office; [examples/valu
 is a whole example to copy, and [setup.md](setup.md) says how to install it. Required:
 `admins`, `agents`.
 
-The office's values. values.schema.json checks every field, docs/values.md describes them all (made from this file's comments and the schema: bun scripts/values-doc.ts), and examples/values.yaml is a whole example. Secrets are never values: each agent's bot token is the Secret agent-&lt;id> (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN), and the manager's admin secret is the optional Secret manager-admin (WSTACK_ADMIN_SECRET). An agent's GitHub token is the optional Secret github-&lt;id> (token), and the files of its own secrets are the Secret secrets-&lt;id> (see agents[].secrets).
+The office's values. values.schema.json checks every field, docs/values.md describes them all (made from this file's comments and the schema: bun scripts/values-doc.ts), and examples/values.yaml is a whole example. Secrets are never values: each agent's bot token is the Secret agent-&lt;id> (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN: the fallback for a Claude agent without a login of its own, and the router's and airlock's), and the manager's admin secret is the optional Secret manager-admin (WSTACK_ADMIN_SECRET). An agent's GitHub token is the optional Secret github-&lt;id> (token), and the files of its own secrets are the Secret secrets-&lt;id> (see agents[].secrets).
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`model`](#model) · [`effort`](#effort) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -23,6 +23,7 @@ Type: object.
 | --- | --- | --- | --- |
 | `images.registry` | string | `ghcr.io/tom-ricci` | the registry and owner (default ghcr.io/tom-ricci); empty for images loaded by hand |
 | `images.tag` | string | `""` | the images' tag; empty for the chart's appVersion |
+| `images.pullPolicy` | "IfNotPresent" \| "Always" \| "Never" | `IfNotPresent` | how they are pulled: IfNotPresent, or Never for images loaded into the node and in no registry (k3s's own images folder, say): a pod then waits for its image to be loaded |
 
 ## image
 
@@ -251,17 +252,34 @@ every agent's managed CLAUDE.md (/etc/claude-code/CLAUDE.md) starts with an intr
 
 Type: string. Default: `""`.
 
+## harness
+
+what runs every agent's session: claude (Claude Code) or codex (Codex). An agent's own wins. A Codex agent signs in with ChatGPT on its own (wstack login &lt;id>): its login can't be shared
+
+Type: "claude" \| "codex". Default: `claude`.
+
 ## model
 
-every agent's model and effort level; an agent's own wins (and env, below, can set them too)
+every Claude agent's model and effort level; an agent's own wins (and env, below, can set them too)
 
 Type: string. Default: `""`.
 
 ## effort
 
-every agent's effort level (CLAUDE_CODE_EFFORT_LEVEL); an agent's own wins
+every Claude agent's effort level (CLAUDE_CODE_EFFORT_LEVEL); an agent's own wins
 
 Type: string. Default: `""`.
+
+## codex
+
+every Codex agent's model and reasoning effort (low, medium, high, xhigh, max, ultra, and persistent on GPT-6.3 Astra; "" is Codex's own default); an agent's own wins
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `codex.model` | string | `gpt-6.3-astra` | the model (gpt-6.3-astra) |
+| `codex.effort` | string | `""` | the reasoning effort (low, medium, high, xhigh, max, ultra, persistent); empty: Codex's default |
 
 ## git
 
@@ -318,13 +336,15 @@ botId         its Discord bot's user id
 role          its part in the office (told to it and to its coworkers)
 notes         more for its managed CLAUDE.md, after the policy
 policy        its own policy, in place of the office's
-instructions  its own CLAUDE.md in ~/desk, written over at every start
-model, effort, git.email, github.login, env, image: its own, over the office's
+instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
+harness       claude or codex, over the office's
+model, effort, git.email, github.login, env, image: its own, over the office's (model and
+              effort for its harness)
 secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
               { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
-remoteControl true (its displayName) or a name: its session shows in claude.ai/code. A setup-token
-              can't do that, so it uses the full login kept in its home (`wstack login <id>`)
-              over the office's token
+remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude
+              agents only). The office's token can't do that: it needs the agent's own login
+              (`wstack login <id>`), which an agent uses over the token whenever it has one
 storage       the size of its home volume (10Gi), or home: { hostPath } for a folder on the node
               that already exists, owned by uid 1500
 idleNudge, volumes, volumeMounts, ports
@@ -343,15 +363,16 @@ Each entry needs `id`, `botId`.
 | `agents[].role` | string |  | the agent's part in the office, told to it and to its coworkers |
 | `agents[].notes` | string |  | more for this agent's managed CLAUDE.md, after the policy |
 | `agents[].instructions` | string |  | the agent's own CLAUDE.md, in ~/desk, written over at every start |
-| `agents[].model` | string |  | this agent's model, over the office's |
-| `agents[].effort` | string |  | this agent's effort level, over the office's |
+| `agents[].harness` | "claude" \| "codex" |  | what runs this agent's session, over the office's |
+| `agents[].model` | string |  | this agent's model, over the office's for its harness |
+| `agents[].effort` | string |  | this agent's effort level, over the office's for its harness |
 | `agents[].git` | object |  | this agent's git email, over the office's |
 | `agents[].git.email` | string |  |  |
 | `agents[].github` | object |  | the GitHub account this agent's token belongs to, over the office's |
 | `agents[].github.login` | string |  |  |
 | `agents[].secrets` | map of string |  | files in /run/wstack/secrets, read-only: { &lt;file>: &lt;key in the Secret secrets-&lt;id>> } |
 | `agents[].storage` | string |  | the size of the agent's home volume (default 10Gi) |
-| `agents[].remoteControl` | string \| boolean |  | the agent's session shows in claude.ai/code, under its displayName (true) or this name. Needs a full login in its home (wstack login &lt;id>), which it then uses over the office's token |
+| `agents[].remoteControl` | string \| boolean |  | the agent's session shows in claude.ai/code, under its displayName (true) or this name (Claude agents only). Needs the agent's own login (wstack login &lt;id>), which it uses over the office's token whenever it has one |
 | `agents[].idleNudge` | integer |  | minutes idle before this agent is nudged (programs.idleNudge.idle otherwise) |
 | `agents[].image` | string |  | this agent's own image (one with more tools baked in: mkAgentImage) |
 | `agents[].env` | map of string |  | this agent's environment variables, over the office's env |

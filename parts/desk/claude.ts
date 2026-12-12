@@ -1,0 +1,112 @@
+/**
+ * The Claude Code harness: a headless Claude Code session through the Agent SDK, which runs the
+ * CLI in stream-json mode. The desk owns the session's input and reads its output, so the session's
+ * state is known: each message handed over has a uuid, and the CLI reports when it is queued,
+ * started, completed or cancelled; a turn ends with a result (claude-events.ts). A follow-up that
+ * should stop the turn is sent after interrupt(), which stops exactly what was running at that
+ * moment: a message enqueued after it is never stopped by it.
+ */
+
+import { query } from '@anthropic-ai/claude-agent-sdk'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+import { readdirSync } from 'fs'
+import { join } from 'path'
+import { claudeEvents } from './claude-events.ts'
+import type { Harness, HarnessSession, SessionEvent, StartOptions } from './harness.ts'
+import { sdkUsage } from './usage.ts'
+
+/** Whether Claude Code has a conversation to continue in this folder (it keeps them by folder). */
+function hasConversation(cwd: string): boolean {
+  const dir = join(process.env.HOME ?? '', '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'))
+  try {
+    return readdirSync(dir).some(f => f.endsWith('.jsonl'))
+  } catch {
+    return false
+  }
+}
+
+function start(o: StartOptions): HarnessSession {
+  // the tools are offered here and passed on to the post office
+  const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: o.tools.instructions })
+  tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: o.tools.list() as never }))
+  tools.server.setRequestHandler(CallToolRequestSchema, async request =>
+    o.tools.call(request.params.name, request.params.arguments as Record<string, unknown> | undefined) as never,
+  )
+
+  const session = query({
+    prompt: o.input as AsyncIterable<never>,
+    options: {
+      cwd: o.cwd,
+      pathToClaudeCodeExecutable: process.env.CLAUDE_BIN ?? Bun.which('claude') ?? 'claude',
+      systemPrompt: { type: 'preset', preset: 'claude_code' },
+      settingSources: ['user', 'project', 'local'],
+      // the same tools as an interactive session. An SDK session leaves out the Artifact tools unless
+      // CLAUDE_CODE_ARTIFACT is set, and AskUserQuestion, plan mode and SendToProject unless the host
+      // takes permission prompts; so it does (canUseTool), in every mode
+      env: { ...process.env, CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? '1' },
+      settings: {
+        // a commit or a pull request is the agent's, under its own name and account: no
+        // Co-Authored-By, no "Generated with Claude Code", no Claude-Session link. (The guarded git
+        // takes out of a commit what gets through anyway: parts/desk/git/prepare-commit-msg.sh.)
+        attribution: { commit: '', pr: '', sessionUrl: false },
+        // the same, for a Claude Code from before the attribution setting
+        includeCoAuthoredBy: false,
+        // with handoffs, an idle agent hands off (handoff.ts checkIdle) instead of Claude Code
+        // compacting it while idle
+        ...(o.handoffs ? { idleCompaction: false } : {}),
+      },
+      canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => o.canUseTool(toolName, input, signal),
+      // with WSTACK_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
+      // Otherwise nothing asks, and only what needs a person reaches canUseTool: plan approval goes
+      // to the admins as a card, and a question for a person is turned back to be asked on Discord
+      ...(o.ask
+        ? { permissionMode: 'default' as const }
+        : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
+      ...(o.resume ? { continue: true } : {}),
+      mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
+      hooks: {
+        // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
+        ...(o.handoffs ? { PostCompact: [{ hooks: [async () => (o.onCompacted(), {})] }] } : {}),
+        Stop: [
+          {
+            hooks: [
+              async input => {
+                const i = input as { stop_hook_active?: boolean; session_crons?: unknown }
+                return o.onStop(i.stop_hook_active === true, i.session_crons)
+              },
+            ],
+          },
+        ],
+      },
+      stderr: data => process.stderr.write(data),
+    },
+  })
+
+  async function* events(): AsyncGenerator<SessionEvent> {
+    for await (const message of session) {
+      yield* claudeEvents(message)
+      const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
+      // after each step, how full the context is against the compaction threshold
+      if (m.type === 'assistant' || m.type === 'result') yield { type: 'step' }
+      if (m.type === 'command_lifecycle') yield { type: 'log', line: `${m.command_uuid} ${m.state}` }
+      else if (m.type === 'result') yield { type: 'log', line: `turn ended: ${m.subtype}` }
+      else if (m.type === 'system' && m.subtype === 'bridge_state') yield { type: 'log', line: `remote control: ${(message as { state?: string }).state}` }
+    }
+  }
+
+  return {
+    events: events(),
+    interrupt: async () => (await session.interrupt()) as { still_queued?: string[] } | undefined,
+    close: () => session.close(),
+    // from the last response's usage and local estimates: no extra model calls
+    contextUsage: async () => {
+      const u = await session.getContextUsage({ detail: 'summary' })
+      return { totalTokens: u.totalTokens, maxTokens: u.maxTokens }
+    },
+    usage: sdkUsage(session),
+    raw: session,
+  }
+}
+
+export const claude: Harness = { name: 'claude', hasConversation, start }

@@ -143,7 +143,7 @@ async function run(seed: number): Promise<Run> {
         if (self.host && self.turn?.running) {
           self.host.observe({ type: 'command_lifecycle', command_uuid: self.turn.running, state: 'cancelled' })
           self.turn.running = null
-          await self.host.interrupt({ async *[Symbol.asyncIterator]() {}, interrupt: async () => ({ still_queued: [...self.turn!.waiting] }) })
+          await self.host.interrupt({ interrupt: async () => ({ still_queued: [...self.turn!.waiting] }) })
           self.host.observe({ type: 'result', subtype: 'error_during_execution' })
         }
       },

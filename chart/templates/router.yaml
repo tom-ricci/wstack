@@ -35,7 +35,7 @@ spec:
       containers:
         - name: router
           image: {{ include "wstack.image" (dict "root" $ "part" "router" "image" .Values.routerImage) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [bun, /opt/wstack/parts/router/decide.ts]
           env:
             - name: WSTACK_DECIDE_CONFIG

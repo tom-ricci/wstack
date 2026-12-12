@@ -1,0 +1,334 @@
+/**
+ * The Codex harness: a Codex session through `codex app-server`, which a program drives over
+ * JSON-RPC (rpc.ts). The desk starts or resumes a thread, and every message it hands over either
+ * starts a turn or, while one runs, is steered into it (the way Claude Code takes a message at its
+ * next step). Each message carries the desk's uuid (clientUserMessageId), and Codex reports it back
+ * when the message goes into the conversation, so the desk knows when the agent has read it.
+ *
+ * What Codex reports becomes the desk's SessionEvents: turns starting and ending (and why they
+ * failed, the plan's limit among them), token usage against the model's window (for handoffs),
+ * compaction, and the plan's rate limits.
+ *
+ * The office's tools and the Stop gate reach the desk through a local socket (codex.sock in the
+ * state folder): Codex runs `wstack-codex-tools` as an MCP server (tools.ts) and
+ * `wstack-codex-hook stop` as its Stop hook (hook.ts), and both ask the desk over the socket. Both
+ * are set in Codex's config (the image's /etc/codex/config.toml); the desk trusts its own hooks
+ * when it starts, since Codex runs no hook nobody has trusted.
+ */
+
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import type { Harness, HarnessSession, SessionEvent, StartOptions } from '../harness.ts'
+import type { UserMessage } from '../session-host.ts'
+import type { Usage } from '../usage.ts'
+import { Rpc, RpcError, spawnAppServer, type Transport } from './rpc.ts'
+
+/** What marks a hook as the desk's own, to trust at start. */
+export const HOOK_COMMAND = 'wstack-codex-hook'
+
+const stateDir = () => process.env.WSTACK_STATE_DIR ?? join(process.env.HOME ?? '.', '.local', 'state', 'wstack')
+const threadFile = (dir: string) => join(dir, 'codex-thread')
+
+/** The thread this agent's conversation is, if it has one. */
+function savedThread(dir: string): string | null {
+  try {
+    return readFileSync(threadFile(dir), 'utf8').trim() || null
+  } catch {
+    return null
+  }
+}
+
+type TokenUsage = { total: { totalTokens: number }; last: { totalTokens: number; inputTokens: number; outputTokens: number }; modelContextWindow: number | null }
+type Window = { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null } | null
+type RateLimits = { primary: Window; secondary: Window; rateLimitReachedType: string | null }
+type Turn = { id: string; status: 'completed' | 'interrupted' | 'failed' | 'inProgress'; error: { message: string; codexErrorInfo: unknown; additionalDetails?: string | null } | null }
+
+export type CodexOptions = {
+  /** The state folder: the thread id and the socket live there. */
+  stateDir?: string
+  /** How to reach the app-server (tests give their own). */
+  transport?: () => Transport
+  /** The model and its reasoning effort, if not Codex's own default. */
+  model?: string
+  effort?: string
+}
+
+/** The plan's windows as usage.ts knows them: the shorter one is the five-hour window, the longer the week. */
+export function codexUsage(r: RateLimits | null | undefined): Usage {
+  const windows = [r?.primary, r?.secondary].filter((w): w is NonNullable<Window> => !!w)
+  if (!r || windows.length === 0) return { rate_limits_available: false, rate_limits: null }
+  const asWindow = (w: NonNullable<Window>) => ({ utilization: w.usedPercent, resets_at: w.resetsAt ? new Date(w.resetsAt * 1000).toISOString() : null })
+  const sorted = [...windows].sort((a, b) => (a.windowDurationMins ?? 0) - (b.windowDurationMins ?? 0))
+  const short = sorted.find(w => (w.windowDurationMins ?? 0) < 24 * 60)
+  const long = sorted.find(w => (w.windowDurationMins ?? 0) >= 24 * 60)
+  return { rate_limits_available: true, rate_limits: { five_hour: short ? asWindow(short) : null, seven_day: long ? asWindow(long) : null } }
+}
+
+/** When the plan's limit that was reached resets (ms), from the windows that are used up. */
+function limitResets(r: RateLimits): number | undefined {
+  const full = [r.primary, r.secondary].filter((w): w is NonNullable<Window> => !!w && w.usedPercent >= 100 && !!w.resetsAt)
+  if (full.length === 0) return undefined
+  return Math.max(...full.map(w => w.resetsAt! * 1000))
+}
+
+/** The desk's message as Codex input: its text, and its images. */
+function input(m: UserMessage): unknown[] {
+  const content = m.message.content
+  if (typeof content === 'string') return [{ type: 'text', text: content, text_elements: [] }]
+  const out: unknown[] = []
+  for (const part of content as { type?: string; text?: string; source?: { type?: string; media_type?: string; data?: string; url?: string } }[]) {
+    if (part.type === 'text' && typeof part.text === 'string') out.push({ type: 'text', text: part.text, text_elements: [] })
+    else if (part.type === 'image' && part.source?.type === 'base64') out.push({ type: 'image', url: `data:${part.source.media_type};base64,${part.source.data}` })
+    else if (part.type === 'image' && part.source?.url) out.push({ type: 'image', url: part.source.url })
+  }
+  return out
+}
+
+/** A queue of events that the session's consumer reads in order. */
+class EventQueue {
+  private items: SessionEvent[] = []
+  private wake: (() => void) | null = null
+  private ended = false
+  push(e: SessionEvent): void {
+    this.items.push(e)
+    this.wake?.()
+  }
+  end(): void {
+    this.ended = true
+    this.wake?.()
+  }
+  async *[Symbol.asyncIterator](): AsyncGenerator<SessionEvent> {
+    while (true) {
+      while (this.items.length) yield this.items.shift()!
+      if (this.ended) return
+      await new Promise<void>(r => (this.wake = r))
+      this.wake = null
+    }
+  }
+}
+
+export function codexHarness(options: CodexOptions = {}): Harness {
+  const dir = () => options.stateDir ?? stateDir()
+  return {
+    name: 'codex',
+    hasConversation: () => savedThread(dir()) !== null,
+    start: o => start(o, { ...options, stateDir: dir() }),
+  }
+}
+
+function start(o: StartOptions, options: CodexOptions & { stateDir: string }): HarnessSession {
+  const events = new EventQueue()
+  const emit = (e: SessionEvent) => events.push(e)
+  const log = (line: string) => emit({ type: 'log', line })
+
+  const transport =
+    options.transport?.() ??
+    (() => {
+      const spawned = spawnAppServer([process.env.CODEX_BIN ?? Bun.which('codex') ?? 'codex', 'app-server'], process.env, o.log)
+      void spawned.exited.then(code => log(`the app-server exited (${code})`))
+      return spawned.transport
+    })()
+  const rpc = new Rpc(transport, o.log)
+
+  let threadId: string | null = null
+  /** The turn running, if any. */
+  let active: string | null = null
+  /** Messages that couldn't go into the running turn: each starts the next turn, in order. */
+  const waiting: UserMessage[] = []
+  let tokens: TokenUsage | null = null
+  let limits: RateLimits | null = null
+  let limited = false
+  /** Called once the thread is ready. */
+  let ready!: () => void
+  const threadReady = new Promise<void>(r => (ready = r))
+
+  // the office's tools and the Stop gate, for wstack-codex-tools and wstack-codex-hook
+  mkdirSync(options.stateDir, { recursive: true })
+  const socketPath = join(options.stateDir, 'codex.sock')
+  rmSync(socketPath, { force: true })
+  const socket = Bun.serve({
+    unix: socketPath,
+    async fetch(request) {
+      const url = new URL(request.url)
+      const body = request.method === 'POST' ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {}
+      if (url.pathname === '/instructions') return new Response(o.tools.instructions)
+      if (url.pathname === '/tools/list') return Response.json({ tools: o.tools.list() })
+      if (url.pathname === '/tools/call') return Response.json(await o.tools.call(String(body.name), body.arguments as Record<string, unknown> | undefined))
+      if (url.pathname === '/hook/stop') return Response.json(await o.onStop(body.stop_hook_active === true, undefined))
+      return new Response('not found', { status: 404 })
+    },
+  })
+
+  rpc.onNotification = (method, p) => {
+    switch (method) {
+      case 'turn/started':
+        active = p.turn.id
+        break
+      case 'item/started':
+        if (p.item?.type === 'userMessage' && p.item.clientId) emit({ type: 'lifecycle', uuid: p.item.clientId, state: 'started' })
+        else if (p.item?.type === 'contextCompaction') log('compacting')
+        break
+      case 'item/completed':
+        if (p.item?.type === 'userMessage') break
+        emit({ type: 'activity' })
+        if (p.item?.type === 'contextCompaction') o.onCompacted()
+        break
+      case 'thread/tokenUsage/updated':
+        tokens = p.tokenUsage
+        emit({ type: 'step' })
+        break
+      case 'account/rateLimits/updated': {
+        limits = p.rateLimits
+        if (limits!.rateLimitReachedType) {
+          limited = true
+          emit({ type: 'rate-limit', status: 'rejected', ...(limitResets(limits!) ? { resetsAt: limitResets(limits!) } : {}) })
+        } else if (limited) {
+          limited = false
+          emit({ type: 'rate-limit', status: 'allowed' })
+        }
+        break
+      }
+      case 'turn/completed': {
+        const turn = p.turn as Turn
+        if (active === turn.id) active = null
+        const info = turn.error?.codexErrorInfo
+        const error = turn.error ? `${turn.status}: ${turn.error.message}${typeof info === 'string' ? ` (${info})` : ''}` : turn.status
+        emit({ type: 'turn-end', ok: turn.status === 'completed', ...(turn.status === 'completed' ? {} : { error }), ...(info === 'usageLimitExceeded' ? { limit: true } : {}) })
+        log(`turn ended: ${turn.status}`)
+        // what waited for this turn to end starts the next
+        if (!active && waiting.length) void send(waiting.shift()!)
+        break
+      }
+      case 'error':
+        if (!p.willRetry) log(`error: ${p.error?.message ?? JSON.stringify(p).slice(0, 300)}`)
+        break
+    }
+  }
+
+  // what Codex asks: approvals go to the admins as cards, questions for a person back to Discord
+  rpc.onRequest = async (method, p) => {
+    const ask = async (tool: string, input: Record<string, unknown>) => (await o.canUseTool(tool, input, new AbortController().signal)).behavior === 'allow'
+    switch (method) {
+      case 'item/commandExecution/requestApproval':
+        return { decision: (await ask('Bash', { command: p.command ?? '', description: p.reason ?? '' })) ? 'accept' : 'decline' }
+      case 'item/fileChange/requestApproval':
+        return { decision: (await ask('Edit', { description: p.reason ?? 'a change to files' })) ? 'accept' : 'decline' }
+      case 'item/tool/requestUserInput': {
+        const answer = await o.canUseTool('AskUserQuestion', { questions: p.questions }, new AbortController().signal)
+        const text = answer.behavior === 'deny' ? answer.message : ''
+        return { answers: Object.fromEntries((p.questions as { id: string }[]).map(q => [q.id, { answers: [text] }])) }
+      }
+      case 'mcpServer/elicitation/request':
+        return { action: 'decline', content: null, _meta: null }
+      default:
+        throw new Error(`wstack does not answer ${method}`)
+    }
+  }
+
+  /** Hands a message over: it starts a turn, or goes into the one running. */
+  async function send(m: UserMessage): Promise<void> {
+    await threadReady
+    const params = { threadId, input: input(m), clientUserMessageId: m.uuid }
+    emit({ type: 'lifecycle', uuid: m.uuid, state: 'queued' })
+    try {
+      if (active) await rpc.request('turn/steer', { ...params, expectedTurnId: active })
+      else {
+        const r = await rpc.request<{ turn: { id: string } }>('turn/start', params)
+        active ??= r.turn.id
+      }
+    } catch (e) {
+      // the turn ended in between, or can't take it now (a compaction): it starts the next one
+      log(`could not hand over ${m.uuid} now (${e instanceof Error ? e.message : e}); it waits for the turn to end`)
+      waiting.push(m)
+      // no turn to wait for: try again in a moment
+      if (!active) setTimeout(() => !active && waiting.length && void send(waiting.shift()!), 2000)
+    }
+  }
+
+  async function begin(): Promise<void> {
+    await rpc.request('initialize', { clientInfo: { name: 'wstack', title: 'wstack desk', version: process.env.WSTACK_OFFICE_VERSION ?? '0.0.0' }, capabilities: null })
+    rpc.notify('initialized')
+    await trustOwnHooks(rpc, o.cwd, o.log)
+    const settings = {
+      cwd: o.cwd,
+      approvalPolicy: o.ask ? 'on-request' : 'never',
+      sandbox: o.ask ? 'workspace-write' : 'danger-full-access',
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.effort ? { config: { model_reasoning_effort: options.effort } } : {}),
+    }
+    const saved = savedThread(options.stateDir)
+    if (o.resume && saved) {
+      try {
+        const r = await rpc.request<{ thread: { id: string } }>('thread/resume', { threadId: saved, excludeTurns: true, ...settings })
+        threadId = r.thread.id
+        o.log(`codex: resumed thread ${threadId}`)
+      } catch (e) {
+        o.log(`codex: could not resume thread ${saved} (${e}); starting a new one`)
+      }
+    }
+    if (!threadId) {
+      const r = await rpc.request<{ thread: { id: string } }>('thread/start', settings)
+      threadId = r.thread.id
+      o.log(`codex: started thread ${threadId}`)
+    }
+    writeFileSync(threadFile(options.stateDir), `${threadId}\n`)
+    ready()
+  }
+
+  void (async () => {
+    try {
+      await begin()
+    } catch (e) {
+      o.log(`codex: could not start (${e})`)
+      rpc.close()
+      return
+    }
+    // every message the desk hands over, as it comes
+    for await (const m of o.input) void send(m)
+  })()
+  void rpc.closed.then(() => {
+    socket.stop(true)
+    events.end()
+  })
+
+  return {
+    events,
+    interrupt: async () => {
+      const still_queued = waiting.map(m => m.uuid)
+      if (active && threadId) await rpc.request('turn/interrupt', { threadId, turnId: active }).catch(e => o.log(`codex: interrupt: ${e}`))
+      return { still_queued }
+    },
+    close: () => rpc.close(),
+    contextUsage: async () => {
+      if (!tokens?.modelContextWindow) throw new Error('no token usage yet')
+      return { totalTokens: tokens.last.totalTokens, maxTokens: tokens.modelContextWindow }
+    },
+    usage: async () => {
+      const r = await rpc.request<{ rateLimits: RateLimits }>('account/rateLimits/read')
+      return codexUsage(r.rateLimits)
+    },
+    raw: rpc,
+  }
+}
+
+/**
+ * Codex runs a hook only once someone has trusted it (by its hash). The desk's own hooks (their
+ * command is wstack-codex-hook) are trusted here at every start, so a changed hook is too. Any
+ * other hook stays as the agent left it.
+ */
+export async function trustOwnHooks(rpc: Rpc, cwd: string, log: (line: string) => void): Promise<void> {
+  try {
+    const listed = await rpc.request<{ data: { hooks: { key: string; handlerType: string; command?: string; trustStatus: string; currentHash: string }[] }[] }>('hooks/list', { cwds: [cwd] })
+    const ours = listed.data
+      .flatMap(e => e.hooks)
+      .filter(h => h.handlerType === 'command' && h.command?.includes(HOOK_COMMAND) && h.trustStatus !== 'trusted' && h.trustStatus !== 'managed')
+    if (ours.length === 0) return
+    const value = Object.fromEntries(ours.map(h => [h.key, { trusted_hash: h.currentHash }]))
+    await rpc.request('config/value/write', { keyPath: 'hooks.state', value, mergeStrategy: 'upsert' })
+    log(`codex: trusted the desk's hooks (${ours.map(h => h.key).join(', ')})`)
+  } catch (e) {
+    log(`codex: could not trust the desk's hooks (${e instanceof RpcError ? e.message : e}); the Stop gate is off`)
+  }
+}
+
+export const codex: Harness = codexHarness({ model: process.env.WSTACK_CODEX_MODEL || undefined, effort: process.env.WSTACK_CODEX_EFFORT || undefined })

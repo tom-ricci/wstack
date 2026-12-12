@@ -1,7 +1,8 @@
 # The office's values. values.schema.json checks every field, docs/values.md describes them all
 # (made from this file's comments and the schema: bun scripts/values-doc.ts), and
 # examples/values.yaml is a whole example. Secrets are never values: each agent's bot token is the Secret agent-<id>
-# (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN), and
+# (DISCORD_BOT_TOKEN), the Claude login is the Secret claude-login (CLAUDE_CODE_OAUTH_TOKEN: the
+# fallback for a Claude agent without a login of its own, and the router's and airlock's), and
 # the manager's admin secret is the optional Secret manager-admin (WSTACK_ADMIN_SECRET). An agent's
 # GitHub token is the optional Secret github-<id> (token), and the files of its own secrets are
 # the Secret secrets-<id> (see agents[].secrets).
@@ -13,6 +14,9 @@
 images:
   registry: ghcr.io/tom-ricci
   tag: ""
+  # how they are pulled: IfNotPresent, or Never for images loaded into the node and in no registry
+  # (k3s's own images folder, say): a pod then waits for its image to be loaded
+  pullPolicy: IfNotPresent
 # the agents' image (big: the tools an agent works with): wstack-agent
 image: ""
 # the manager's image: wstack and bun, and nothing an agent needs (it holds no model login):
@@ -162,9 +166,17 @@ env: {}
 # /shared, nix shell, skills...). Then this policy (an agent's own policy replaces it), then the
 # agent's notes
 policy: ""
-# every agent's model and effort level; an agent's own wins (and env, below, can set them too)
+# what runs every agent's session: claude (Claude Code) or codex (Codex). An agent's own wins. A
+# Codex agent signs in with ChatGPT on its own (wstack login <id>): its login can't be shared
+harness: claude
+# every Claude agent's model and effort level; an agent's own wins (and env, below, can set them too)
 model: ""
 effort: ""
+# every Codex agent's model and reasoning effort (low, medium, high, xhigh, max, ultra, and
+# persistent on GPT-6.3 Astra; "" is Codex's own default); an agent's own wins
+codex:
+  model: gpt-6.3-astra
+  effort: ""
 # the agents' git author is their displayName, with this email (the GitHub account's noreply
 # address, say; <id>@wstack.invalid without one). Every commit and tag is signed with a key the
 # agent makes on its first start (~/.ssh/signing_ed25519.pub: add it to the account as a signing
@@ -193,13 +205,15 @@ volumeMounts: []
 #   role          its part in the office (told to it and to its coworkers)
 #   notes         more for its managed CLAUDE.md, after the policy
 #   policy        its own policy, in place of the office's
-#   instructions  its own CLAUDE.md in ~/desk, written over at every start
-#   model, effort, git.email, github.login, env, image: its own, over the office's
+#   instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
+#   harness       claude or codex, over the office's
+#   model, effort, git.email, github.login, env, image: its own, over the office's (model and
+#                 effort for its harness)
 #   secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
 #                 { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
-#   remoteControl true (its displayName) or a name: its session shows in claude.ai/code. A setup-token
-#                 can't do that, so it uses the full login kept in its home (`wstack login <id>`)
-#                 over the office's token
+#   remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude
+#                 agents only). The office's token can't do that: it needs the agent's own login
+#                 (`wstack login <id>`), which an agent uses over the token whenever it has one
 #   storage       the size of its home volume (10Gi), or home: { hostPath } for a folder on the node
 #                 that already exists, owned by uid 1500
 #   idleNudge, volumes, volumeMounts, ports

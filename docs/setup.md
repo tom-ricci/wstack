@@ -6,6 +6,7 @@ the office), a Claude login, and the Secrets the chart reads. Then the install i
 - [What you need](#what-you-need)
 - [Discord](#discord)
 - [The Claude login](#the-claude-login)
+- [Codex agents](#codex-agents)
 - [The Secrets](#the-secrets)
 - [Installing](#installing)
 - [On NixOS](#on-nixos)
@@ -20,8 +21,8 @@ the office), a Claude login, and the Secrets the chart reads. Then the install i
 - **Helm 3.8 or later** (for charts from an OCI registry) and **kubectl**.
 - **A Discord server** you can add bots to, and the user ids of the people who will run the
   office (its admins).
-- **A Claude subscription** whose login the agents share (or a login per agent, for Remote
-  Control).
+- **A Claude subscription** whose login the agents share (or a login per agent), and for agents
+  that run on Codex, **a ChatGPT plan** with Codex, which each of them signs in to on its own.
 
 Turn on Discord's Developer Mode (User Settings, Advanced) so you can copy ids: right-click a
 person, a server or a channel and choose **Copy ID**. Every id in the values is a string of
@@ -80,9 +81,10 @@ claude setup-token    # on any machine with Claude Code: sign in in the browser,
 The token goes in the Secret `claude-login` as `CLAUDE_CODE_OAUTH_TOKEN`. It is a long-lived
 token for one account, made for headless use; usage counts against that account's plan.
 
-**Remote Control** (an agent's session in claude.ai/code and the Claude apps) can't run on a
-setup token, because it needs a full login. An agent with `remoteControl: true` (or a name) in the
-values uses a full login kept in its own home instead of the office's token:
+An agent can also have a login of its own, kept in its home, and then uses it over the office's
+token. That lets you sign one agent out alone, and it's what **Remote Control** (an agent's
+session in claude.ai/code and the Claude apps, `remoteControl` in the values) needs, since a setup
+token can't run it:
 
 ```sh
 wstack login ada          # prints a link: sign in there, then paste the code the page shows
@@ -90,8 +92,30 @@ wstack restart ada        # its session starts again with the new login
 ```
 
 or `/wstack login ada` in Discord, which gives the link and an **Enter code** button. Until it
-has a full login, the agent runs on the office's token without Remote Control. The router and
-the intake always use the token.
+has a login of its own, the agent runs on the office's token, without Remote Control. The router
+and the intake always use the token. If an agent's login lapses, its failed turn comes to the
+ops channel as a notice to sign it in again.
+
+## Codex agents
+
+An agent with `harness: codex` (or the whole office, with `harness: codex` at the top of the
+values) runs on [Codex](https://github.com/openai/codex) instead of Claude Code, with
+`codex.model` (GPT-6.3 Astra by default) and `codex.effort`. Everything else is the same: its
+messages, tools, handoffs, usage on every message, permissions cards and signed commits. What
+Codex has no counterpart for: Remote Control, the agent's own timers (CronCreate), and claude.ai's
+tools such as Artifacts. Its instructions are AGENTS.md, its skills are in `~/.agents/skills`, and
+its memory is `~/memory`, with MEMORY.md given to it at every start.
+
+A Codex agent signs in with ChatGPT on its own: Codex refreshes its login as it goes, so one
+login serves one agent, and there's no office token for it. Turn on device code sign-in in your
+ChatGPT security settings first, then:
+
+```sh
+wstack login hal          # prints a link and a code: sign in there and enter the code
+wstack restart hal        # its session starts again with the new login
+```
+
+or `/wstack login hal` in Discord, which gives the link, the code and a **Done** button.
 
 ## The Secrets
 

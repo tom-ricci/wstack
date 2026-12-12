@@ -131,20 +131,20 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     expect(readFileSync(join(home, '.claude', 'skills', 'find-skills', 'SKILL.md'), 'utf8')).toBe('find skills, newer\n')
   })
 
-  test('the office token, unless Remote Control has a full login in the home', () => {
+  test("the agent's own login when its home has one, the office token otherwise", () => {
     const { home, start, ran } = office()
-    start()
+    expect(start()).toContain('wstack login ada')
     expect(ran()).toContain('token=office-token')
-    // Remote Control without a full login: the token, and word of how to get one
-    expect(start({ WSTACK_REMOTE_CONTROL: 'Ada' })).toContain('wstack login ada')
+    // Remote Control without its own login: the token, and word that it needs one
+    expect(start({ WSTACK_REMOTE_CONTROL: 'Ada' })).toContain('no Remote Control until it has its own')
     expect(ran()).toContain('token=office-token')
     mkdirSync(join(home, '.claude'), { recursive: true })
     writeFileSync(join(home, '.claude', '.credentials.json'), '{"claudeAiOauth":{}}')
+    // its own login wins, with Remote Control or without
+    expect(start()).toContain('login: its own')
+    expect(ran()).toContain('token=\n')
     start({ WSTACK_REMOTE_CONTROL: 'Ada' })
     expect(ran()).toContain('token=\n')
-    // without Remote Control a full login left in the home is not used
-    start()
-    expect(ran()).toContain('token=office-token')
   })
 
   test('the state folder under its old name is moved once', () => {
@@ -153,5 +153,21 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     writeFileSync(join(home, '.local', 'state', 'switchboard', 'record.sqlite'), 'kept')
     start()
     expect(readFileSync(join(home, '.local', 'state', 'wstack', 'record.sqlite'), 'utf8')).toBe('kept')
+  })
+
+  test('a Codex agent: AGENTS.md for the introduction and its own instructions, its skills where Codex looks', () => {
+    const { root, home, start, ran } = office()
+    writeFileSync(join(root, 'introduction.md'), 'You are Ada.\n')
+    writeFileSync(join(root, 'own.md'), 'Work on the engine.\n')
+    const out = start({ WSTACK_HARNESS: 'codex', WSTACK_INTRODUCTION: join(root, 'introduction.md'), AGENT_INSTRUCTIONS: join(root, 'own.md') })
+    expect(out).toContain('harness: codex')
+    expect(readFileSync(join(home, '.codex', 'AGENTS.md'), 'utf8')).toBe('You are Ada.\n')
+    expect(readFileSync(join(home, 'desk', 'AGENTS.md'), 'utf8')).toBe('Work on the engine.\n')
+    expect(readFileSync(join(home, '.agents', 'skills', 'find-skills', 'SKILL.md'), 'utf8')).toBe('find skills\n')
+    // nothing of Claude Code's
+    expect(existsSync(join(home, '.claude.json'))).toBe(false)
+    expect(existsSync(join(home, 'desk', 'CLAUDE.md'))).toBe(false)
+    expect(existsSync(join(home, '.claude', 'skills'))).toBe(false)
+    expect(ran()).toContain(`${home}/desk\n`)
   })
 })

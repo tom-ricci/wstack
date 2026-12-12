@@ -1,13 +1,19 @@
 #!/bin/sh
 # Runs one agent: sets up its home for the day (git, gh, skills, its own start scripts), then the
-# desk hosts its Claude Code session through the Agent SDK (parts/desk/host.ts). The container
+# desk hosts its session (parts/desk/host.ts): Claude Code through the Agent SDK, or Codex through
+# its app-server with WSTACK_HARNESS=codex. The container
 # lives as long as the host does, so the host exiting restarts the agent under the container's
 # restart policy. That is also how an agent gets a fresh conversation: the host leaves a marker
 # and exits, and the next start sees the marker.
 #
 # Expects (the chart sets them):
 #   WSTACK_CONFIG          path to this agent's wstack config (a mounted file)
-#   AGENT_INSTRUCTIONS     optional path to a CLAUDE.md for ~/desk (a mounted file)
+#   AGENT_INSTRUCTIONS     optional path to the agent's own instructions for ~/desk (a mounted
+#                          file): its CLAUDE.md, or AGENTS.md for Codex
+#   WSTACK_HARNESS         claude (the default) or codex
+#   WSTACK_INTRODUCTION    what every agent is told about itself and the office (a mounted file):
+#                          Claude Code reads it where the chart mounts it, Codex as its global
+#                          AGENTS.md (/etc/claude-code/CLAUDE.md by default)
 #   WSTACK_AGENT_ID        the agent's id
 #   WSTACK_DISPLAY_NAME    the agent's name, its git author
 #   WSTACK_GIT_EMAIL       its git email
@@ -31,38 +37,52 @@ state="$HOME/.local/state/wstack"
 if [ -d "$HOME/.local/state/switchboard" ] && [ ! -e "$state" ]; then mv "$HOME/.local/state/switchboard" "$state"; fi
 mkdir -p "$work" "$state"
 cd "$work"
-if [ -n "${AGENT_INSTRUCTIONS:-}" ] && [ -f "$AGENT_INSTRUCTIONS" ]; then install -m 0644 "$AGENT_INSTRUCTIONS" "$work/CLAUDE.md"; fi
+harness=${WSTACK_HARNESS:-claude}
 
-# a home that has never run Claude Code would stop at its first-run questions (theme, and the
-# warning about running without permission prompts), which nobody is there to answer
-if [ ! -f "$HOME/.claude.json" ]; then
-  # with an API key in place of a login, Claude Code also asks once whether to use the key; it
-  # remembers the answer by the key's last 20 characters
-  approved=""
-  [ -n "${ANTHROPIC_API_KEY:-}" ] && approved="$(printf '%s' "$ANTHROPIC_API_KEY" | tail -c 20)"
-  printf '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"theme":"dark","customApiKeyResponses":{"approved":["%s"],"rejected":[]}}\n' "$approved" > "$HOME/.claude.json"
-fi
+if [ "$harness" = codex ]; then
+  # Codex reads AGENTS.md: its global one (the introduction) in its home, and the agent's own in
+  # ~/desk. The rest of its settings are the image's (/etc/codex/config.toml) and the desk's
+  codex_home=${CODEX_HOME:-$HOME/.codex}
+  mkdir -p "$codex_home"
+  intro=${WSTACK_INTRODUCTION:-/etc/claude-code/CLAUDE.md}
+  if [ -f "$intro" ]; then install -m 0644 "$intro" "$codex_home/AGENTS.md"; fi
+  if [ -n "${AGENT_INSTRUCTIONS:-}" ] && [ -f "$AGENT_INSTRUCTIONS" ]; then install -m 0644 "$AGENT_INSTRUCTIONS" "$work/AGENTS.md"; fi
+  echo "harness: codex"
+else
+  if [ -n "${AGENT_INSTRUCTIONS:-}" ] && [ -f "$AGENT_INSTRUCTIONS" ]; then install -m 0644 "$AGENT_INSTRUCTIONS" "$work/CLAUDE.md"; fi
 
-# the folder the agent works in is its own, so it is marked as trusted; Claude Code would
-# otherwise ask at every first start, with "No, exit" as the default answer
-node -e '
-const fs = require("fs"), path = process.env.HOME + "/.claude.json", work = process.argv[1]
-const config = JSON.parse(fs.readFileSync(path, "utf8"))
-config.projects = config.projects || {}
-config.projects[work] = { ...(config.projects[work] || {}), hasTrustDialogAccepted: true }
-fs.writeFileSync(path, JSON.stringify(config, null, 2))
-' "$work"
+  # a home that has never run Claude Code would stop at its first-run questions (theme, and the
+  # warning about running without permission prompts), which nobody is there to answer
+  if [ ! -f "$HOME/.claude.json" ]; then
+    # with an API key in place of a login, Claude Code also asks once whether to use the key; it
+    # remembers the answer by the key's last 20 characters
+    approved=""
+    [ -n "${ANTHROPIC_API_KEY:-}" ] && approved="$(printf '%s' "$ANTHROPIC_API_KEY" | tail -c 20)"
+    printf '{"hasCompletedOnboarding":true,"bypassPermissionsModeAccepted":true,"theme":"dark","customApiKeyResponses":{"approved":["%s"],"rejected":[]}}\n' "$approved" > "$HOME/.claude.json"
+  fi
 
-# the login. Every agent gets the office's token (the Secret claude-login, from `claude
-# setup-token`), but a token can't run Remote Control, which needs a full login (`wstack login
-# <id>` keeps one in the home). Claude Code takes CLAUDE_CODE_OAUTH_TOKEN over a full login, so an
-# agent with Remote Control and a full login of its own drops the token
-if [ -n "${WSTACK_REMOTE_CONTROL:-}" ]; then
+  # the folder the agent works in is its own, so it is marked as trusted; Claude Code would
+  # otherwise ask at every first start, with "No, exit" as the default answer
+  node -e '
+  const fs = require("fs"), path = process.env.HOME + "/.claude.json", work = process.argv[1]
+  const config = JSON.parse(fs.readFileSync(path, "utf8"))
+  config.projects = config.projects || {}
+  config.projects[work] = { ...(config.projects[work] || {}), hasTrustDialogAccepted: true }
+  fs.writeFileSync(path, JSON.stringify(config, null, 2))
+  ' "$work"
+
+  # the login: the agent's own, when its home has one (`wstack login <id>` makes it), so each agent
+  # can be signed out alone and has Remote Control; otherwise the office's token (the Secret
+  # claude-login, from `claude setup-token`), which can't run Remote Control. Claude Code takes
+  # CLAUDE_CODE_OAUTH_TOKEN over a full login, so an agent with its own drops the token
   if [ -s "$HOME/.claude/.credentials.json" ]; then
     unset CLAUDE_CODE_OAUTH_TOKEN
-    echo "login: the full login in this home (for Remote Control)"
+    echo "login: its own (in this home)"
+  elif [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+    echo "login: the office's token (wstack login ${WSTACK_AGENT_ID:-<id>} gives it its own)"
+    [ -n "${WSTACK_REMOTE_CONTROL:-}" ] && echo "login: so no Remote Control until it has its own"
   else
-    echo "login: no full login in this home, so no Remote Control (wstack login ${WSTACK_AGENT_ID:-<id>})"
+    echo "login: none: sign it in with wstack login ${WSTACK_AGENT_ID:-<id>}"
   fi
 fi
 
@@ -105,8 +125,11 @@ fi
 # find-skills, as the image pins it. Written on every start, so a stale or edited copy is replaced.
 # install, not cp: the image's copy is read-only (it is in the nix store), and cp would give the
 # home's copy its mode, so the next start couldn't write over it
+# (Claude Code reads skills from ~/.claude/skills, Codex from ~/.agents/skills)
 if [ -f "$etc/skills/find-skills/SKILL.md" ]; then
-  install -D -m 0644 "$etc/skills/find-skills/SKILL.md" "$HOME/.claude/skills/find-skills/SKILL.md"
+  skills="$HOME/.claude/skills"
+  [ "$harness" = codex ] && skills="$HOME/.agents/skills"
+  install -D -m 0644 "$etc/skills/find-skills/SKILL.md" "$skills/find-skills/SKILL.md"
 fi
 
 # a refused request ends the turn with an error instead of opening a dialog nobody would answer

@@ -41,7 +41,8 @@
       "description": "where the office's own images come from: <registry>/wstack-<part>:<tag>",
       "properties": {
         "registry": { "type": "string", "description": "the registry and owner (default ghcr.io/tom-ricci); empty for images loaded by hand" },
-        "tag": { "type": "string", "description": "the images' tag; empty for the chart's appVersion" }
+        "tag": { "type": "string", "description": "the images' tag; empty for the chart's appVersion" },
+        "pullPolicy": { "enum": ["IfNotPresent", "Always", "Never"], "description": "how they are pulled: Never for images loaded into the node and in no registry, so a pod waits for its image to be loaded" }
       },
       "additionalProperties": false
     },
@@ -74,8 +75,18 @@
     "features": { "type": "object", "additionalProperties": { "type": "boolean" }, "description": "passed to every agent's harness (see Features in parts/common/config.ts)" },
     "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "environment variables every agent gets (an agent's own env wins)" },
     "policy": { "type": "string", "description": "the office's policy, in every agent's managed CLAUDE.md after its introduction; an agent's own policy replaces it" },
-    "model": { "type": "string", "description": "every agent's model (ANTHROPIC_MODEL); an agent's own wins" },
-    "effort": { "type": "string", "description": "every agent's effort level (CLAUDE_CODE_EFFORT_LEVEL); an agent's own wins" },
+    "harness": { "enum": ["claude", "codex"], "description": "what runs every agent's session: Claude Code or Codex; an agent's own wins" },
+    "model": { "type": "string", "description": "every Claude agent's model (ANTHROPIC_MODEL); an agent's own wins" },
+    "effort": { "type": "string", "description": "every Claude agent's effort level (CLAUDE_CODE_EFFORT_LEVEL); an agent's own wins" },
+    "codex": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "every Codex agent's model and reasoning effort; an agent's own wins",
+      "properties": {
+        "model": { "type": "string", "description": "the model (gpt-6.3-astra)" },
+        "effort": { "type": "string", "description": "the reasoning effort (low, medium, high, xhigh, max, ultra, persistent); empty: Codex's default" }
+      }
+    },
     "git": {
       "type": "object",
       "properties": { "email": { "type": "string", "description": "the agents' git email, e.g. the GitHub account's noreply address (<id>@wstack.invalid otherwise)" } },
@@ -261,8 +272,9 @@
           "role": { "type": "string", "description": "the agent's part in the office, told to it and to its coworkers" },
           "notes": { "type": "string", "description": "more for this agent's managed CLAUDE.md, after the policy" },
           "instructions": { "type": "string", "description": "the agent's own CLAUDE.md, in ~/desk, written over at every start" },
-          "model": { "type": "string", "description": "this agent's model, over the office's" },
-          "effort": { "type": "string", "description": "this agent's effort level, over the office's" },
+          "harness": { "enum": ["claude", "codex"], "description": "what runs this agent's session, over the office's" },
+          "model": { "type": "string", "description": "this agent's model, over the office's for its harness" },
+          "effort": { "type": "string", "description": "this agent's effort level, over the office's for its harness" },
           "git": {
             "type": "object",
             "properties": { "email": { "type": "string" } },
@@ -282,7 +294,7 @@
             "additionalProperties": { "type": "string", "pattern": "^[-._A-Za-z0-9]+$" }
           },
           "storage": { "type": "string", "description": "the size of the agent's home volume (default 10Gi)" },
-          "remoteControl": { "type": ["string", "boolean"], "description": "the agent's session shows in claude.ai/code, under its displayName (true) or this name. Needs a full login in its home (wstack login <id>), which it then uses over the office's token" },
+          "remoteControl": { "type": ["string", "boolean"], "description": "the agent's session shows in claude.ai/code, under its displayName (true) or this name (Claude agents only). Needs the agent's own login (wstack login <id>), which it uses over the office's token whenever it has one" },
           "idleNudge": { "type": "integer", "minimum": 1, "description": "minutes idle before this agent is nudged (programs.idleNudge.idle otherwise)" },
           "image": { "type": "string", "description": "this agent's own image (one with more tools baked in: mkAgentImage)" },
           "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "this agent's environment variables, over the office's env" },

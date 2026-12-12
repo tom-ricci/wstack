@@ -74,7 +74,7 @@ spec:
       containers:
         - name: backup
           image: {{ include "wstack.image" (dict "root" $ "part" "backup" "image" $b.image) | quote }}
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
           command: [wstack-backup, run]
           env:
             - name: WSTACK_BACKUP_CONFIG

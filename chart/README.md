@@ -47,10 +47,11 @@ together, and the office's facts. The office's `policy` (or the agent's own) and
 is uninstalled; `ReadWriteOnce` works on one node, several need `shared.accessMode:
 ReadWriteMany`), or `shared.hostPath`, a folder on the node owned by uid 1500.
 
-**The login**: every agent and the router use the office's token, the Secret `claude-login`
-(`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`). A token can't run Remote Control, so an
-agent with `remoteControl` uses a full login kept in its home instead, made with
-`wstack login <id>`; until it has one it runs on the token, without Remote Control.
+**The login**: an agent uses a login of its own, kept in its home and made with
+`wstack login <id>`, when it has one. Until then a Claude agent runs on the office's token, the
+Secret `claude-login` (`CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`), which can't run
+Remote Control; the router and airlock's intake always do. A Codex agent (`harness: codex`) has no
+token to fall back on: it signs in with ChatGPT on its own.
 
 **The post office**: the manager holds every agent's Discord
 connection, record and delivery rules (`parts/post-office/postoffice.ts`), so only the manager's pod reads the
