@@ -5,7 +5,17 @@ import type { SessionEvent } from './harness.ts'
 type RateLimitInfo = { status: 'allowed' | 'allowed_warning' | 'rejected'; resetsAt?: number; overageStatus?: string }
 
 export function claudeEvents(m: unknown): SessionEvent[] {
-  const message = m as { type?: string; subtype?: string; command_uuid?: string; state?: string; errors?: string[]; error?: string }
+  const message = m as {
+    type?: string
+    subtype?: string
+    command_uuid?: string
+    state?: string
+    errors?: string[]
+    error?: string
+    is_error?: boolean
+    result?: string
+    stop_reason?: string | null
+  }
   if (message.type === 'command_lifecycle' && message.command_uuid && message.state) {
     return [{ type: 'lifecycle', uuid: message.command_uuid, state: message.state }]
   }
@@ -16,8 +26,17 @@ export function claudeEvents(m: unknown): SessionEvent[] {
     return [{ type: 'rate-limit', status: info.status, ...(info.resetsAt ? { resetsAt: info.resetsAt * 1000 } : {}), overage }]
   }
   if (message.type === 'result') {
-    const ok = message.subtype === 'success'
-    return [{ type: 'turn-end', ok, ...(ok ? {} : { error: `${message.subtype}${message.errors?.length ? `: ${message.errors.join('; ')}` : ''}` }) }]
+    if (message.subtype !== 'success') {
+      return [{ type: 'turn-end', ok: false, error: `${message.subtype}${message.errors?.length ? `: ${message.errors.join('; ')}` : ''}` }]
+    }
+    // an API error (a refusal among them) ends the turn as a "success" that is an error: the
+    // result is the error's text. Taken for a turn that went well, the session would go on with
+    // the refused message still in its context, and be refused again at every turn after
+    if (message.is_error || message.stop_reason === 'refusal' || /^API Error\b/.test(message.result ?? '')) {
+      const said = (message.result ?? '').trim().slice(0, 500)
+      return [{ type: 'turn-end', ok: false, error: [message.stop_reason === 'refusal' ? 'refusal' : 'error', said].filter(Boolean).join(': ') }]
+    }
+    return [{ type: 'turn-end', ok: true }]
   }
   if (message.type === 'assistant' || message.type === 'user') {
     return [{ type: 'activity', ...(message.error === 'rate_limit' ? { rateLimited: true } : {}) }]

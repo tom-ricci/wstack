@@ -121,7 +121,8 @@ export class Handover {
       const target = this.store.get(row.replyToId)
       if (target && target.kind !== 'stranger') {
         meta.reply_to_sender = target.kind === 'self' ? 'you' : attr(target.authorName, 60)
-        meta.reply_to_text = attr(target.content, 200)
+        // the text of a message that failed a turn would fail this one too
+        meta.reply_to_text = target.outcome === 'failed' ? '(left out: this message stopped an earlier turn of yours)' : attr(target.content, 200)
       }
     }
     const mentions = (JSON.parse(row.mentions) as { id: string; name: string }[]).map(m => (m.id === this.selfId ? 'you' : m.name))
@@ -147,8 +148,11 @@ export class Handover {
     const unseen = new Set(around.before.map(r => r.id))
     const seen = this.store
       .recent(row.channelId, this.config.timing.contextLimit + 1)
-      .filter(r => r.id !== row.id && !unseen.has(r.id) && r.kind !== 'stranger' && r.deleted === 0)
-      .filter(r => r.createdAt <= row.createdAt && row.createdAt - r.createdAt < HISTORY_WINDOW_MS)
+      // what a failed turn had in front of it stays out: the model that refused it once refuses
+      // it every time it is shown again, and the next message in the chat would fail with it. so
+      // the messages that failed, and anything seen before the failure
+      .filter(r => r.id !== row.id && !unseen.has(r.id) && r.kind !== 'stranger' && r.deleted === 0 && r.outcome !== 'failed')
+      .filter(r => r.createdAt <= row.createdAt && row.createdAt - r.createdAt < HISTORY_WINDOW_MS && r.createdAt > this.failedAt())
     const before = [...seen, ...around.before].sort((a, b) => a.createdAt - b.createdAt).slice(-this.config.timing.contextLimit)
 
     const meta = this.metaOf(row, channel)
@@ -235,6 +239,7 @@ export class Handover {
     if (!session || session.state !== 'failed') return
     if (this.store.getFact('failure_reported') === String(session.at)) return
     this.store.setFact('failure_reported', String(session.at))
+    this.store.setFact('failed_at', String(session.at))
     // the manager decides whether this is cured by a new session, and gives it one
     this.report?.('failed', session.error)
     const raw = this.store.getFact('last_delivery')
@@ -332,6 +337,11 @@ export class Handover {
     this.store.markShown(rows.map(r => r.id))
     this.emit({ content: parts.join('\n'), meta: { kind: 'digest', messages: String(rows.length), chats: String(chats.length) } })
     this.watch.active()
+  }
+
+  /** When a turn last failed: the history shown with a delivery starts after it. */
+  failedAt(): number {
+    return Number(this.store.getFact('failed_at') ?? 0)
   }
 
   private remind(now: number): void {

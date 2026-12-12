@@ -394,7 +394,8 @@ export class Core {
   private async route(msg: Msg, channel: ChannelInfo | null, kind: SenderKind, addressed: Addressed): Promise<void> {
     const recent = this.store
       .recent(msg.channelId, 12)
-      .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0)
+      // nor what a failed turn had in front of it: the router's model may refuse it as well
+      .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0 && r.outcome !== 'failed' && r.createdAt > this.handover.failedAt())
       .map(r => contextLine(r, this.selfId, this.channelName).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
     const session = this.watch.session(this.now())
     const work = this.store.recentWork(5).map(r => {
