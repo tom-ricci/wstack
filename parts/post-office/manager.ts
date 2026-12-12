@@ -161,9 +161,13 @@ export function kubernetesRunner(namespace: string, fetcher: typeof fetch = fetc
   }
 }
 
-/** Whether an error is one that a new conversation cures: a request the model refuses or cannot take. */
+/**
+ * Whether an error is one that a new conversation cures: a request the model refuses or cannot
+ * take. Claude Code words a refusal more than one way, and tags some with their category
+ * ("[cyber]", "[bio]"); any of them stays in the conversation and is refused again every turn.
+ */
 export function curedByFreshStart(error: string | undefined): boolean {
-  return /invalid_request|safeguard|refus/i.test(error ?? '')
+  return /invalid_request|safeguard|refus|usage policy|flagged|\[(cyber|bio)\]|\bcyber/i.test(error ?? '')
 }
 
 /** Whether a failed turn means the agent is no longer signed in (its login lapsed, or was never made). */

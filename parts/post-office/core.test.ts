@@ -1199,7 +1199,11 @@ describe('the manager', () => {
     expect(mayRestart([now - 1000, now - 2000, now - 3000], now, 3)).toBe(false)
     expect(mayRestart([now - 2 * 60 * 60_000, now - 2000, now - 3000], now, 3)).toBe(true)
     expect(curedByFreshStart('invalid_request: safeguards flagged this message')).toBe(true)
+    expect(curedByFreshStart('refusal: flagged [cyber]')).toBe(true)
+    expect(curedByFreshStart("error: API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy")).toBe(true)
+    expect(curedByFreshStart('error: [cyber] This model\'s safeguards flagged this message')).toBe(true)
     expect(curedByFreshStart('server_error')).toBe(false)
+    expect(curedByFreshStart('error: API Error: 529 overloaded')).toBe(false)
   })
 })
 

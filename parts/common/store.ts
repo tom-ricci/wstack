@@ -232,7 +232,7 @@ export class Store {
   recentWork(limit: number): Row[] {
     return this.db
       .query(
-        `SELECT ${COLUMNS} FROM messages WHERE deleted = 0
+        `SELECT ${COLUMNS} FROM messages WHERE deleted = 0 AND (outcome IS NULL OR outcome != 'failed')
            AND ((addressed = 'you' AND kind IN ('admin', 'member')) OR kind = 'self')
          ORDER BY created_at DESC, id DESC LIMIT ?`,
       )

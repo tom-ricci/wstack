@@ -23,6 +23,20 @@ describe('claudeEvents', () => {
     ])
   })
 
+  test('an API error that ends the turn as a success is a failure', () => {
+    expect(claudeEvents({ type: 'result', subtype: 'success', is_error: false, result: 'done' })).toEqual([{ type: 'turn-end', ok: true }])
+    expect(claudeEvents({ type: 'result', subtype: 'success', is_error: true, result: 'API Error: 500 server error' })).toEqual([
+      { type: 'turn-end', ok: false, error: 'error: API Error: 500 server error' },
+    ])
+    expect(claudeEvents({ type: 'result', subtype: 'success', is_error: true, stop_reason: 'refusal', result: 'flagged [cyber]' })).toEqual([
+      { type: 'turn-end', ok: false, error: 'refusal: flagged [cyber]' },
+    ])
+    expect(claudeEvents({ type: 'result', subtype: 'success', stop_reason: 'refusal' })).toEqual([{ type: 'turn-end', ok: false, error: 'refusal' }])
+    expect(claudeEvents({ type: 'result', subtype: 'success', result: "API Error: Opus 5.5's safeguards flagged this session. Details: [cyber]" })).toEqual([
+      { type: 'turn-end', ok: false, error: "error: API Error: Opus 5.5's safeguards flagged this session. Details: [cyber]" },
+    ])
+  })
+
   test('the model at work, refused for the limit or not', () => {
     expect(claudeEvents({ type: 'assistant' })).toEqual([{ type: 'activity' }])
     expect(claudeEvents({ type: 'assistant', error: 'rate_limit' })).toEqual([{ type: 'activity', rateLimited: true }])
