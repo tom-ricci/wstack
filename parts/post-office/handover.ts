@@ -31,13 +31,10 @@ export class Handover {
   private channelOf: (id: string) => Promise<ChannelInfo | null>
   private now: () => number
   private log: (line: string) => void
-  private interrupter: (() => Promise<void>) | null
   private previewer: CoreOptions['previewer'] | null
   private report: CoreOptions['report'] | null
   /** Whether a message the router gave this agent may be passed on. */
   private passing: boolean
-  /** When the turn was last interrupted, so that a burst of follow-ups interrupts it once. */
-  private interruptedAt = 0
   private presence: { value: string; at: number } = { value: '', at: 0 }
   /** How many digests in a row the agent has done nothing with, and when the agent last acted before the latest. */
   private digests = { ignored: 0, actedAt: 0 }
@@ -52,7 +49,6 @@ export class Handover {
     channelOf: (id: string) => Promise<ChannelInfo | null>
     now: () => number
     log: (line: string) => void
-    interrupter: (() => Promise<void>) | null
     previewer: CoreOptions['previewer'] | null
     report: CoreOptions['report'] | null
     passing: boolean
@@ -66,7 +62,6 @@ export class Handover {
     this.channelOf = parts.channelOf
     this.now = parts.now
     this.log = parts.log
-    this.interrupter = parts.interrupter
     this.previewer = parts.previewer
     this.report = parts.report
     this.passing = parts.passing
@@ -166,15 +161,6 @@ export class Handover {
       meta.passed_by = attr(note.passedBy, 80)
       meta.pass_reason = attr(note.passReason ?? '', 300)
     }
-    // a follow-up to a message the agent is still working on: stop that turn first, so the agent
-    // starts again with both in front of it (Claude Code holds a channel message until the turn ends)
-    const followUp =
-      this.interrupter && isPerson(row.kind) &&
-      this.watch.session(this.now()).state === 'working' &&
-      this.store.open(row.channelId).some(r => r.authorId === row.authorId && r.id !== row.id)
-    // Claude Code marks the stopped turn "[Request interrupted by user]": say who it was, or an agent
-    // can take it for a person telling it to stop and hold everything after (seen with Haiku)
-    if (followUp && (await this.interruptTurn(row))) meta.interrupted = 'by wstack, to hand you this follow-up'
     // the files, as the router was shown them; download_attachment has the files themselves
     const previews = note.previews
     let files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''
@@ -204,29 +190,6 @@ export class Handover {
       await this.outbox.signal(row, this.config.reactions.seen, true)
       void this.transport.typing(row.channelId).catch(() => {})
     }
-  }
-
-  /**
-   * Stops the session's turn before a follow-up is handed over. The order matters: Escape is sent
-   * only before the follow-up goes in, never after, so it cannot stop the turn that answers it.
-   * A reply being sent is let finish first, and the follow-up waits until Claude Code says the
-   * session is idle (or a few seconds pass). Escape on a session that has just gone idle does nothing.
-   * With nothing to stop the turn with, it is not stopped.
-   */
-  async interruptTurn(row: Row): Promise<boolean> {
-    if (!this.interrupter) return false
-    if (this.now() - this.interruptedAt < 2000) return false
-    const pause = (ms: number) => new Promise(r => setTimeout(r, ms))
-    for (let i = 0; i < 50 && this.outbox.busy; i++) await pause(200)
-    this.interruptedAt = this.now()
-    this.log(`interrupting the turn for a follow-up from ${row.authorName} (${row.id})`)
-    try {
-      await this.interrupter()
-    } catch (e) {
-      this.log(`interrupt failed: ${e}`)
-      return false
-    }
-    return true
   }
 
   /**

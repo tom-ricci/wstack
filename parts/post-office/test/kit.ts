@@ -159,7 +159,7 @@ export async function run(scenario: Scenario): Promise<string> {
         0,
       )
     : null
-  /** Calls out of the harness that wait on real timers (the router's gathering, an interrupt's wait): settling waits for them. */
+  /** Calls out of the harness that wait on real timers (the router's gathering): settling waits for them. */
   let inFlight = 0
   const tracked = async <T>(work: () => Promise<T>): Promise<T> => {
     inFlight++
@@ -224,13 +224,6 @@ export async function run(scenario: Scenario): Promise<string> {
       now: clock.now,
       selector,
       passer,
-      interrupter: async () => {
-        handed.push(`${stamp()} ${def.name}'s turn is interrupted (Escape) to make room for a follow-up`)
-        // the interrupt ends the turn: the host records the session idle from then on
-        setSession(store, 'idle', clock.now())
-        inFlight++
-        setTimeout(() => inFlight--, 1500)
-      },
       emit: n => {
         handed.push(`${stamp()} → ${def.name} is handed:\n${indent(readable(channelTag('discord', n.meta, n.content)))}`)
       },
@@ -279,7 +272,7 @@ export async function run(scenario: Scenario): Promise<string> {
     }
     await turns()
     for (let waited = 0; inFlight > 0; waited += 2) {
-      if (waited >= 10_000) throw new Error(`a call out of the harness (the router, or an interrupt) still has not finished after 10 s, at ${stamp()}`)
+      if (waited >= 10_000) throw new Error(`a call out of the harness (the router) still has not finished after 10 s, at ${stamp()}`)
       await new Promise(r => setTimeout(r, 2))
       await turns()
     }

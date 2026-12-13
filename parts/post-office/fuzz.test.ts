@@ -49,10 +49,10 @@ async function run(seed: number): Promise<Run> {
   }
   const routerMode = r.pick(['good', 'good', 'garbage', 'none', 'nobody'] as const)
   // some rooms run their agents hosted (host.ts): the session's state then comes from what the
-  // CLI reports, through SessionHost, and an interrupt stops the running turn
+  // CLI reports, through SessionHost
   const hosted = r.chance(0.4)
   const problems: string[] = []
-  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, restarts: 0, interrupts: 0, stopBlocks: 0 }
+  const stats: Record<string, number> = { posts: 0, deliveries: 0, passes: 0, nobodyTook: 0, restarts: 0, stopBlocks: 0 }
 
   let time = 1_700_000_000_000
   const now = () => time
@@ -135,17 +135,6 @@ async function run(seed: number): Promise<Run> {
           deliveredTo.set(n.meta.message_id, set)
         }
         if (n.content.includes(SECRET)) problems.push(`${id} was shown a stranger's words`)
-      },
-      // an interrupt stops the session's turn: in the fake world nothing is lost, it is only counted;
-      // a hosted session reports the turn cancelled, as the CLI does
-      interrupter: async () => {
-        stats.interrupts!++
-        if (self.host && self.turn?.running) {
-          self.host.observe({ type: 'command_lifecycle', command_uuid: self.turn.running, state: 'cancelled' })
-          self.turn.running = null
-          await self.host.interrupt({ interrupt: async () => ({ still_queued: [...self.turn!.waiting] }) })
-          self.host.observe({ type: 'result', subtype: 'error_during_execution' })
-        }
       },
       selector: routerMode === 'none' ? async () => null : async request => ({ wake: (await router.select(request)).wake }),
       // as in the real harness, what was passed waits at the router until collected (collect())

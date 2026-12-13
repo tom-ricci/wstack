@@ -190,9 +190,11 @@ it.
 - **Every message handed over has an id**, and Claude Code reports when it is queued, started,
   finished or cancelled; every turn ends with a result. So the desk knows, rather than guesses,
   whether the agent has read something.
-- **Steering and interrupts.** A message sent during a turn is folded in at the next step. A
-  person's follow-up or edit to a message the agent is still on interrupts the turn first, so it
-  isn't answered in its first form.
+- **Steering.** A message sent during a turn, a person's follow-up or edit among them, is folded
+  in at the next step; the turn is not stopped for it, since stopping it also stops the agent's
+  background agents and the tool call running. An edit that comes while the agent is on the
+  message says it may already have answered the first version. Only a handoff or a shutdown
+  stops a turn (`wstack stop` stops an agent by hand).
 - **Permissions.** The session runs with permissions bypassed, since its pod is its sandbox. The desk
   still takes permission prompts, so the session has every tool an interactive one has: a plan
   to approve goes to the admins as a card, and AskUserQuestion is turned back to be asked on

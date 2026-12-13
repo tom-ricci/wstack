@@ -56,8 +56,6 @@ export type CoreOptions = {
   selector?: Selector
   /** Passes a message on through the router. */
   passer?: Passer
-  /** Stops the turn the session is taking, for a person's follow-up. */
-  interrupter?: () => Promise<void>
   /**
    * Why the session is away just now, in words for the bot's status, or null when it is there:
    * parked while its pod stops, a link that is down. Asked at every tick. While it is away nothing is
@@ -126,7 +124,6 @@ export class Core {
     const { config, store, transport, emit, now, log, watch, outbox } = this
     this.handover = new Handover({
       config, store, transport, emit, watch, outbox, channelOf, now, log,
-      interrupter: options.interrupter ?? null,
       previewer: options.previewer ?? null,
       report: options.report ?? null,
       passing: Boolean(options.passer),
@@ -503,16 +500,16 @@ export class Core {
       }
       return
     }
-    // already handed over: tell the agent what it says now. If it is still working on it, the
-    // turn is stopped first, so it does not finish an answer to what the message no longer says
+    // already handed over: tell the agent what it says now. A turn still working on it reads this
+    // at its next step (the desk hands it over with priority "next"); it is not stopped, since that
+    // would also stop its background agents and the tool call running. That step may have been the
+    // answer, so the edit says so
     const fresh = this.store.get(msg.id)!
-    let stopped = false
-    if (isPerson(fresh.kind) && fresh.state === 'delivered' && this.watch.session(this.now()).state === 'working') {
-      stopped = await this.handover.interruptTurn(fresh)
-    }
+    const working = isPerson(fresh.kind) && fresh.state === 'delivered' && this.watch.session(this.now()).state === 'working'
+    const head = working ? 'Edited while you were on it, so you may already have answered the first version' : 'Edited'
     this.emit({
-      content: `[Edited. It now reads:]\n${bodyText(fresh, this.channelName)}`,
-      meta: { ...this.handover.metaOf(fresh, channel), edited: 'true', kind: 'edit', ...(stopped ? { interrupted: 'by wstack, to hand you this edit' } : {}) },
+      content: `[${head}. It now reads:]\n${bodyText(fresh, this.channelName)}`,
+      meta: { ...this.handover.metaOf(fresh, channel), edited: 'true', kind: 'edit' },
     })
     this.watch.active()
   }

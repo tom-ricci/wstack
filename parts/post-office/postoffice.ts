@@ -144,9 +144,6 @@ export class Mailbox {
       },
       hold: () => this.hold(),
       permissionAnswer: (requestId, allow) => void link.emit('permission-answer', { requestId, allow }),
-      // a message sent after this returns is never stopped by it: the agent stops the turn, then
-      // answers, and the follow-up comes after the answer on the same connection
-      interrupter: () => link.call('interrupt', undefined, 30_000),
     })
     this.handle()
   }
