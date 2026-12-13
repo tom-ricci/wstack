@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, test } from 'bun:test'
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SessionEvent, StartOptions } from '../harness.ts'
@@ -15,6 +15,9 @@ import type { Rpc } from './rpc.ts'
 import { fakeResponses, type Step, userTexts } from './fake-responses.ts'
 
 const CODEX = process.env.CODEX_BIN
+// a Codex home signed in to OpenAI (its auth.json): the tests with the real model run too. They
+// spend a little of that account's usage, so CI leaves them out
+const REAL = process.env.CODEX_REAL_HOME
 // bwrap, where it can make a mount namespace (some CI runners forbid that)
 const BWRAP = Bun.which('bwrap') !== null && Bun.spawnSync(['bwrap', '--dev-bind', '/', '/', '--tmpfs', '/etc', 'true']).exitCode === 0
 const here = import.meta.dir
@@ -41,7 +44,7 @@ afterEach(() => {
 })
 
 /** A Codex home with the fake model, the office's tools and the Stop hook, as the image sets them. */
-function office(script: Step[], options: { system?: boolean } = {}) {
+function office(script: Step[], options: { system?: boolean; real?: string } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'wstack-codex-'))
   const home = join(root, 'codex-home')
   const state = join(root, 'state')
@@ -53,7 +56,11 @@ function office(script: Step[], options: { system?: boolean } = {}) {
     writeFileSync(join(bin, name!), `#!/bin/sh\nexec bun ${join(here, file!)} "$@"\n`)
     chmodSync(join(bin, name!), 0o755)
   }
-  const provider = `model = "fake-model"
+  // real: the model is OpenAI's, with the login in that Codex home
+  if (options.real) copyFileSync(join(options.real, 'auth.json'), join(home, 'auth.json'))
+  const provider = options.real
+    ? `model = "${process.env.WSTACK_CODEX_MODEL ?? 'gpt-6.3-astra'}"\n`
+    : `model = "fake-model"
 model_provider = "fake"
 
 [model_providers.fake]
@@ -90,7 +97,7 @@ type Run = {
   stops: boolean[]
   session: ReturnType<ReturnType<typeof codexHarness>['start']>
   /** Resolves once a turn ends (the nth, counting from 1). */
-  turnEnd(n?: number): Promise<void>
+  turnEnd(n?: number, ms?: number): Promise<void>
 }
 
 function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean } = {}): Run {
@@ -150,11 +157,11 @@ function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { syst
     calls,
     stops,
     session,
-    turnEnd: (n = 1) =>
+    turnEnd: (n = 1, ms = 25_000) =>
       new Promise<void>((resolve, reject) => {
         if (ended >= n) return resolve()
         waiters.push({ n, resolve })
-        setTimeout(() => reject(new Error(`turn ${n} did not end; events: ${JSON.stringify(events).slice(0, 2000)}`)), 25_000)
+        setTimeout(() => reject(new Error(`turn ${n} did not end; events: ${JSON.stringify(events).slice(0, 2000)}`)), ms)
       }),
   }
 }
@@ -269,4 +276,17 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     expect(sent).toContain('deploys wait for Sam')
     expect(sent).toContain(join(home, 'memory'))
   }, 30_000)
+})
+
+describe.skipIf(!CODEX || !REAL)('the Codex harness, with the real model', () => {
+  // the model makes its tool calls its own way (code mode, through codex-code-mode-host), which
+  // the fake model does not: only a real one shows they work
+  test("the model runs a command and replies with the office's tool", async () => {
+    const o = office([], { real: REAL })
+    const r = run(o)
+    r.host.send('This is a test of your tools. First run the shell command `echo tools-ok` and read its output. Then call the reply tool once, with text set to exactly what the command printed. Then end your turn.')
+    await r.turnEnd(1, 170_000)
+    expect(r.events.filter(e => e.type === 'turn-end').at(-1)).toMatchObject({ ok: true })
+    expect(r.calls).toContainEqual({ name: 'reply', args: { text: 'tools-ok' } })
+  }, 180_000)
 })
