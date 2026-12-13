@@ -44,14 +44,15 @@ afterEach(() => {
 })
 
 /** A Codex home with the fake model, the office's tools and the Stop hook, as the image sets them. */
-function office(script: Step[], options: { system?: boolean; real?: string } = {}) {
+function office(script: Step[], options: { system?: boolean; real?: string; login?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'wstack-codex-'))
   const home = join(root, 'codex-home')
   const state = join(root, 'state')
   const bin = join(root, 'bin')
   const cwd = join(root, 'desk')
   for (const d of [home, state, bin, cwd]) mkdirSync(d, { recursive: true })
-  const fake = fakeResponses(script)
+  // login: the model needs the agent's OpenAI login, as OpenAI's does
+  const fake = fakeResponses(script, { requireAuth: options.login })
   for (const [name, file] of [['wstack-codex-hook', 'hook.ts'], ['wstack-codex-tools', 'tools.ts']]) {
     writeFileSync(join(bin, name!), `#!/bin/sh\nexec bun ${join(here, file!)} "$@"\n`)
     chmodSync(join(bin, name!), 0o755)
@@ -67,7 +68,7 @@ model_provider = "fake"
 name = "fake"
 base_url = "${fake.url}"
 wire_api = "responses"
-requires_openai_auth = false
+requires_openai_auth = ${options.login ? 'true' : 'false'}
 supports_websockets = false
 `
   // the image's system config (config.toml beside codex.ts), in /etc/codex or with the user's
@@ -297,6 +298,21 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     expect(sent).toContain('deploys wait for Sam')
     expect(sent).toContain(join(home, 'memory'))
   }, 30_000)
+  test('a login made by `codex login` reaches the thread already running', async () => {
+    const o = office([{ text: 'one' }, { text: 'two' }], { login: true })
+    const r = run(o)
+    r.host.send('before the login')
+    await r.turnEnd()
+    expect(r.events.find(e => e.type === 'turn-end')).toMatchObject({ ok: false })
+    // the login command in a process of its own, as login.ts runs it (with a key here: a device
+    // code needs OpenAI's page)
+    const cli = Bun.spawn([CODEX!, 'login', '--with-api-key'], { stdin: new Blob(['sk-test\n']), stdout: 'ignore', stderr: 'ignore', env: process.env })
+    expect(await cli.exited).toBe(0)
+    r.host.send('after the login')
+    await r.turnEnd(2)
+    expect(r.events.filter(e => e.type === 'turn-end').at(-1)).toMatchObject({ ok: true })
+    expect(o.fake.auth.at(-1)).toBe('Bearer sk-test')
+  }, 60_000)
 })
 
 describe.skipIf(!CODEX || !REAL)('the Codex harness, with the real model', () => {
