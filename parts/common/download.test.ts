@@ -45,6 +45,12 @@ describe('downloading an attachment', () => {
     expect(existsSync(`${path}.part`)).toBe(false)
   })
 
+  test('a file a little bigger than the message said (an image Discord re-encoded) is kept whole', async () => {
+    const path = join(scratch(), 'shot.png')
+    await saveTo('https://cdn.test/shot', path, 10, serve('twelve bytes'))
+    expect(readFileSync(path, 'utf8')).toBe('twelve bytes')
+  })
+
   test('a cut-off download is an error, not a short file', async () => {
     const path = join(scratch(), 'cut.mov')
     await expect(saveTo('https://cdn.test/cut', path, 100, serve('only part of it'))).rejects.toThrow('got 15 of 100 bytes')

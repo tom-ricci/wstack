@@ -12,8 +12,10 @@ export async function saveTo(url: string, path: string, bytes?: number, get: typ
     const response = await get(url)
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
     await pipeline(response.body, createWriteStream(part))
+    // fewer bytes than the size the message gave is a cut-off download. More is not: Discord can
+    // serve an image re-encoded (a .png that is really webp), a little bigger than its listed size
     const got = statSync(part).size
-    if (bytes !== undefined && got !== bytes) throw new Error(`got ${got} of ${bytes} bytes`)
+    if (bytes !== undefined && got < bytes) throw new Error(`got ${got} of ${bytes} bytes`)
     renameSync(part, path)
   } catch (e) {
     rmSync(part, { force: true })
