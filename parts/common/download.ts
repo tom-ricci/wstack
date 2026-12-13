@@ -12,8 +12,10 @@ export async function saveTo(url: string, path: string, bytes?: number, get: typ
     const response = await get(url)
     if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`)
     await pipeline(response.body, createWriteStream(part))
+    // Only a short file is cut off. Discord sometimes serves more than an attachment's listed size
+    // (a webp it re-encoded), and that file is whole.
     const got = statSync(part).size
-    if (bytes !== undefined && got !== bytes) throw new Error(`got ${got} of ${bytes} bytes`)
+    if (bytes !== undefined && got < bytes) throw new Error(`got ${got} of ${bytes} bytes`)
     renameSync(part, path)
   } catch (e) {
     rmSync(part, { force: true })

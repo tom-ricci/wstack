@@ -51,4 +51,11 @@ describe('downloading an attachment', () => {
     expect(existsSync(path)).toBe(false)
     expect(existsSync(`${path}.part`)).toBe(false)
   })
+
+  test('more bytes than listed is still a whole file', async () => {
+    const path = join(scratch(), 'shot.png')
+    await saveTo('https://cdn.test/shot', path, 3, serve('re-encoded'))
+    expect(readFileSync(path, 'utf8')).toBe('re-encoded')
+    expect(existsSync(`${path}.part`)).toBe(false)
+  })
 })
