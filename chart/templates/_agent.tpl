@@ -7,8 +7,8 @@ What runs an agent's session: its own harness, the office's, or claude. (dict "r
 
 {{/*
 The agent's own environment: who it is, its git and GitHub identity, Remote Control, the office's
-version (for the notices after an update), what runs its session, and its model and effort over
-the office's.
+version (for the notices after an update), what runs its session, and its model, effort and fast
+mode over the office's.
 (dict "root" $ "agent" $agent)
 */}}
 {{- define "wstack.agentEnv" -}}
@@ -53,6 +53,8 @@ the office's.
 {{- $own := dict }}
 {{- with $agent.model }}{{ $_ := set $own $modelKey . }}{{ end }}
 {{- with $agent.effort }}{{ $_ := set $own $effortKey . }}{{ end }}
+{{- /* fast mode: the agent's own (true or false) over the office's */}}
+{{- if (hasKey $agent "fast" | ternary $agent.fast $values.fast) }}{{ $_ := set $own "WSTACK_FAST" "1" }}{{ end }}
 {{- range $k, $v := merge (dict) $own ($agent.env | default dict) $office ($values.env | default dict) }}
 - name: {{ $k }}
   value: {{ $v | quote }}

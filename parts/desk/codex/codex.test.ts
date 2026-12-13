@@ -100,7 +100,7 @@ type Run = {
   turnEnd(n?: number, ms?: number): Promise<void>
 }
 
-function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean } = {}): Run {
+function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean } } = {}): Run {
   const facts = new Map<string, string>()
   const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, () => {})
   const events: SessionEvent[] = []
@@ -114,8 +114,10 @@ function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { syst
         return spawnAppServer(['bwrap', '--dev-bind', '/', '/', '--tmpfs', '/etc', ...keep, '--bind', o.etc, '/etc/codex', CODEX!, 'app-server'], process.env, () => {}).transport
       }
     : undefined
+  const settings = extra.codex ?? {}
   delete extra.system
-  const session = codexHarness({ stateDir: o.state, ...(transport ? { transport } : {}) }).start({
+  delete extra.codex
+  const session = codexHarness({ stateDir: o.state, ...settings, ...(transport ? { transport } : {}) }).start({
     cwd: o.cwd,
     input: host.input(),
     tools: {
@@ -167,6 +169,25 @@ function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { syst
 }
 
 describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
+  // fast mode is the model's service tier: Codex sends it only for a model that has one (GPT-6.3
+  // Astra, here behind the fake server), as the tier's own name, priority
+  test('fast mode and the effort reach the model', async () => {
+    const o = office([{ text: 'hi' }])
+    const r = run(o, { codex: { model: 'gpt-6.3-astra', effort: 'high', fast: true } })
+    r.host.send('hello')
+    await r.turnEnd()
+    expect(o.fake.requests[0]).toMatchObject({ model: 'gpt-6.3-astra', service_tier: 'priority', reasoning: { effort: 'high' } })
+  })
+
+  test('without fast mode, no service tier', async () => {
+    const o = office([{ text: 'hi' }])
+    const r = run(o, { codex: { model: 'gpt-6.3-astra' } })
+    r.host.send('hello')
+    await r.turnEnd()
+    expect(o.fake.requests[0]).toMatchObject({ model: 'gpt-6.3-astra' })
+    expect((o.fake.requests[0] as Record<string, unknown>).service_tier).toBeUndefined()
+  })
+
   test('a message starts a turn, is read, and the turn ends', async () => {
     const o = office([{ text: 'hello back' }])
     const r = run(o)
