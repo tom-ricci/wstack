@@ -24,6 +24,7 @@ import { fromFile } from '@wstack/common/config.ts'
 import { DiscordTransport } from './discord.ts'
 import { ManagerBot, type Ops } from './bot.ts'
 import { BotSetups } from './bot-setup.ts'
+import { Web } from './web.ts'
 import { PostOffice } from './postoffice.ts'
 import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
@@ -69,6 +70,11 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     programs?: { name: string; tokenFile: string; dms?: boolean }[]
     /** The office's patch notes (the values' patchNotes): posted for people once, and handed to every agent once. */
     patchNotes?: PatchNote[]
+    /**
+     * context.dev for web_read (web.ts): the file with its API key, the caps (credits per agent a
+     * day, for the office a month) and the requests at once. Without it, agents don't get web_read.
+     */
+    web?: { keyFile: string; perAgentDaily?: number; monthly?: number; concurrency?: number; blockedHosts?: string[]; api?: string }
   }
   /**
    * The office bot (bot.ts): /wstack for the admins, notices with buttons in the ops channel, and
@@ -594,6 +600,9 @@ if (import.meta.main) {
         dir: config.postOffice.dir,
         log: officeLog,
         patchNotes: config.postOffice.patchNotes,
+        ...(config.postOffice.web
+          ? { web: new Web({ ...config.postOffice.web, db: join(config.postOffice.dir, 'web.sqlite'), log: officeLog }) }
+          : {}),
         // the mailboxes run in this process: they ask the router and the supervisor by calling them,
         // whatever address the agent's own config names
         manager,

@@ -6,6 +6,7 @@ import type { ManagerService } from './agent.ts'
 import type { Config, Features } from '@wstack/common/config.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { linkedSide, type Side } from '@wstack/desk/linked.ts'
+import { Web } from './web.ts'
 import { PostOffice } from './postoffice.ts'
 import { Store } from '@wstack/common/store.ts'
 import type { Notification, SendOptions } from '@wstack/common/types.ts'
@@ -36,7 +37,7 @@ class FilesTransport extends FakeTransport {
   }
 }
 
-async function world(options: { awayAfterMs?: number; manager?: ManagerService; features?: Partial<Features>; patchNotes?: { n: number; text: string }[] } = {}) {
+async function world(options: { awayAfterMs?: number; manager?: ManagerService; features?: Partial<Features>; patchNotes?: { n: number; text: string }[]; web?: Web } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'po-'))
   const server = new FakeServer()
   server.addUser(ADMIN, 'Sam')
@@ -54,6 +55,7 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
       programs: [{ name: 'idle-nudge', token: 'nudge-token-0123456789abcdef' }],
       manager: options.manager,
       patchNotes: options.patchNotes,
+      web: options.web,
     })
     const http = Bun.serve({
       port,
@@ -165,6 +167,47 @@ describe('the post office', () => {
     const refused = await side.call('reply', { chat_id: GENERAL, text: 'oops', files: [join(w.agentDir, 'secret.txt')] })
     expect(refused.isError).toBe(true)
     expect(refused.content[0]!.text).toContain('refusing to send harness state')
+  })
+
+  test("web_read: the post office reads the page with its key, and the page is saved on the agent's own disk", async () => {
+    const keyDir = mkdtempSync(join(tmpdir(), 'web-key-'))
+    writeFileSync(join(keyDir, 'key'), 'ctxt_secret_test')
+    const markdown = `# A page\n\n${'words '.repeat(4000)}`
+    const web = new Web({
+      db: join(keyDir, 'web.sqlite'),
+      keyFile: join(keyDir, 'key'),
+      fetch: (async () =>
+        Response.json({ markdown: { requested: true, success: true, data: markdown }, metadata: { title: 'A page' }, key_metadata: { credits_consumed: 1 } })) as unknown as typeof fetch,
+    })
+    const w = await world({ web })
+    const { side } = w.agent()
+    await side.start()
+    expect(side.tools().map(t => t.name)).toContain('web_read')
+    expect(side.instructions()).toContain('web_read reads a public web page')
+    const result = await side.call('web_read', { url: 'https://example.com/a' })
+    expect(result.isError).toBeUndefined()
+    expect(result.files).toBeUndefined()
+    const text = result.content.map(c => c.text).join('\n')
+    expect(text).toContain('https://example.com/a (A page)')
+    expect(text).toContain('1 credit(s); you have used 1 of 30 today')
+    expect(text).toContain('more characters: the whole page is in the file below')
+    const saved = /saved:\n {2}(\S+)/.exec(text)![1]!
+    expect(saved.startsWith(join(w.agentDir, 'inbox'))).toBe(true)
+    expect(readFileSync(saved, 'utf8')).toBe(markdown)
+    // a private address is refused in the post office, before context.dev
+    const refused = await side.call('web_read', { url: 'http://manager.wstack.svc:8765/status' })
+    expect(refused.isError).toBe(true)
+    expect(refused.content[0]!.text).toContain('private address')
+    // status says what is left
+    expect((await side.call('status', {})).content[0]!.text).toContain('web_read: you have used 1 of 30 credits today')
+  })
+
+  test('without context.dev set up, no web_read', async () => {
+    const w = await world()
+    const { side } = w.agent()
+    await side.start()
+    expect(side.tools().map(t => t.name)).not.toContain('web_read')
+    expect(side.instructions()).not.toContain('web_read')
   })
 
   test("the session's state reaches the post office, which reads it to decide", async () => {

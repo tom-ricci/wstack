@@ -50,7 +50,16 @@ chat. A message that waited its turn ends with a block of what was said since.
 
 Tools: `reply`, `mark`, `status`, `fetch_messages` (paged), `search_messages` (over the
 record), `react`, `edit_message`, `download_attachment`, `create_thread`, `create_forum_post`,
-`open_dm`, and `paper_cut` when a paper-cuts forum is set.
+`open_dm`, `paper_cut` when a paper-cuts forum is set, and `web_read` when context.dev is.
+
+`web_read` (`web.ts`) reads a public page an agent's own fetch couldn't get (a block, a captcha, a
+page JavaScript builds) through [context.dev](https://docs.context.dev), which renders it in a
+browser of its own. The post office holds the API key (`webRead.keySecret`), so agents never see
+it. A private address or a URL that looks like it carries a credential is refused before it
+leaves. Each agent has a daily cap and the office a monthly one; a page read in the last hour comes
+from a cache for nothing, and every call is logged in `web.sqlite`. The tool answers the start of
+the page, and the whole page (and a screenshot, if asked) is saved on the agent's own disk. On
+Claude Code, a WebFetch that fails is followed by a hint that `web_read` can try the page.
 
 Patch notes (`announce.ts`): with `bot.announcements` set, the office bot posts there, once each,
 the changelog of every version the office moves to and the office's own `patchNotes`, and each

@@ -26,6 +26,10 @@ function hasConversation(cwd: string): boolean {
   }
 }
 
+/** Told after a WebFetch fails, when the office has web_read. */
+export const WEB_READ_HINT =
+  "If that page is public and WebFetch was blocked (a 403 or 429, a captcha or Cloudflare page) or got nothing useful, the office's web_read tool (mcp__discord__web_read) can read it through context.dev. It costs a credit, so don't use it for a URL that simply doesn't exist."
+
 function start(o: StartOptions): HarnessSession {
   // the tools are offered here and passed on to the post office
   const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: o.tools.instructions })
@@ -70,6 +74,19 @@ function start(o: StartOptions): HarnessSession {
       hooks: {
         // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
         ...(o.handoffs ? { PostCompact: [{ hooks: [async () => (o.onCompacted(), {})] }] } : {}),
+        // a page Claude Code's own WebFetch couldn't get: point at web_read, when the office has it
+        PostToolUseFailure: [
+          {
+            matcher: 'WebFetch',
+            hooks: [
+              async input => {
+                const i = input as { is_interrupt?: boolean }
+                if (i.is_interrupt || !o.tools.list().some(t => (t as { name?: string }).name === 'web_read')) return {}
+                return { hookSpecificOutput: { hookEventName: 'PostToolUseFailure' as const, additionalContext: WEB_READ_HINT } }
+              },
+            ],
+          },
+        ],
         Stop: [
           {
             hooks: [

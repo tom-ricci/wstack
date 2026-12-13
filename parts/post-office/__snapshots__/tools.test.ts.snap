@@ -781,3 +781,27 @@ exports[`each tool call reaches the harness with these arguments, and answers wi
   ],
 ]
 `;
+
+exports[`web_read is offered, and explained, only with context.dev set up 1`] = `
+{
+  "description": "Read a public web page that your own web fetch or curl could not (blocked, a captcha or Cloudflare page, a page JavaScript builds): context.dev renders it in a browser and returns it as Markdown. The start of the page comes back here and the whole page is saved as a file on your disk. screenshot: also save a PNG of the page. wait_ms: wait this long after load (up to 30000) for a slow page. Costs the office a credit per page, with a daily cap per agent; a page read in the last hour is free. Never for pages behind a login, private or internal addresses, or URLs with a token in them.",
+  "inputSchema": {
+    "properties": {
+      "screenshot": {
+        "type": "boolean",
+      },
+      "url": {
+        "type": "string",
+      },
+      "wait_ms": {
+        "type": "number",
+      },
+    },
+    "required": [
+      "url",
+    ],
+    "type": "object",
+  },
+  "name": "web_read",
+}
+`;

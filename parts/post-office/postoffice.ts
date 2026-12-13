@@ -27,6 +27,7 @@ import { Senders } from './senders.ts'
 import { stopGate } from '@wstack/common/stopgate.ts'
 import { Store } from '@wstack/common/store.ts'
 import { callTool, instructions, toolList } from './tools.ts'
+import type { Web } from './web.ts'
 import type { Notification, PermissionRequest, SessionState, Transport, Upload } from '@wstack/common/types.ts'
 
 /** What the post office hands to an agent's session. */
@@ -67,6 +68,8 @@ export type PostOfficeOptions = {
   manager?: ManagerService
   /** The office's patch notes, which every agent is handed once (announce.ts). */
   patchNotes?: PatchNote[]
+  /** context.dev, for web_read (web.ts): without it, agents don't get the tool. */
+  web?: Web
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
   onLongAway?: (mailbox: Mailbox, downForMs: number) => void
   longAwayMs?: number
@@ -124,6 +127,7 @@ export class Mailbox {
     private readonly awayAfterMs: number,
     private readonly log: (line: string) => void,
     manager?: ManagerService,
+    private readonly web: Web | null = null,
   ) {
     mkdirSync(config.stateDir, { recursive: true, mode: 0o700 })
     this.store = new Store(join(config.stateDir, 'record.sqlite'))
@@ -160,13 +164,14 @@ export class Mailbox {
     const hello = () => ({
       agent: this.id,
       bot: this.transport.me(),
-      tools: toolList(config, this.manager !== null),
-      instructions: instructions(config, this.manager !== null) + LOCAL_NOTE,
+      tools: toolList(config, this.manager !== null, this.web !== null),
+      instructions: instructions(config, this.manager !== null, this.web !== null) + LOCAL_NOTE,
     })
     link.handle('tool', ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) =>
       callTool(core, name, args, {
         uploads: files,
         inbox: join(config.stateDir, 'inbox'),
+        ...(this.web ? { web: { read: (url, opts) => this.web!.read(this.id, url, opts), usage: () => this.web!.usage(this.id) } } : {}),
       }),
     )
     link.handle('attachments', ({ chatId, messageId }: { chatId: string; messageId: string }) => core.attachmentsOf(chatId, messageId))
@@ -291,7 +296,7 @@ export class PostOffice {
       const mailboxLog = (line: string) => log(`${spec.id}: ${line}`)
       const discord = options.transportFor(config)
       const transport = options.lines ? new Mux(discord, options.lines.transportFor(spec.id)) : discord
-      const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager)
+      const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager, options.web ?? null)
       if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs
       if (options.patchNotes) {
         mailbox.patchNotes = options.patchNotes
