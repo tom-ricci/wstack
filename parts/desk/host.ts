@@ -263,7 +263,7 @@ try {
     }
     if (event.type !== 'step') host.event(event)
     if (!handoff) continue
-    if (event.type === 'turn-end') handoff.onTurnEnd()
+    if (event.type === 'turn-end') handoff.onTurnEnd(event)
     // after each step, how full the context is against the compaction threshold
     if (event.type === 'step' && !checkingUsage) {
       checkingUsage = true
