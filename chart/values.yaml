@@ -221,7 +221,7 @@ volumeMounts: []
 # ~/desk. Each is:
 #   id            its username, [a-z0-9-], at most 32: its pod, Secrets and CLI name. Never change it
 #   displayName   its name as people say it (its id otherwise); changeable
-#   botId         its Discord bot's user id
+#   botId         its Discord bot's user id; optional, the manager reads it from the bot's token
 #   role          its part in the office (told to it and to its coworkers)
 #   notes         more for its managed CLAUDE.md, after the policy
 #   policy        its own policy, in place of the office's

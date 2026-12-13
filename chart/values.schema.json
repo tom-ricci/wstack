@@ -274,12 +274,12 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["id", "botId"],
+        "required": ["id"],
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$", "description": "the agent's username: lowercase letters, digits and -, at most 32, starting and ending with a letter or digit. Names everything technical (its pod agent-<id>-0, its Secrets). Never change it: it is the agent's identity, and its home goes with it" },
           "displayName": { "type": "string", "minLength": 1, "description": "the agent's name as people say it (any text, changeable): its introduction, its git author, its Remote Control name. Its id otherwise" },
           "name": { "type": "string", "minLength": 1, "description": "the older spelling of displayName" },
-          "botId": { "type": "string", "pattern": "^[0-9]+$", "description": "the user id of the agent's Discord bot" },
+          "botId": { "type": "string", "pattern": "^([0-9]+)?$", "description": "the user id of the agent's Discord bot (optional: the manager reads it from the bot's token)" },
           "role": { "type": "string", "description": "the agent's part in the office, told to it and to its coworkers" },
           "notes": { "type": "string", "description": "more for this agent's managed CLAUDE.md, after the policy" },
           "instructions": { "type": "string", "description": "the agent's own CLAUDE.md, in ~/desk, written over at every start" },

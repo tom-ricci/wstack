@@ -21,7 +21,8 @@ CLAUDE.md (/etc/claude-code/CLAUDE.md): (dict "root" $ "agent" $agent). Then the
 
 {{- $coworkers := list -}}
 {{- range $values.agents }}{{ if ne .id $agent.id -}}
-{{- $line := printf "- %s (%s), <@%s>" (include "wstack.displayName" .) .id .botId -}}
+{{- $line := printf "- %s (%s)" (include "wstack.displayName" .) .id -}}
+{{- with .botId }}{{ $line = printf "%s, <@%s>" $line . }}{{ end -}}
 {{- with .role }}{{ $line = printf "%s: %s" $line . }}{{ end -}}
 {{- $coworkers = append $coworkers $line -}}
 {{- end }}{{ end -}}

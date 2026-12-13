@@ -46,8 +46,15 @@ each agent, in the [Discord developer portal](https://discord.com/developers/app
 3. **OAuth2, URL Generator**: the scope `bot`, and the permissions View Channels, Send Messages,
    Send Messages in Threads, Create Public Threads, Read Message History, Add Reactions, Attach
    Files and Embed Links. Open the URL and add the bot to your server.
-4. The agent's `botId` in the values is the bot's user id: the application's **Application ID**,
-   or **Copy ID** on the bot in the server.
+4. Optionally, the agent's `botId` in the values: the bot's user id (the application's
+   **Application ID**, or **Copy ID** on the bot in the server). Without one, the manager reads it
+   from the bot's token, and the agent's coworkers are told its name without a mention.
+
+With `botSetup.enabled` and the office bot, steps 2 to 4 shrink to copying the token: at every
+start the office turns on each bot's intents, makes it install to servers only with no install
+link and Public Bot off, and DMs the admins a card for a new bot, with a form for its name,
+description, picture and banner and its invite link. Once the bot joins, the office bot gives it
+`botSetup.role` (the office bot needs **Manage Roles**). See the post office's README.
 
 The agents listen in every channel of `servers` that their bots can see (or only in `channels`),
 so Discord's own channel permissions decide where each agent can go.

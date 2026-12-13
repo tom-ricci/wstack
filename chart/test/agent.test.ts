@@ -60,6 +60,16 @@ describe.skipIf(!helm)('the agents', () => {
     expect(find(docs, 'StatefulSet', 'agent-bo').spec.template.metadata.annotations['checksum/config']).not.toBe(before)
   })
 
+  test("a coworker without a botId: introduced without a mention (the manager reads its id from its token)", () => {
+    const docs = render({ ...office, agents: [...office.agents, { id: 'dee', displayName: 'Dee', role: 'the tests' }] })
+    expect(intro(docs, 'ada')).toContain('- Cy (older spelling) (cy), <@103>\n- Dee (dee): the tests\n')
+    const manager = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(manager.agents.map((a: { id: string; mailbox: string }) => [a.mailbox, a.id])).toEqual([['ada', '101'], ['bo', '102'], ['cy', '103'], ['dee', '']])
+    // the mailboxes know their coworkers' bots by the ids given; the manager adds the rest
+    const mailbox = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['mailbox-ada.json']!)
+    expect(mailbox.agents).toEqual(['102', '103'])
+  })
+
   test("an agent's own policy replaces the office's; a lone agent has no coworkers", () => {
     const docs = render({ image: 'x', admins: [], policy: 'Office rules.', agents: [{ id: 'solo', botId: '1', policy: 'My rules.' }] })
     const text = intro(docs, 'solo')
