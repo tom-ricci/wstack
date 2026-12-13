@@ -55,7 +55,7 @@ async function office() {
     { ...config, token: '', stateDir: join(dir, 'agent'), postOffice: `ws://127.0.0.1:${http.port}/link`, linkToken: 'ada-token-0123456789abcdef' },
     new Record(join(dir, 'agent', 'record.sqlite')),
     () => {},
-    { deliver: n => (got.push(n), true), say: () => true, interrupt: async () => {}, permissionAnswer: () => {}, startAfresh: () => {} },
+    { deliver: n => (got.push(n), true), say: () => true, permissionAnswer: () => {}, startAfresh: () => {} },
   )
   cleanup.push(() => side.stop())
   await side.start()

@@ -48,7 +48,6 @@ export interface Side {
 export type Callbacks = {
   deliver(notification: Notification): boolean
   say(from: string, text: string): boolean
-  interrupt(): Promise<void>
   permissionAnswer(requestId: string, allow: boolean): void
   startAfresh(reason: string): void
 }
@@ -109,7 +108,6 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     store.setFact('link_seq', String(seq))
     link.ack(seq)
   }
-  link.handle('interrupt', () => cb.interrupt())
   link.handle('start-afresh', ({ reason }: { reason: string }) => cb.startAfresh(reason))
   link.on('permission-answer', ({ requestId, allow }: { requestId: string; allow: boolean }) => cb.permissionAnswer(requestId, allow))
   // what an admin asks of this desk: its signing key, and signing Claude Code in (admin.ts)

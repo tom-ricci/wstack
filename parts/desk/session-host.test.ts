@@ -132,8 +132,8 @@ describe('the headless session host', () => {
   })
 })
 
-describe('the host with the harness: a follow-up stops the turn, then goes in', () => {
-  test('interrupt() comes before the follow-up is handed over, and the follow-up starts the next turn', async () => {
+describe('the host with the harness: a follow-up goes into the running turn', () => {
+  test('a follow-up is handed over without stopping the turn, so background agents and tool calls go on', async () => {
     let time = 1_700_000_000_000
     const now = () => time
     const server = new FakeServer(now)
@@ -151,10 +151,6 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
         order.push(`deliver ${n.content.split('\n').pop()}`)
         host.deliver(n)
       },
-      interrupter: async () => {
-        order.push('interrupt')
-        await host.interrupt(s.session)
-      },
     })
     await core.start()
     server.post('admin1', 'general', '<@agentA> hey, got a sec?')
@@ -166,11 +162,9 @@ describe('the host with the harness: a follow-up stops the turn, then goes in', 
     await new Promise(r => setTimeout(r, 50))
     await core.tick()
     await s.settle()
-    expect(order).toEqual(['deliver <@agentA> hey, got a sec?', 'interrupt', 'deliver <@agentA> what is 18 times 18?'].map(line => line.replace('<@agentA>', '@Ada')))
-    expect(s.interrupts).toHaveLength(1)
-    // the follow-up was sent after the interrupt, so it is the next to start
-    s.start()
-    expect(host.status().recent.at(-1)).toMatchObject({ state: 'started' })
+    expect(order).toEqual(['deliver <@agentA> hey, got a sec?', 'deliver <@agentA> what is 18 times 18?'].map(line => line.replace('<@agentA>', '@Ada')))
+    // nothing stopped the turn: Claude Code reads the follow-up at its next step (priority "next")
+    expect(s.interrupts).toHaveLength(0)
     expect(host.probe().status).toBe('busy')
   })
 

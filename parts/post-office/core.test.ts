@@ -16,7 +16,7 @@ const GENERAL = 'general'
 type Agent = { id: string; core: Core; store: Store; transport: FakeTransport; got: Notification[]; permissions: [string, boolean][] }
 
 /** A server with one admin, one member, a stranger, and the named agents, all starting at the same moment. */
-type Extra = { hold?: (id: string) => string | null; config?: Partial<Config>; features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer; interrupter?: (id: string) => () => Promise<void> }
+type Extra = { hold?: (id: string) => string | null; config?: Partial<Config>; features?: Partial<Features>; timing?: Partial<Timing>; passer?: (id: string) => Passer }
 
 function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, extra: Extra = {}) {
   let time = 1_700_000_000_000
@@ -43,7 +43,6 @@ function world(agentIds = ['agentA', 'agentB', 'agentC'], selector?: Selector, e
       emit: n => got.push(n),
       selector,
       passer: extra.passer?.(id),
-      interrupter: extra.interrupter?.(id),
       hold: () => extra.hold?.(id) ?? null,
       permissionAnswer: (requestId, allow) => permissions.push([requestId, allow]),
     })
@@ -1270,70 +1269,33 @@ describe('splitting long text', () => {
   })
 })
 
-describe('interrupting a turn for a follow-up', () => {
-  test('a follow-up from the same person, while the agent works on their message, stops the turn once; other messages do not', async () => {
-    const stops: string[] = []
-    const handedAtStop: number[] = []
-    let a: { got: unknown[] } | undefined
-    const w = world(['agentA'], undefined, {
-      features: {},
-      interrupter: id => async () => {
-        stops.push(id)
-        handedAtStop.push(a!.got.length)
-      },
-    })
+describe('a follow-up while the agent works', () => {
+  test('a follow-up from the same person goes in at once, with nothing stopped and no interrupted mark', async () => {
+    const w = world(['agentA'], undefined, { features: {} })
     await w.start()
-    a = w.agents.agentA!
     w.server.post(ADMIN, GENERAL, '<@agentA> hey, got a sec?')
     await w.settle()
-    expect(w.agents.agentA!.got).toHaveLength(1)
-    expect(stops).toHaveLength(0) // nothing to interrupt yet
     // the agent is still on it (with no hook, it counts as working for a while after a delivery)
     w.clock.advance(3000)
     w.server.post(ADMIN, GENERAL, '<@agentA> what is 18 times 18?')
     await w.settle()
-    expect(w.agents.agentA!.got).toHaveLength(2)
-    expect(stops).toEqual(['agentA'])
-    // the turn is stopped before the follow-up goes in, so the stop cannot hit the turn that answers it
-    expect(handedAtStop).toEqual([1])
-    // and the follow-up says who stopped the turn: Claude Code's "[Request interrupted by user]" alone
-    // was once read by an agent as the person telling it to stop and hold everything
     const got = w.agents.agentA!.got as { meta: Record<string, string> }[]
-    expect(got[1]!.meta.interrupted).toContain('wstack')
-    expect(got[0]!.meta.interrupted).toBeUndefined()
-    // a message from someone else does not interrupt
-    w.server.post(MEMBER, GENERAL, '<@agentA> unrelated')
-    await w.settle()
-    expect(stops).toHaveLength(1)
-    // once the first is answered, a later message from the same person does not interrupt either
-    await w.agents.agentA!.core.reply(GENERAL, '324')
-    w.clock.advance(5000)
-    w.server.post(ADMIN, GENERAL, '<@agentA> thanks')
-    await w.settle()
-    expect(stops).toHaveLength(1)
+    expect(got).toHaveLength(2)
+    expect(got.map(g => g.meta.interrupted)).toEqual([undefined, undefined])
   })
 
-  test('an edit to a message the agent is still working on stops the turn before the edit goes in', async () => {
-    const order: string[] = []
-    let a: { got: unknown[] } | undefined
-    const w = world(['agentA'], undefined, {
-      features: {},
-      interrupter: () => async () => void order.push(`stop with ${a!.got.length} handed over`),
-    })
+  test('an edit to a message the agent is still working on goes in as an edit, saying it may have answered the first version', async () => {
+    const w = world(['agentA'], undefined, { features: {} })
     await w.start()
-    a = w.agents.agentA!
     const m = w.server.post(ADMIN, GENERAL, '<@agentA> what is 14 times 17?')
     await w.settle()
     w.clock.advance(2000)
     w.server.editMessage(m.id, '<@agentA> what is 18 times 10?')
     await w.settle()
-    expect(order).toEqual(['stop with 1 handed over'])
-    expect(w.agents.agentA!.got[1]!.meta.kind).toBe('edit')
-    // once answered, a later edit is only passed on
-    await w.agents.agentA!.core.reply(GENERAL, '180')
-    w.server.editMessage(m.id, '<@agentA> what is 18 times 11?')
-    await w.settle()
-    expect(order).toHaveLength(1)
+    const edit = w.agents.agentA!.got[1] as { content: string; meta: Record<string, string> }
+    expect(edit.meta.kind).toBe('edit')
+    expect(edit.meta.interrupted).toBeUndefined()
+    expect(edit.content).toContain('may already have answered')
   })
 })
 

@@ -72,7 +72,6 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
   const got: Notification[] = []
   const said: [string, string][] = []
   const answers: [string, boolean][] = []
-  let interrupts = 0
   let parked = false
   const agent = (token = 'ada-token-0123456789abcdef') => {
     const agentConfig: Config = { ...config, token: '', stateDir: agentDir, postOffice: `ws://127.0.0.1:${http.port}/link`, linkToken: token }
@@ -80,7 +79,6 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
     const side: Side = linkedSide(agentConfig, store, () => {}, {
       deliver: n => (parked ? false : (got.push(n), true)),
       say: (from, text) => (said.push([from, text]), true),
-      interrupt: async () => void interrupts++,
       permissionAnswer: (id, allow) => void answers.push([id, allow]),
       startAfresh: () => {},
     })
@@ -95,7 +93,6 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
     get mailbox() {
       return office.mailboxes.get('ada')!
     },
-    interrupts: () => interrupts,
     setParked: (p: boolean) => void (parked = p),
     /** The post office restarts: the same records, and nothing remembered of the agent's session. */
     reopen: async () => {

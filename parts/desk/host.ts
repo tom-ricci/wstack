@@ -83,7 +83,6 @@ function say(from: string, text: string): string | null {
 const side: Side = linkedSide(config, store, log, {
   deliver,
   say: (from, text) => say(from, text) !== null,
-  interrupt: () => host.interrupt(session),
   permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
   startAfresh,
 })
