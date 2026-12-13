@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { buttons, cardMessage, commandServers, commands, form, press, respond, submit, type BotDeps, type Ops } from './bot.ts'
+import { brandingForm, brandingModal, buttons, cardMessage, commandServers, commands, form, press, respond, submit, type BotDeps, type Ops } from './bot.ts'
 import { createManager, DeskAway, type ManagedAgent, type Runner } from './manager.ts'
 
 function fakeOps() {
@@ -132,6 +132,39 @@ describe('the office bot', () => {
     expect(choices('restart')).toEqual([{ name: 'Ada', value: 'ada' }, { name: 'Bo', value: 'bo' }])
     expect(choices('stop').map(c => c.value)).toEqual(['ada', 'bo', 'all'])
     expect(choices('logs').map(c => c.value)).toEqual(['ada', 'bo'])
+  })
+
+  test("/wstack setup, when the office sets up its agents' bots: how one stands, a button for its look, its invite link", async () => {
+    const { deps } = fakeOps()
+    expect(commands(deps.ops.agents())[0]!.options.map(s => s.name)).not.toContain('setup')
+    expect((await respond(deps, 'admin1', 'Sam', 'setup', { agent: 'ada' })).reply).toContain('does not set up')
+    const ops: Ops = Object.assign(Object.create(deps.ops) as Ops, {
+      setup: async (n: string) => (n === 'ada' ? { action: 'set up', name: 'Ada', text: 'Its settings are as the office wants them.', invite: 'https://discord.com/oauth2/authorize?client_id=a1' } : { action: `no agent ${n} here` }),
+      branding: (n: string) => (n === 'ada' ? { name: 'Ada', description: 'Old.' } : null),
+    })
+    const setup = { ops, admins: ['admin1'] }
+    expect(commands(ops.agents(), true)[0]!.options.map(s => s.name)).toContain('setup')
+    expect(await respond(setup, 'admin1', 'Sam', 'setup', { agent: 'ada' })).toEqual({
+      reply: "**Ada's bot**\nIts settings are as the office wants them.",
+      buttons: [['setup-brand:ada', 'Name and look']],
+      links: [['Invite it', 'https://discord.com/oauth2/authorize?client_id=a1']],
+    })
+    expect((await respond(setup, 'admin1', 'Sam', 'setup', { agent: 'zed' })).reply).toBe('zed: no agent zed here')
+    expect(brandingForm(setup, 'admin1', 'setup-brand:ada')).toEqual({ id: 'setup-brand:ada', agent: 'ada', name: 'Ada', description: 'Old.' })
+    expect(brandingForm(setup, 'someone', 'setup-brand:ada')).toBeNull()
+    expect(brandingForm(setup, 'admin1', 'setup-brand:zed')).toBeNull()
+    expect(brandingForm(setup, 'admin1', 'login-code:ada')).toBeNull()
+    // what Discord is sent: two text fields, two optional image uploads
+    const modal = brandingModal(brandingForm(setup, 'admin1', 'setup-brand:ada')!).toJSON() as any
+    expect(modal.custom_id).toBe('setup-brand:ada')
+    expect(modal.components.map((l: any) => [l.type, l.label, l.component.type, l.component.custom_id, l.component.required])).toEqual([
+      [18, 'Name', 4, 'name', false],
+      [18, 'Description', 4, 'description', false],
+      [18, 'Profile picture', 19, 'picture', false],
+      [18, 'Banner', 19, 'banner', false],
+    ])
+    expect(modal.components[0].component.value).toBe('Ada')
+    expect(modal.components[2].component).toMatchObject({ min_values: 0, max_values: 1, file_types: ['image'] })
   })
 
   test("a program's card: its buttons while open, its outcome and links after", () => {

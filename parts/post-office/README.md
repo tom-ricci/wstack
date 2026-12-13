@@ -81,6 +81,7 @@ what they did is logged in the ops channel:
 | `logs agent [lines]` | Its last lines of log (100 if not said), as a file |
 | `login agent` | Sign its Claude Code in: a link to sign in at, then **Enter code** for the code the page shows |
 | `signing-keys` | Every agent's public key for signing commits, and a file of them |
+| `setup agent` | With `botSetup.enabled`: set its own bot up again, how it stands, **Name and look**, and its invite link |
 
 `login` runs Claude Code's own sign-in on the agent's desk (`parts/desk/admin.ts`): without a
 browser, `claude auth login` prints a link and waits for the code the sign-in page shows, so the
@@ -95,6 +96,24 @@ What the manager asks of an agent's desk goes over its link, as calls:
 | `signing-key` | `{ key }`: `~/.ssh/signing_ed25519.pub`, or null before it is made |
 | `login-start { console? }` | `{ url }`: where to sign in |
 | `login-code { code }` | `{ ok, message }`: a wrong code can be tried again; the login waits ten minutes |
+
+### The agents' own bots
+
+With the chart's `botSetup.enabled`, the office sets up each agent's own Discord bot with that
+bot's token (`bot-setup.ts`), so a new agent takes only what Discord's API can't do: making the app
+in the developer portal, and copying its token.
+
+- **At every start**, before the mailboxes connect: the bot's privileged intents (message
+  content, server members, presence) are turned on, and its app is made to install to servers
+  only, with no install link, and Public Bot off. Discord documents only the intents for a bot's
+  own token, so each change is its own request and the app is read back: what Discord would not
+  change is logged and told to the admins, with the switch to flip in the portal.
+- **A new bot**, in none of the office's servers: the office bot DMs each admin a card, once.
+  **Name and look** opens a form for its name, description, profile picture and banner (the name,
+  picture and banner go on the bot's user, the description and the picture on its app), and
+  **Invite it** adds it to the office's server with `botSetup.permissions`.
+- **Once it joins** (and at start, for one in already): the office bot gives it `botSetup.role`,
+  the agents' role. That needs Manage Roles, and a role above the agents' one.
 
 ## Programs asking people
 

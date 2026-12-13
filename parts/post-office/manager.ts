@@ -22,7 +22,8 @@ import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { fromFile } from '@wstack/common/config.ts'
 import { DiscordTransport } from './discord.ts'
-import { ManagerBot } from './bot.ts'
+import { ManagerBot, type Ops } from './bot.ts'
+import { BotSetups } from './bot-setup.ts'
 import { PostOffice } from './postoffice.ts'
 import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
@@ -84,6 +85,13 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     /** Where it posts patch notes for people: wstack's changelog and the office's own notes. */
     announcements?: string
   }
+  /**
+   * The office sets up its agents' own bots (bot-setup.ts): their intents and install settings at
+   * start, a card to the admins for a new one (its name and look, its invite link), and `role` (the
+   * agents' role) for each in the office's servers. The invite link adds a bot to `server` (else the
+   * first of bot.servers) with `permissions`.
+   */
+  botSetup?: { role?: string; server?: string; permissions?: string }
   /** The office's version (the chart's), for the patch notes. */
   version?: string
   /** wstack's changelog, which the image carries. */
@@ -528,6 +536,19 @@ if (import.meta.main) {
     }
   })
   if (config.postOffice) mkdirSync(config.postOffice.dir, { recursive: true })
+  const setups =
+    config.botSetup && config.postOffice
+      ? new BotSetups({
+          bots: mailboxes.map(m => ({ id: m.id, token: m.config.token })),
+          dir: config.postOffice.dir,
+          servers: config.bot?.servers ?? [],
+          ...(config.botSetup.server ? { server: config.botSetup.server } : {}),
+          ...(config.botSetup.role ? { role: config.botSetup.role } : {}),
+          ...(config.botSetup.permissions ? { permissions: config.botSetup.permissions } : {}),
+          log: line => console.error(`wstack bot setup: ${line}`),
+        })
+      : null
+  const mailboxOfToken = new Map(mailboxes.map(m => [m.config.token, m.id]))
   const lines =
     config.postOffice && mailboxes.length > 0
       ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => console.error(`wstack lines: ${line}`) })
@@ -548,7 +569,17 @@ if (import.meta.main) {
         mailboxes,
         programs: (config.postOffice.programs ?? []).map(p => ({ name: p.name, token: readFileSync(p.tokenFile, 'utf8').trim() })),
         transportFor: c =>
-          new DiscordTransport({ token: c.token, servers: c.servers, channels: c.channels, intents: c.intents, log: line => officeLog(line) }),
+          new DiscordTransport({
+            token: c.token,
+            servers: c.servers,
+            channels: c.channels,
+            intents: c.intents,
+            log: line => officeLog(line),
+            onServerJoin: server => {
+              const id = mailboxOfToken.get(c.token)
+              if (id) void setups?.joined(id, server).catch(e => officeLog(`${id}: after joining ${server}: ${e}`))
+            },
+          }),
       })
     : null
   // programs asking people, through the office bot: its API is the post office's, for programs
@@ -614,6 +645,8 @@ if (import.meta.main) {
     chmodSync(config.adminSocket, 0o600)
   }
   console.error(`wstack manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
+  // before the mailboxes connect: the intents they connect with have to be on
+  if (setups) await setups.configureAll()
   if (office) {
     await office.start()
     officeLog(`${office.mailboxes.size} mailboxes open`)
@@ -625,7 +658,13 @@ if (import.meta.main) {
       servers: config.bot.servers,
       opsChannel: config.bot.opsChannel,
       announcements: config.bot.announcements,
-      ops: manager,
+      ops: setups
+        ? Object.assign(Object.create(manager) as Ops, {
+            setup: (id: string) => setups.setup(id),
+            branding: (id: string) => setups.branding(id),
+            brand: (id: string, b: Parameters<BotSetups['brand']>[1]) => setups.brand(id, b),
+          })
+        : manager,
       people: people ?? undefined,
       log: line => console.error(`wstack bot: ${line}`),
     })
@@ -634,6 +673,7 @@ if (import.meta.main) {
       bot = null
     })
     if (bot && config.bot.announcements && config.postOffice) await postPatchNotes(bot, config, join(config.postOffice.dir, 'announced.json'))
+    await setups?.attach(bot).catch(e => console.error(`wstack bot setup: ${e}`))
   }
 }
 
