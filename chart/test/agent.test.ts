@@ -123,6 +123,17 @@ describe.skipIf(!helm)('the agents', () => {
     expect(intro(docs, 'ada')).toContain('one of the agents of the office workshop')
   })
 
+  test('fast mode: the office\'s, the agent\'s own true or false over it', () => {
+    const off = render(office)
+    expect(env(off, 'ada').WSTACK_FAST).toBeUndefined()
+    const docs = render({ ...office, fast: true, agents: [office.agents[0], { ...office.agents[1], fast: false }] })
+    expect(env(docs, 'ada').WSTACK_FAST).toBe('1')
+    expect(env(docs, 'bo').WSTACK_FAST).toBeUndefined()
+    const own = render({ ...office, agents: [{ ...office.agents[0], harness: 'codex', fast: true }, office.agents[1]] })
+    expect(env(own, 'ada').WSTACK_FAST).toBe('1')
+    expect(env(own, 'bo').WSTACK_FAST).toBeUndefined()
+  })
+
   test('model and effort: the office default, each key the agent\'s own when it has one', () => {
     const docs = render({
       ...office,

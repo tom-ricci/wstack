@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -281,6 +281,12 @@ Type: object.
 | `codex.model` | string | `gpt-6.3-astra` | the model (gpt-6.3-astra) |
 | `codex.effort` | string | `""` | the reasoning effort (low, medium, high, xhigh, max, ultra, persistent); empty: Codex's default |
 
+## fast
+
+fast mode for every agent: Claude Code's (--fast-mode on) or Codex's (service_tier fast). Quicker answers that use the plan's limits faster; an agent's own fast (true or false) wins
+
+Type: boolean. Default: `false`.
+
 ## git
 
 the agents' git author is their displayName, with this email (the GitHub account's noreply address, say; &lt;id>@wstack.invalid without one). Every commit and tag is signed with a key the agent makes on its first start (~/.ssh/signing_ed25519.pub: add it to the account as a signing key). An agent's own git.email wins
@@ -338,8 +344,8 @@ notes         more for its managed CLAUDE.md, after the policy
 policy        its own policy, in place of the office's
 instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
 harness       claude or codex, over the office's
-model, effort, git.email, github.login, env, image: its own, over the office's (model and
-              effort for its harness)
+model, effort, fast, git.email, github.login, env, image: its own, over the office's
+              (model and effort for its harness)
 secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
               { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
 remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude
@@ -366,6 +372,7 @@ Each entry needs `id`, `botId`.
 | `agents[].harness` | "claude" \| "codex" |  | what runs this agent's session, over the office's |
 | `agents[].model` | string |  | this agent's model, over the office's for its harness |
 | `agents[].effort` | string |  | this agent's effort level, over the office's for its harness |
+| `agents[].fast` | boolean |  | fast mode for this agent, over the office's |
 | `agents[].git` | object |  | this agent's git email, over the office's |
 | `agents[].git.email` | string |  |  |
 | `agents[].github` | object |  | the GitHub account this agent's token belongs to, over the office's |

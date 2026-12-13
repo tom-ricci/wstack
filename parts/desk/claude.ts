@@ -64,6 +64,8 @@ function start(o: StartOptions): HarnessSession {
         ? { permissionMode: 'default' as const }
         : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
       ...(o.resume ? { continue: true } : {}),
+      // fast mode (the chart's fast): quicker answers, which use the plan's limits faster
+      ...(process.env.WSTACK_FAST === '1' ? { extraArgs: { 'fast-mode': 'on' } } : {}),
       mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
       hooks: {
         // compaction stays on as the safety net; after one, the handoff is asked for (or checked)

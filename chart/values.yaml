@@ -177,6 +177,9 @@ effort: ""
 codex:
   model: gpt-6.3-astra
   effort: ""
+# fast mode for every agent: Claude Code's (--fast-mode on) or Codex's (service_tier fast). Quicker
+# answers that use the plan's limits faster; an agent's own fast (true or false) wins
+fast: false
 # the agents' git author is their displayName, with this email (the GitHub account's noreply
 # address, say; <id>@wstack.invalid without one). Every commit and tag is signed with a key the
 # agent makes on its first start (~/.ssh/signing_ed25519.pub: add it to the account as a signing
@@ -207,8 +210,8 @@ volumeMounts: []
 #   policy        its own policy, in place of the office's
 #   instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
 #   harness       claude or codex, over the office's
-#   model, effort, git.email, github.login, env, image: its own, over the office's (model and
-#                 effort for its harness)
+#   model, effort, fast, git.email, github.login, env, image: its own, over the office's
+#                 (model and effort for its harness)
 #   secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
 #                 { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
 #   remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude
