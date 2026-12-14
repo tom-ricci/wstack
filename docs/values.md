@@ -351,7 +351,7 @@ the agents. Each runs as the user claude (uid 1500) with its home in /home/claud
 ```yaml
 id            its username, [a-z0-9-], at most 32: its pod, Secrets and CLI name. Never change it
 displayName   its name as people say it (its id otherwise); changeable
-botId         its Discord bot's user id
+botId         its Discord bot's user id; optional, the manager reads it from the bot's token
 role          its part in the office (told to it and to its coworkers)
 notes         more for its managed CLAUDE.md, after the policy
 policy        its own policy, in place of the office's
@@ -371,14 +371,14 @@ idleNudge, volumes, volumeMounts, ports
 
 Type: list of objects. Default: `[]`. Required.
 
-Each entry needs `id`, `botId`.
+Each entry needs `id`.
 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
 | `agents[].id` | string |  | the agent's username: lowercase letters, digits and -, at most 32, starting and ending with a letter or digit. Names everything technical (its pod agent-&lt;id>-0, its Secrets). Never change it: it is the agent's identity, and its home goes with it |
 | `agents[].displayName` | string |  | the agent's name as people say it (any text, changeable): its introduction, its git author, its Remote Control name. Its id otherwise |
 | `agents[].name` | string |  | the older spelling of displayName |
-| `agents[].botId` | string |  | the user id of the agent's Discord bot |
+| `agents[].botId` | string |  | the user id of the agent's Discord bot (optional: the manager reads it from the bot's token) |
 | `agents[].role` | string |  | the agent's part in the office, told to it and to its coworkers |
 | `agents[].notes` | string |  | more for this agent's managed CLAUDE.md, after the policy |
 | `agents[].instructions` | string |  | the agent's own CLAUDE.md, in ~/desk, written over at every start |

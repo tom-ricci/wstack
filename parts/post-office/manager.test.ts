@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { createManager, DeskAway, kubernetesRunner, type ManagedAgent, type Runner } from './manager.ts'
+import { botIdOfToken, createManager, DeskAway, fillBotIds, kubernetesRunner, type ManagedAgent, type ManagerConfig, type Runner } from './manager.ts'
 
 const agents: ManagedAgent[] = [
   { id: '101', name: 'Ada', mailbox: 'ada', pod: 'agent-ada-0', statefulSet: 'agent-ada' },
@@ -79,5 +79,34 @@ describe('the kubernetes runner', () => {
     const r = kubernetesRunner('crew', fetcher, dir)
     expect(await r.logs!(agents[0]!, 100)).toBe('line 1\nline 2\n')
     expect(asked).toEqual(['GET /api/v1/namespaces/crew/pods/agent-ada-0/log?container=agent&tailLines=100 Bearer sa-token'])
+  })
+})
+
+describe('bot ids from tokens', () => {
+  // a bot token's first part is its bot's user id, in base64
+  const token = (id: string) => `${Buffer.from(id).toString('base64').replace(/=+$/, '')}.GhWx9a.notasecret`
+
+  test("a token's bot id; anything else is none", () => {
+    expect(botIdOfToken(token('1581507967138799699'))).toBe('1581507967138799699')
+    expect(botIdOfToken(` ${token('101234567890123456')}\n`)).toBe('101234567890123456')
+    expect(botIdOfToken('nonsense')).toBeNull()
+    expect(botIdOfToken('')).toBeNull()
+  })
+
+  test("an agent the chart gave no botId gets its token's; every mailbox learns its coworkers' bots", () => {
+    const config = {
+      agents: [
+        { id: '101234567890123456', name: 'Ada', mailbox: 'ada' },
+        { id: '', name: 'Dee', mailbox: 'dee' },
+      ],
+    } as ManagerConfig
+    const mailboxes = [
+      { id: 'ada', config: { token: token('101234567890123456'), agents: [] as string[] } },
+      { id: 'dee', config: { token: token('104234567890123456'), agents: ['101234567890123456'] } },
+    ]
+    fillBotIds(config, mailboxes)
+    expect(config.agents.map(a => a.id)).toEqual(['101234567890123456', '104234567890123456'])
+    expect(mailboxes[0]!.config.agents).toEqual(['104234567890123456'])
+    expect(mailboxes[1]!.config.agents).toEqual(['101234567890123456'])
   })
 })

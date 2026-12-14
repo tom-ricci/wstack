@@ -432,6 +432,35 @@ export function createManager(
   }
 }
 
+/** A bot's user id, from its token: a token's first part is its bot's id, in base64. Null if it isn't one. */
+export function botIdOfToken(token: string): string | null {
+  const first = token.trim().split('.')[0] ?? ''
+  try {
+    const id = Buffer.from(first, 'base64').toString('utf8')
+    return /^[0-9]{15,22}$/.test(id) ? id : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The bot ids the chart was not given (an agent's botId is optional), from the tokens: each agent's
+ * own, and in every mailbox's config, the other agents' (so it knows them for agents).
+ */
+export function fillBotIds(
+  config: ManagerConfig,
+  mailboxes: { id: string; config: { token: string; agents: string[] } }[],
+): void {
+  const ids = new Map(mailboxes.map(m => [m.id, botIdOfToken(m.config.token)]))
+  for (const agent of config.agents) {
+    const id = agent.mailbox ? ids.get(agent.mailbox) : null
+    if (!agent.id && id) agent.id = id
+  }
+  for (const m of mailboxes) {
+    for (const [other, id] of ids) if (other !== m.id && id && !m.config.agents.includes(id)) m.config.agents.push(id)
+  }
+}
+
 if (import.meta.main) {
   const path = process.env.WSTACK_MANAGER_CONFIG
   if (!path) {
@@ -448,6 +477,16 @@ if (import.meta.main) {
   let office: PostOffice | null = null
   const mailboxOf = (agent: ManagedAgent) =>
     office ? (agent.mailbox && office.mailboxes.get(agent.mailbox)) || [...office.mailboxes.values()].find(d => d.transport.me().id === agent.id) : undefined
+  const mailboxes = (config.postOffice?.mailboxes ?? []).map(d => {
+    const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
+    return {
+      id: d.id,
+      config: { ...harness, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
+      linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
+    }
+  })
+  // an agent's bot id, when the chart was not given it, is in its token
+  fillBotIds(config, mailboxes)
   const manager = createManager(
     config,
     runner,
@@ -526,15 +565,6 @@ if (import.meta.main) {
   }
   const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|signing-keys|lines)(\/|$)/
   const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
-  // lines with agents outside the office (lines.ts): the front door program opens and writes on them
-  const mailboxes = (config.postOffice?.mailboxes ?? []).map(d => {
-    const harness = fromFile(d.config, { DISCORD_BOT_TOKEN: readFileSync(d.botTokenFile, 'utf8').trim() })
-    return {
-      id: d.id,
-      config: { ...harness, protectedPaths: [...harness.protectedPaths, d.botTokenFile, d.linkTokenFile] },
-      linkToken: readFileSync(d.linkTokenFile, 'utf8').trim(),
-    }
-  })
   if (config.postOffice) mkdirSync(config.postOffice.dir, { recursive: true })
   const setups =
     config.botSetup && config.postOffice
@@ -549,6 +579,7 @@ if (import.meta.main) {
         })
       : null
   const mailboxOfToken = new Map(mailboxes.map(m => [m.config.token, m.id]))
+  // lines with agents outside the office (lines.ts): the front door program opens and writes on them
   const lines =
     config.postOffice && mailboxes.length > 0
       ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => console.error(`wstack lines: ${line}`) })

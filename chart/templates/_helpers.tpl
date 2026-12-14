@@ -15,7 +15,8 @@ post office, and the agent's own config adds where the post office is.
 {{- $values := .root.Values -}}
 {{- $agent := .agent -}}
 {{- $others := list -}}
-{{- range $values.agents }}{{ if ne .id $agent.id }}{{ $others = append $others .botId }}{{ end }}{{ end -}}
+{{- /* the bot ids left out, the manager reads from the tokens */ -}}
+{{- range $values.agents }}{{ if and (ne .id $agent.id) .botId }}{{ $others = append $others .botId }}{{ end }}{{ end -}}
 {{- $channels := $values.channels | default list -}}
 {{- with $values.paperCuts }}{{ $channels = append $channels . }}{{ end -}}
 {{- $config := dict
