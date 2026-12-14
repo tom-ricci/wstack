@@ -213,6 +213,34 @@ describe('handoffs when the pod shuts down', () => {
     )
   })
 
+  test('the turn fails because the agent is signed out or at its limit: no note can come, so it stops at once', () => {
+    for (const result of [
+      { ok: false, error: 'unexpected status 401 Unauthorized: Missing bearer or basic authentication in header' },
+      { ok: false, error: 'usage limit', limit: true },
+    ]) {
+      const { h, events } = setup()
+      h.drain()
+      h.onTurnEnd(result)
+      expect(events.at(-1)).toBe('stop unwritten')
+      expect(events).toHaveLength(2)
+    }
+  })
+
+  test('a turn that fails for another reason, or stopped, gets the deadlines as before', () => {
+    const { h, events } = setup()
+    h.drain()
+    h.onTurnEnd({ ok: false, error: 'interrupted' })
+    h.onTurnEnd({ ok: false, error: 'error: API Error: 529 overloaded' })
+    expect(events).toHaveLength(1)
+  })
+
+  test('signed out with no shutdown: an ordinary handoff waits, and the manager tells an admin', async () => {
+    const { h, events } = setup()
+    await h.onUsage(810_000, WINDOW, false)
+    h.onTurnEnd({ ok: false, error: '401 Unauthorized' })
+    expect(events).toHaveLength(1)
+  })
+
   test('a restart already under way: nothing to wait for', () => {
     const { h, write } = setup()
     h.onCompacted()

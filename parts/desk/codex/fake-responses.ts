@@ -8,8 +8,11 @@ export type Step = { text: string; delayMs?: number } | { tool: string; args: Re
 
 type Request = { input?: unknown[]; tools?: { name?: string; type?: string; tools?: { name?: string }[] }[] }
 
-export function fakeResponses(script: Step[]) {
+/** requireAuth: a request without an Authorization header is refused (401), as OpenAI's is. */
+export function fakeResponses(script: Step[], options: { requireAuth?: boolean } = {}) {
   const requests: Request[] = []
+  /** Each request's Authorization header, refused ones too. */
+  const auth: (string | null)[] = []
   let n = 0
   const sse = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`
   const server = Bun.serve({
@@ -18,6 +21,8 @@ export function fakeResponses(script: Step[]) {
     async fetch(req) {
       const url = new URL(req.url)
       if (!(url.pathname.endsWith('/responses') && req.method === 'POST')) return new Response('not found', { status: 404 })
+      auth.push(req.headers.get('authorization'))
+      if (options.requireAuth && !req.headers.get('authorization')) return Response.json({ error: { message: 'Missing bearer or basic authentication in header', type: 'invalid_request_error' } }, { status: 401 })
       const body = (await req.json()) as Request
       requests.push(body)
       n++
@@ -40,7 +45,7 @@ export function fakeResponses(script: Step[]) {
       return new Response(stream, { headers: { 'content-type': 'text/event-stream' } })
     },
   })
-  return { url: `http://127.0.0.1:${server.port}/v1`, requests, stop: () => server.stop(true) }
+  return { url: `http://127.0.0.1:${server.port}/v1`, requests, auth, stop: () => server.stop(true) }
 }
 
 /** The text of every user message in a request Codex made. */

@@ -34,6 +34,7 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { signedOut } from '@wstack/common/turn-errors.ts'
 
 /** How much older than its request a note's mtime may look (see written()). */
 const MTIME_SLACK_MS = 1000
@@ -272,10 +273,20 @@ export class Handoff {
     this.timer = setTimeout(() => this.finish(false), this.writeTimeoutMs)
   }
 
-  /** A turn ended. If a handoff was asked for and has been written since, restart. */
-  onTurnEnd(): void {
+  /**
+   * A turn ended (failed: how, with its error; limit: refused for the plan's usage limit). If a
+   * handoff was asked for and has been written since, restart. If the pod is shutting down and the
+   * turn failed because the agent cannot reach its model at all (signed out, or at its usage
+   * limit), no handoff can come: stop now rather than wait out both deadlines.
+   */
+  onTurnEnd(result: { ok: boolean; error?: string; limit?: boolean } = { ok: true }): void {
     this.turnEndedAt = this.now()
-    if (this.phase === 'asked' && this.written()) this.finish(true)
+    if (this.phase !== 'asked') return
+    if (this.written()) return this.finish(true)
+    if (this.draining && !result.ok && (result.limit || signedOut(result.error))) {
+      this.actions.log(`handoff: the turn failed (${result.limit ? 'usage limit' : result.error}), so no handoff can be written; stopping now`)
+      this.finish(false)
+    }
   }
 
   /**

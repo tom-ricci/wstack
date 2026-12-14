@@ -21,6 +21,7 @@
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { fromFile } from '@wstack/common/config.ts'
+import { curedByFreshStart, signedOut } from '@wstack/common/turn-errors.ts'
 import { DiscordTransport } from './discord.ts'
 import { ManagerBot, type Ops } from './bot.ts'
 import { BotSetups } from './bot-setup.ts'
@@ -169,19 +170,7 @@ export function kubernetesRunner(namespace: string, fetcher: typeof fetch = fetc
   }
 }
 
-/**
- * Whether an error is one that a new conversation cures: a request the model refuses or cannot
- * take. Claude Code words a refusal more than one way, and tags some with their category
- * ("[cyber]", "[bio]"); any of them stays in the conversation and is refused again every turn.
- */
-export function curedByFreshStart(error: string | undefined): boolean {
-  return /invalid_request|safeguard|refus|usage policy|flagged|\[(cyber|bio)\]|\bcyber/i.test(error ?? '')
-}
-
-/** Whether a failed turn means the agent is no longer signed in (its login lapsed, or was never made). */
-export function signedOut(error: string | undefined): boolean {
-  return /unauthori[sz]ed|not logged in|please run \/login|authentication_(error|failed)|oauth token (has )?expired|invalid api key|\b401\b/i.test(error ?? '')
-}
+export { curedByFreshStart, signedOut } from '@wstack/common/turn-errors.ts'
 
 /** Whether another fresh start is allowed, given when the earlier ones were. */
 export function mayRestart(earlier: number[], now: number, perHour: number): boolean {
