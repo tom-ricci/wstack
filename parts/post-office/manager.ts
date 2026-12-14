@@ -26,6 +26,7 @@ import { DiscordTransport } from './discord.ts'
 import { ManagerBot, type Ops } from './bot.ts'
 import { BotSetups } from './bot-setup.ts'
 import { Web } from './web.ts'
+import type { ServerLayout } from './server-layout.ts'
 import { PostOffice } from './postoffice.ts'
 import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
@@ -99,6 +100,8 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
    * first of bot.servers) with `permissions`.
    */
   botSetup?: { role?: string; server?: string; permissions?: string }
+  /** Roles, categories and channels the office bot maintains on start and on /wstack apply. */
+  serverLayout?: ServerLayout
   /** The office's version (the chart's), for the patch notes. */
   version?: string
   /** wstack's changelog, which the image carries. */
@@ -687,6 +690,7 @@ if (import.meta.main) {
       servers: config.bot.servers,
       opsChannel: config.bot.opsChannel,
       announcements: config.bot.announcements,
+      serverLayout: config.serverLayout,
       ops: setups
         ? Object.assign(Object.create(manager) as Ops, {
             setup: (id: string) => setups.setup(id),

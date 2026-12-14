@@ -114,6 +114,18 @@ describe('the office bot', () => {
     expect(r.file).toEqual({ name: 'signing-keys.txt', text: 'ada ssh-ed25519 AAAA ada\n' })
   })
 
+  test('/wstack apply is independent of setup and sends a long report as a file', async () => {
+    const { deps } = fakeOps()
+    expect((await respond(deps, 'admin1', 'Sam', 'apply', {})).reply).toContain('does not manage')
+    const names = commands(deps.ops.agents(), true, true)[0]!.options.map(s => s.name)
+    expect(names).toContain('setup')
+    expect(names).toContain('apply')
+    const lines = Array.from({ length: 120 }, (_, i) => `server: made #topic-${i}`)
+    const answer = await respond({ ...deps, layout: { apply: async () => lines } }, 'admin1', 'Sam', 'apply', {})
+    expect(answer.file).toEqual({ name: 'server-layout.txt', text: lines.join('\n') })
+    expect(answer.log).toBeUndefined()
+  })
+
   test("a notice's buttons do what they say", async () => {
     const { deps, done } = fakeOps()
     const row = buttons('Ada', ['restart', 'fresh'])[0]!.toJSON() as { components: { custom_id: string; label: string }[] }

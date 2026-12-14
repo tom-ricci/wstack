@@ -91,6 +91,7 @@ what they did is logged in the ops channel:
 | `login agent` | Sign its Claude Code in: a link to sign in at, then **Enter code** for the code the page shows |
 | `signing-keys` | Every agent's public key for signing commits, and a file of them |
 | `setup agent` | With `botSetup.enabled`: set its own bot up again, how it stands, **Name and look**, and its invite link |
+| `apply` | With `serverLayout.enabled`, restore this server's layout from the chart and show the report |
 
 `login` runs Claude Code's own sign-in on the agent's desk (`parts/desk/admin.ts`): without a
 browser, `claude auth login` prints a link and waits for the code the sign-in page shows, so the
@@ -105,6 +106,24 @@ What the manager asks of an agent's desk goes over its link, as calls:
 | `signing-key` | `{ key }`: `~/.ssh/signing_ed25519.pub`, or null before it is made |
 | `login-start { console? }` | `{ url }`: where to sign in |
 | `login-code { code }` | `{ ok, message }`: a wrong code can be tried again; the login waits ten minutes |
+
+### The server layout
+
+With `serverLayout.enabled`, the office bot applies the chart when the manager starts and
+when an admin runs `/wstack apply` in the target server. Set `serverLayout.server` to its ID
+or leave it empty for the first entry in `servers`. The bot needs **Manage Roles** and
+**Manage Channels** and the permissions it grants. Put its role above the roles it will edit,
+keep private rooms visible to it and let it send messages in `bot.opsChannel`.
+
+The bot matches roles, categories, text channels and forums by name and kind. For duplicates
+it uses the oldest. It creates missing entries and restores the fields you specify. Renaming
+a channel in Discord leaves it there and creates another under the chart's name on the next
+apply. Removing an entry from the chart leaves it in Discord too. The bot reports each change
+and refusal in `bot.opsChannel`. When everything matches, the channel stays quiet.
+
+Discord applies category permissions to all synced channels, including ones outside the
+chart. The bot checks the listed channels again after a category update and restores any
+explicit exceptions. Use separate categories if a room must stay private throughout a change.
 
 ### The agents' own bots
 
@@ -265,6 +284,7 @@ check the transcript of the room against a golden file.
 | `agent.ts` | A mailbox's side of the manager: the router, passing, previews, deploys' orders |
 | `discord.ts` | The Discord transport (discord.js) |
 | `bot.ts`, `people.ts` | The office bot, and programs asking people through it |
+| `server-layout.ts` | How the office bot compares the chart with a server and applies the changes |
 | `senders.ts` | Link and program tokens, and who they name |
 | `announce.ts`, `admin-call.ts` | Patch notes, and one call to the admin socket |
 | `../common/store.ts`, `../common/format.ts`, `../common/fake.ts` | The record (SQLite), what the agent reads, and the in-memory Discord for tests |

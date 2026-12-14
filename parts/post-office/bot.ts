@@ -5,7 +5,7 @@
  *
  * - One slash command for the admins, /wstack, answered only to whoever used it (ephemeral),
  *   checked here and logged in the ops channel: status, restart, fresh, stop, start, logs, login
- *   and signing-keys.
+ *   and signing-keys. The chart can also enable setup and apply.
  * - Notices in the ops channel when an agent may need an admin (a turn failed, a link has been down
  *   a while), with buttons for what can be done: Restart, Fresh start.
  * - The one way programs ask people anything (people.ts): their cards, with buttons and a Review
@@ -20,9 +20,10 @@ import {
   MessageFlags, ModalBuilder, Partials, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction,
 } from 'discord.js'
-import { chunk } from '@wstack/common/format.ts'
+import { chunk, MESSAGE_LIMIT } from '@wstack/common/format.ts'
 import type { AgentStatus } from './manager.ts'
 import type { Branding } from './bot-setup.ts'
+import { ServerLayouts, type ServerLayout } from './server-layout.ts'
 import type { Button, Card, CardRef, OfficeChat, People, Where } from './people.ts'
 
 /** What the bot can have done: the manager's own operations. */
@@ -50,6 +51,7 @@ export interface Ops {
 export type BotDeps = {
   ops: Ops
   admins: string[]
+  layout?: Pick<ServerLayouts, 'apply'>
 }
 
 /** What the admin is shown (only they see it), and a line for the ops channel. */
@@ -71,8 +73,8 @@ const NOT_ADMIN = 'Only the admins can use these commands.'
 /** Lines of log /wstack logs gives when not told. */
 const LOG_LINES = 100
 
-/** The one command, as Discord registers it. `setup`: the office sets up the agents' own bots. */
-export function commands(agents: { id: string; name: string }[], setup = false) {
+/** The one command, as Discord registers it. The chart enables setup and apply separately. */
+export function commands(agents: { id: string; name: string }[], setup = false, apply = false) {
   const agent = (all: boolean) => ({
     type: 3, // string
     name: 'agent',
@@ -95,6 +97,7 @@ export function commands(agents: { id: string; name: string }[], setup = false) 
         sub('login', "Sign an agent's Claude Code in: a link, then the code its page shows", [agent(false)]),
         sub('signing-keys', "Every agent's public key for signing commits"),
         ...(setup ? [sub('setup', "An agent's own bot: its settings, its name and look, its invite link", [agent(false)])] : []),
+        ...(apply ? [sub('apply', "Apply the chart's roles, categories and channels to this server")] : []),
       ],
     },
   ]
@@ -202,6 +205,13 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
         const r = await deps.ops.setup(target)
         if (r.text === undefined) return { reply: `${target}: ${r.action}` }
         return setupAnswer(target, r.name ?? target, r.text, r.invite)
+      }
+      case 'apply': {
+        if (!deps.layout) return { reply: 'The chart does not manage this server (serverLayout).' }
+        const lines = await deps.layout.apply()
+        if (!lines.length) return { reply: 'The server already matches the chart.' }
+        const text = lines.join('\n')
+        return text.length <= MESSAGE_LIMIT ? { reply: text } : { reply: 'The full report is in the file.', file: { name: 'server-layout.txt', text } }
       }
       default:
         return { reply: `no command ${command}` }
@@ -357,8 +367,9 @@ export function cardMessage(card: Card) {
   }
 }
 
-export type BotOptions = BotDeps & {
+export type BotOptions = Omit<BotDeps, 'layout'> & {
   token: string
+  serverLayout?: ServerLayout
   /**
    * The servers to register the command in (it shows at once there; a global one takes an hour).
    * The servers of the ops and announcements channels get it too (commandServers).
@@ -398,12 +409,21 @@ export async function commandServers(
 }
 
 export class ManagerBot implements OfficeChat {
-  private client: Client
+  private readonly layout?: ServerLayouts
   private ready = false
 
-  constructor(private readonly options: BotOptions) {
+  constructor(
+    private readonly options: BotOptions,
     // DMs come with their text without the privileged message content intent
-    this.client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages], partials: [Partials.Channel] })
+    private readonly client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.DirectMessages], partials: [Partials.Channel] }),
+  ) {
+    if (options.serverLayout) {
+      this.layout = new ServerLayouts(options.serverLayout, options.servers, client, async lines => {
+        for (const message of chunk(lines.join('\n'))) {
+          if (!await this.post(message)) throw new Error('check bot.opsChannel and its permissions')
+        }
+      })
+    }
     this.client.on('interactionCreate', i => void this.onInteraction(i).catch(e => this.log(`interaction failed: ${e}`)))
     this.client.on('messageCreate', m => void this.onMessage(m).catch(e => this.log(`a DM failed: ${e}`)))
   }
@@ -417,14 +437,18 @@ export class ManagerBot implements OfficeChat {
     await this.client.login(this.options.token)
     await ready
     this.ready = true
-    const defs = commands(this.options.ops.agents(), !!this.options.ops.setup)
     const servers = await commandServers(this.options.servers, [this.options.opsChannel, this.options.announcements], async id => {
       const channel = await this.client.channels.fetch(id)
       return channel && !channel.isDMBased() ? channel.guildId : null
     }, line => this.log(line))
-    for (const server of servers) {
+    const targets = new Set(servers)
+    if (this.layout?.server) targets.add(this.layout.server)
+    for (const server of targets) {
       try {
         const guild = await this.client.guilds.fetch(server)
+        const defs = commands(this.options.ops.agents(), !!this.options.ops.setup, server === this.layout?.server)
+        // Naming a server only for its layout doesn't enable the other commands there.
+        if (!servers.includes(server)) defs[0]!.options = defs[0]!.options.filter(s => s.name === 'apply')
         // set replaces the whole list: the old /status, /restart... go
         await guild.commands.set(defs)
       } catch (e) {
@@ -432,7 +456,8 @@ export class ManagerBot implements OfficeChat {
       }
     }
     this.options.people?.attach(this)
-    this.log(`ready as ${this.client.user?.tag}, /wstack in ${servers.length} server(s)`)
+    this.log(`ready as ${this.client.user?.tag}, /wstack in ${targets.size} server(s)`)
+    await this.layout?.apply()
   }
 
   async stop(): Promise<void> {
@@ -441,14 +466,16 @@ export class ManagerBot implements OfficeChat {
   }
 
   /** Posts to the ops channel: a notice (with buttons for its actions) or a line of the log. */
-  async post(text: string, actions: { name: string; actions: ('restart' | 'fresh')[] } | null = null): Promise<void> {
-    if (!this.ready || !this.options.opsChannel) return
+  async post(text: string, actions: { name: string; actions: ('restart' | 'fresh')[] } | null = null): Promise<boolean> {
+    if (!this.ready || !this.options.opsChannel) return false
     try {
       const channel = await this.client.channels.fetch(this.options.opsChannel)
-      if (!channel?.isSendable()) return this.log(`the ops channel ${this.options.opsChannel} can't be posted in`)
+      if (!channel?.isSendable()) throw new Error(`can't send to channel ${this.options.opsChannel}`)
       await channel.send({ content: text.slice(0, 2000), allowedMentions: { parse: [] }, components: actions ? buttons(actions.name, actions.actions) : [] })
+      return true
     } catch (e) {
       this.log(`could not post to the ops channel: ${e}`)
+      return false
     }
   }
 
@@ -605,7 +632,8 @@ export class ManagerBot implements OfficeChat {
     const sub = i.options.data[0]
     for (const o of sub?.options ?? []) if (o.value !== undefined && o.value !== null) options[o.name] = String(o.value)
     await i.deferReply({ flags: MessageFlags.Ephemeral })
-    await this.answer(i, await respond(this.options, i.user.id, i.user.displayName, sub?.name ?? '', options))
+    const layout = i.guildId && i.guildId === this.layout?.server ? this.layout : undefined
+    await this.answer(i, await respond({ ...this.options, layout }, i.user.id, i.user.displayName, sub?.name ?? '', options))
   }
 
   private async onButton(i: ButtonInteraction): Promise<void> {

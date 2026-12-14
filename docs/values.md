@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -220,6 +220,51 @@ Type: object.
 | `botSetup.role` | string | `""` | the agents' role, given to each bot in the office's servers |
 | `botSetup.server` | string | `""` | where the invite link adds a bot (else the first of servers) |
 | `botSetup.permissions` | string | `"309237763136"` | the permissions the invite link asks for |
+
+## serverLayout
+
+The office bot applies this layout when the manager starts and when an admin runs `/wstack apply`. Set `bot.enabled` to true and choose a `bot.opsChannel` for reports of changes and refusals. Give the bot Manage Roles and Manage Channels, and put its role above the roles it edits. It needs the permissions it grants, access to the rooms it manages, and permission to send messages in the ops channel.
+
+The bot matches by name and type across the server, using the oldest match. If someone renames a channel in Discord, the bot creates a new channel with the old name. It only changes fields you set. It never deletes or reorders entries. Discord propagates a category's permissions to all synced children, including ones outside the chart. The bot checks the chart's channels after that sync and restores explicit exceptions.
+
+Use discord.js `PermissionFlagsBits` names such as `ViewChannel` and `SendMessages`. Each `allow` or `deny` list replaces that side of the overwrite. Use `[]` to clear it. If you omit one side, the bot keeps its settings except for permissions you explicitly move to the other side. See examples/values.yaml for a layout.
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `serverLayout.enabled` | boolean | `false` | apply the layout to the server |
+| `serverLayout.server` | string | `""` | the Discord server id, or "" for the first id in servers |
+| `serverLayout.roles` | list of objects | `[]` | roles by name, with optional color, hoist, mentionable and permissions |
+| `serverLayout.roles[].name` | string |  | role name |
+| `serverLayout.roles[].color` | string |  | role color in #RRGGBB form |
+| `serverLayout.roles[].hoist` | boolean |  | show this role separately in the member list |
+| `serverLayout.roles[].mentionable` | boolean |  | let anyone mention this role |
+| `serverLayout.roles[].permissions` | list of string |  | all permissions for this role, or [] for none |
+| `serverLayout.categories` | list of objects | `[]` | categories with optional permission overwrites and nested channels |
+| `serverLayout.categories[].name` | string |  | category name |
+| `serverLayout.categories[].permissions` | list of objects |  | role overwrites for this category and its channels unless they supply their own |
+| `serverLayout.categories[].permissions[].role` | string |  | role name, or @everyone for the server's default role |
+| `serverLayout.categories[].permissions[].allow` | list of string |  | permissions to allow this role |
+| `serverLayout.categories[].permissions[].deny` | list of string |  | permissions to deny this role |
+| `serverLayout.categories[].channels` | list of objects |  | channels in this category |
+| `serverLayout.categories[].channels[].name` | string |  | channel name, matched in lowercase with spaces turned into hyphens |
+| `serverLayout.categories[].channels[].type` | "text" \| "forum" |  | channel type |
+| `serverLayout.categories[].channels[].topic` | string |  | channel topic, or an empty string to clear it |
+| `serverLayout.categories[].channels[].tags` | list of string |  | forum tags to ensure by name, keeping other tags |
+| `serverLayout.categories[].channels[].permissions` | list of objects |  | role overwrites for this channel. Omit to use the category's rules if any |
+| `serverLayout.categories[].channels[].permissions[].role` | string |  | role name, or @everyone for the server's default role |
+| `serverLayout.categories[].channels[].permissions[].allow` | list of string |  | permissions to allow this role |
+| `serverLayout.categories[].channels[].permissions[].deny` | list of string |  | permissions to deny this role |
+| `serverLayout.channels` | list of objects | `[]` | text channels and forums outside any category |
+| `serverLayout.channels[].name` | string |  | channel name, matched in lowercase with spaces turned into hyphens |
+| `serverLayout.channels[].type` | "text" \| "forum" |  | channel type |
+| `serverLayout.channels[].topic` | string |  | channel topic, or an empty string to clear it |
+| `serverLayout.channels[].tags` | list of string |  | forum tags to ensure by name, keeping other tags |
+| `serverLayout.channels[].permissions` | list of objects |  | role overwrites for this channel. Omit to use the category's rules if any |
+| `serverLayout.channels[].permissions[].role` | string |  | role name, or @everyone for the server's default role |
+| `serverLayout.channels[].permissions[].allow` | list of string |  | permissions to allow this role |
+| `serverLayout.channels[].permissions[].deny` | list of string |  | permissions to deny this role |
 
 ## patchNotes
 

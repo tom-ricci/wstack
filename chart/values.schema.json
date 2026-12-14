@@ -3,6 +3,54 @@
   "type": "object",
   "required": ["admins", "agents"],
   "definitions": {
+    "permissionName": {
+      "enum": [
+        "CreateInstantInvite", "KickMembers", "BanMembers", "Administrator", "ManageChannels",
+        "ManageGuild", "AddReactions", "ViewAuditLog", "PrioritySpeaker", "Stream", "ViewChannel",
+        "SendMessages", "SendTTSMessages", "ManageMessages", "EmbedLinks", "AttachFiles",
+        "ReadMessageHistory", "MentionEveryone", "UseExternalEmojis", "ViewGuildInsights",
+        "Connect", "Speak", "MuteMembers", "DeafenMembers", "MoveMembers", "UseVAD",
+        "ChangeNickname", "ManageNicknames", "ManageRoles", "ManageWebhooks", "ManageEmojisAndStickers",
+        "ManageGuildExpressions", "UseApplicationCommands", "RequestToSpeak", "ManageEvents",
+        "ManageThreads", "CreatePublicThreads", "CreatePrivateThreads", "UseExternalStickers",
+        "SendMessagesInThreads", "UseEmbeddedActivities", "ModerateMembers", "ViewCreatorMonetizationAnalytics",
+        "UseSoundboard", "CreateGuildExpressions", "CreateEvents", "UseExternalSounds",
+        "SendVoiceMessages", "SetVoiceChannelStatus", "SendPolls", "UseExternalApps", "PinMessages", "BypassSlowmode"
+      ]
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "allOf": [{ "$ref": "#/definitions/permissionName" }] }
+    },
+    "overwrites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role"],
+        "anyOf": [{ "required": ["allow"] }, { "required": ["deny"] }],
+        "properties": {
+          "role": { "type": "string", "pattern": "\\S", "maxLength": 100, "description": "role name, or @everyone for the server's default role" },
+          "allow": { "$ref": "#/definitions/permissions", "description": "permissions to allow this role" },
+          "deny": { "$ref": "#/definitions/permissions", "description": "permissions to deny this role" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "layoutChannel": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "pattern": "\\S", "maxLength": 100, "description": "channel name, matched in lowercase with spaces turned into hyphens" },
+        "type": { "enum": ["text", "forum"], "description": "channel type" },
+        "topic": { "type": "string", "maxLength": 4096, "description": "channel topic, or an empty string to clear it" },
+        "tags": { "type": "array", "items": { "type": "string", "pattern": "\\S", "maxLength": 20 }, "uniqueItems": true, "maxItems": 20, "description": "forum tags to ensure by name, keeping other tags" },
+        "permissions": { "$ref": "#/definitions/overwrites", "description": "role overwrites for this channel. Omit to use the category's rules if any" }
+      },
+      "if": { "properties": { "type": { "const": "text" } } },
+      "then": { "properties": { "topic": { "maxLength": 1024 }, "tags": false } },
+      "additionalProperties": false
+    },
     "devices": {
       "type": "object",
       "properties": {
@@ -194,6 +242,46 @@
         "role": { "type": "string", "pattern": "^([0-9]+)?$", "description": "the agents' role, given to each bot in the office's servers" },
         "server": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where the invite link adds a bot (else the first of servers)" },
         "permissions": { "type": "string", "pattern": "^[0-9]+$", "description": "the permissions the invite link asks for" }
+      },
+      "additionalProperties": false
+    },
+    "serverLayout": {
+      "type": "object",
+      "description": "roles, categories and channels the office bot maintains on one Discord server",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "apply at startup and on /wstack apply" },
+        "server": { "type": "string", "pattern": "^[0-9]*$", "description": "server id, defaulting to the first of servers" },
+        "roles": {
+          "type": "array",
+          "description": "roles to create or update",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "pattern": "\\S", "maxLength": 100, "description": "role name" },
+              "color": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "role color in #RRGGBB form" },
+              "hoist": { "type": "boolean", "description": "show this role separately in the member list" },
+              "mentionable": { "type": "boolean", "description": "let anyone mention this role" },
+              "permissions": { "$ref": "#/definitions/permissions", "description": "all permissions for this role, or [] for none" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "categories": {
+          "type": "array",
+          "description": "categories to create or update",
+          "items": {
+            "type": "object",
+            "required": ["name"],
+            "properties": {
+              "name": { "type": "string", "pattern": "\\S", "maxLength": 100, "description": "category name" },
+              "permissions": { "$ref": "#/definitions/overwrites", "description": "role overwrites for this category and its channels unless they supply their own" },
+              "channels": { "type": "array", "items": { "$ref": "#/definitions/layoutChannel" }, "description": "channels in this category" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "channels": { "type": "array", "items": { "$ref": "#/definitions/layoutChannel" }, "description": "channels outside a category" }
       },
       "additionalProperties": false
     },
