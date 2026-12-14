@@ -1,7 +1,8 @@
 # Setting up an office
 
 What an office needs before `helm install`: a cluster, a Discord bot for each agent (and one for
-the office), a Claude login, and the Secrets the chart reads. Then the install itself.
+the office), a Claude login, and the Secrets the chart reads. Then the install itself. To add an
+agent to an office that runs, see [adding-an-agent.md](adding-an-agent.md).
 
 - [What you need](#what-you-need)
 - [Discord](#discord)
