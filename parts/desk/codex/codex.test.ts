@@ -310,4 +310,60 @@ describe.skipIf(!CODEX || !REAL)('the Codex harness, with the real model', () =>
     expect(r.events.filter(e => e.type === 'turn-end').at(-1)).toMatchObject({ ok: true })
     expect(r.calls).toContainEqual({ name: 'reply', args: { text: 'tools-ok' } })
   }, 180_000)
+
+  test('it edits a file in its desk', async () => {
+    const o = office([], { real: REAL })
+    const r = run(o)
+    r.host.send('This is a test of your tools. Create the file notes.txt in your current directory, containing exactly the line `edited by codex`. Then end your turn; no reply is needed.')
+    await r.turnEnd(1, 170_000)
+    expect(readFileSync(join(o.cwd, 'notes.txt'), 'utf8').trim()).toBe('edited by codex')
+  }, 180_000)
+
+  test('the Stop gate keeps it going until it answers', async () => {
+    const o = office([], { real: REAL })
+    const facts = { blocked: 0 }
+    const r = run(o, {
+      onStop: async active => {
+        // the desk's gate: a message still open, so the turn goes on
+        if (r.calls.length === 0 && facts.blocked++ < 2) return { decision: 'block', reason: 'A message is still open: answer it with the reply tool, with text `gate-ok`, before you stop.' }
+        return {}
+      },
+    })
+    r.host.send('This is a test. Do nothing and end your turn right away.')
+    await r.turnEnd(1, 170_000)
+    expect(facts.blocked).toBeGreaterThan(0)
+    expect(r.calls).toContainEqual({ name: 'reply', args: { text: 'gate-ok' } })
+  }, 180_000)
+
+  test("its memory comes in at the start", async () => {
+    const o = office([], { real: REAL })
+    const home = join(o.cwd, '..', 'home')
+    mkdirSync(join(home, 'memory'), { recursive: true })
+    writeFileSync(join(home, 'memory', 'MEMORY.md'), '- Sam likes the bird called `heron-42`.\n')
+    const before = process.env.HOME
+    process.env.HOME = home
+    cleanups.push(() => (process.env.HOME = before))
+    const r = run(o)
+    r.host.send('This is a test. Without reading any file, call the reply tool once with the name of the bird Sam likes, as your memory index gives it, and nothing else. Then end your turn.')
+    await r.turnEnd(1, 170_000)
+    expect(JSON.stringify(r.calls)).toContain('heron-42')
+  }, 180_000)
+
+  test.skipIf(!BWRAP)("with the image's system config in /etc/codex", async () => {
+    const o = office([], { real: REAL, system: true })
+    const r = run(o, { system: true })
+    r.host.send('This is a test of your tools. Call the reply tool once with text `etc-ok`. Then end your turn.')
+    await r.turnEnd(1, 170_000)
+    expect(r.calls).toContainEqual({ name: 'reply', args: { text: 'etc-ok' } })
+  }, 180_000)
+
+  test('a message that comes in mid-turn reaches the turn running', async () => {
+    const o = office([], { real: REAL })
+    const r = run(o)
+    r.host.send('This is a test. Run the shell command `sleep 20`, then call the reply tool once with every code word you were given in this conversation, separated by spaces. Then end your turn.')
+    await Bun.sleep(6000)
+    r.host.send('Another code word: `kestrel`.')
+    await r.turnEnd(1, 170_000)
+    expect(JSON.stringify(r.calls)).toContain('kestrel')
+  }, 180_000)
 })
