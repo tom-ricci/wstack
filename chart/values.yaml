@@ -175,6 +175,20 @@ frontDoor:
   # a Secret with keys.json, keys the host hands in (from sops, say):
   # [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key}
   keysSecret: ""
+# web_read (parts/post-office/web.ts): an agent reads a public page its own fetch couldn't get
+# (blocked, a captcha, a page JavaScript builds) through context.dev. The post office holds the
+# key and agents never see it. Without keySecret, agents don't get the tool
+webRead:
+  # a Secret with context.dev's API key under `key` (a Restricted key with data:execute is enough)
+  keySecret: ""
+  # most credits (a page is 1, a screenshot with it included) one agent spends a day (UTC), and the office
+  # a calendar month
+  perAgentDaily: 30
+  monthly: 1000
+  # requests to context.dev at once: the plan's concurrency (2 on Free)
+  concurrency: 2
+  # hosts refused besides private addresses, as suffixes (a name refuses its subdomains too)
+  blockedHosts: []
 # settings every agent gets as environment variables (an agent's own env wins)
 env: {}
 # every agent's managed CLAUDE.md (/etc/claude-code/CLAUDE.md) starts with an introduction made

@@ -13,7 +13,7 @@
  * - what an admin asks of this machine through the office: its signing key, a sign-in (admin.ts)
  */
 
-import { readFileSync } from 'fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { answerAdmins } from './admin.ts'
 import { checkSendable, type Config } from '@wstack/common/config.ts'
@@ -141,6 +141,20 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
     return downloaded(await saveAll(attachments, join(config.stateDir, 'inbox')))
   }
 
+  /** A call's answer with the files it fetched (web_read's page) saved here, and named at the end. */
+  function keep(result: ToolResult): ToolResult {
+    if (!result.files?.length) return result
+    const { files, ...rest } = result
+    const dir = join(config.stateDir, 'inbox')
+    mkdirSync(dir, { recursive: true })
+    const paths = files.map((f, i) => {
+      const path = join(dir, `${Date.now()}-${i}-${basename(f.name).replace(/[^\w.-]/g, '_') || 'file'}`)
+      writeFileSync(path, Buffer.from(f.data, 'base64'), { mode: 0o600 })
+      return path
+    })
+    return { ...rest, content: [...rest.content, { type: 'text', text: `saved:\n${paths.map(p => '  ' + p).join('\n')}` }] }
+  }
+
   const text = (t: string, isError = false): ToolResult => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError } : {}) })
 
   return {
@@ -153,7 +167,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
         const local = localPart(name)
         if (local === 'download') return text(await download(args))
         const files = local === 'upload' ? filesOf(args) : []
-        return await link.call<ToolResult>('tool', { name, args, ...(files.length ? { files } : {}) })
+        return keep(await link.call<ToolResult>('tool', { name, args, ...(files.length ? { files } : {}) }))
       } catch (e) {
         return text(`${name} failed: ${e instanceof Error ? e.message : String(e)}`, true)
       }

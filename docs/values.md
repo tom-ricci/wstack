@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -252,6 +252,20 @@ Type: object.
 | `frontDoor.publicUrl` | string | `"https://door.example.com"` | where callers reach it, for the install script |
 | `frontDoor.from` | list of string | `[]` | served on every node's address to these addresses only (CIDRs: a VPN's range, say), instead of only inside the cluster for a tunnel or an ingress |
 | `frontDoor.keysSecret` | string | `""` | a Secret with keys.json, keys the host hands in (from sops, say): [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key} |
+
+## webRead
+
+web_read (parts/post-office/web.ts): an agent reads a public page its own fetch couldn't get (blocked, a captcha, a page JavaScript builds) through context.dev. The post office holds the key and agents never see it. Without keySecret, agents don't get the tool
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `webRead.keySecret` | string | `""` | a Secret with context.dev's API key under `key` (a Restricted key with data:execute is enough) |
+| `webRead.perAgentDaily` | integer | `30` | most credits (a page is 1, a screenshot with it included) one agent spends a day (UTC), and the office a calendar month |
+| `webRead.monthly` | integer | `1000` | most credits the office spends a calendar month (UTC) |
+| `webRead.concurrency` | integer | `2` | requests to context.dev at once: the plan's concurrency (2 on Free) |
+| `webRead.blockedHosts` | list of string | `[]` | hosts refused besides private addresses, as suffixes (a name refuses its subdomains too) |
 
 ## env
 

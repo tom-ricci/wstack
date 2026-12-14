@@ -161,7 +161,11 @@ export interface Transport {
 
 /** A tool the agent is given, and what a call to one answers. */
 export type ToolDef = { name: string; description: string; inputSchema: Record<string, unknown> }
-export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
+/**
+ * What a tool call answers. files: what the call fetched for the agent (web_read's page), which the
+ * agent's process saves on its own disk and names at the end of the text.
+ */
+export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean; files?: Upload[] }
 
 /** A file the agent sends with a reply, behind a post office: it lives on the agent's disk, so its bytes come along. */
 export type Upload = { name: string; data: string }

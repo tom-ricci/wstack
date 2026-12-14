@@ -162,6 +162,17 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(render(team).some(d => d.metadata.name === 'front-door')).toBe(false)
   })
 
+  test("web_read: context.dev's key reaches the manager only, with the caps; off without a key", () => {
+    const docs = render({ ...team, webRead: { keySecret: 'context-dev', perAgentDaily: 10, blockedHosts: ['example.internal'] } })
+    const manager = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(manager.postOffice.web).toEqual({ keyFile: '/secrets/web/key', perAgentDaily: 10, monthly: 1000, concurrency: 2, blockedHosts: ['example.internal'] })
+    const sources = find(docs, 'Deployment', 'manager').spec.template.spec.volumes.find((v: any) => v.name === 'secrets').projected.sources
+    expect(sources).toContainEqual({ secret: { name: 'context-dev', items: [{ key: 'key', path: 'web/key' }] } })
+    // no agent pod mounts it
+    for (const id of ['ada', 'bo']) expect(JSON.stringify(find(docs, 'StatefulSet', `agent-${id}`))).not.toContain('context-dev')
+    expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).postOffice.web).toBeUndefined()
+  })
+
   test('the front door served to a VPN: on the node, to its range and the ServiceLB pods only', () => {
     const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'http://100.64.0.5:8780', from: ['100.64.0.0/10'] } })
     const service = find(docs, 'Service', 'front-door').spec

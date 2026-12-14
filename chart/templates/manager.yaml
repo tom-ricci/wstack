@@ -34,6 +34,15 @@
 {{- with .server }}{{ $_ := set $setup "server" . }}{{ end -}}
 {{- $_ := set $config "botSetup" $setup -}}
 {{- end }}{{ end -}}
+{{- $web := .Values.webRead | default dict -}}
+{{- if $web.keySecret -}}
+{{- $_ := set $config.postOffice "web" (dict
+  "keyFile" "/secrets/web/key"
+  "perAgentDaily" ($web.perAgentDaily | default 30)
+  "monthly" ($web.monthly | default 1000)
+  "concurrency" ($web.concurrency | default 2)
+  "blockedHosts" ($web.blockedHosts | default list)) -}}
+{{- end -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
 {{- if $bot -}}
 {{- $_ := set $config "bot" (dict
@@ -230,6 +239,14 @@ spec:
                     - key: {{ .name }}
                       path: programs/{{ .name }}
                     {{- end }}
+              {{- end }}
+              {{- if $web.keySecret }}
+              # context.dev's API key, for web_read: only the post office holds it
+              - secret:
+                  name: {{ $web.keySecret }}
+                  items:
+                    - key: key
+                      path: web/key
               {{- end }}
         - name: data
           persistentVolumeClaim:

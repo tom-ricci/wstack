@@ -208,6 +208,11 @@
       "properties": { "enabled": { "type": "boolean", "description": "run the front door, a program pod: lines from agents outside the office to its agents" }, "publicUrl": { "type": "string", "description": "the address callers reach it at, for the install script" }, "from": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "serve it on every node's address to these CIDRs only (empty: inside the cluster only, for a tunnel or an ingress)" }, "keysSecret": { "type": "string", "description": "a Secret with keys.json: keys the host hands in, [{ name, key }] or [{ name, hash }]" } },
       "additionalProperties": false
     },
+    "webRead": {
+      "type": "object",
+      "properties": { "keySecret": { "type": "string", "description": "a Secret with context.dev's API key under key; empty: no web_read" }, "perAgentDaily": { "type": "integer", "minimum": 0, "description": "most credits one agent spends a day (UTC)" }, "monthly": { "type": "integer", "minimum": 0, "description": "most credits the office spends a calendar month (UTC)" }, "concurrency": { "type": "integer", "minimum": 1, "description": "requests to context.dev at once (the plan's)" }, "blockedHosts": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "hosts refused besides private addresses, as suffixes" } },
+      "additionalProperties": false
+    },
     "managerStorage": { "type": "string", "description": "the size of the manager's volume for the post office (default 1Gi)" },
     "devices": { "$ref": "#/definitions/devices", "description": "the devices every agent gets (an agent's own devices win key by key)" },
     "devicePlugins": {
