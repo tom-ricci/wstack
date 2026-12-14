@@ -187,6 +187,16 @@
       "properties": { "enabled": { "type": "boolean", "description": "run the office bot (needs the Secret manager-bot)" }, "opsChannel": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where notices, what admins did, and programs' cards that name no one go" }, "announcements": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where patch notes for people go: the changelog of each new version, and patchNotes" } },
       "additionalProperties": false
     },
+    "botSetup": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean", "description": "the office sets up its agents' own bots: intents, install settings, a card for a new one" },
+        "role": { "type": "string", "pattern": "^([0-9]+)?$", "description": "the agents' role, given to each bot in the office's servers" },
+        "server": { "type": "string", "pattern": "^([0-9]+)?$", "description": "where the invite link adds a bot (else the first of servers)" },
+        "permissions": { "type": "string", "pattern": "^[0-9]+$", "description": "the permissions the invite link asks for" }
+      },
+      "additionalProperties": false
+    },
     "patchNotes": {
       "type": "array",
       "description": "the office's own patch notes, numbered upward: each is posted once to bot.announcements and handed once to every agent",

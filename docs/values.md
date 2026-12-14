@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -207,6 +207,19 @@ Type: object.
 | `bot.enabled` | boolean | `false` | run the office bot (needs the Secret manager-bot) |
 | `bot.opsChannel` | string | `""` | where notices, what admins did, and programs' cards that name no one go |
 | `bot.announcements` | string | `""` | where patch notes for people go: the changelog of each new version, and patchNotes |
+
+## botSetup
+
+the office sets up its agents' own Discord bots, with each bot's own token, so a new agent takes only: make the app in Discord's developer portal, put its token in the Secret agent-&lt;id>, add the agent. At every start it turns on each bot's privileged intents (message content, server members, presence), makes it install to servers only, with no install link, and turns Public Bot off; what Discord won't let a bot's token change is said, with the switch to flip in the portal. The office bot (needs bot.enabled) DMs the admins a card for a bot that is in none of the office's servers yet: a form for its name, description, picture and banner, and its invite link. /wstack setup shows the same card for any agent. role: the agents' role, given to each bot in the office's servers (the office bot needs Manage Roles, and a role above it). server: where the invite link adds a bot (else the first of servers). permissions: what the invite asks for (view, history, send, threads, embeds, files, reactions)
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `botSetup.enabled` | boolean | `false` | the office sets up its agents' own bots: intents, install settings, a card for a new one |
+| `botSetup.role` | string | `""` | the agents' role, given to each bot in the office's servers |
+| `botSetup.server` | string | `""` | where the invite link adds a bot (else the first of servers) |
+| `botSetup.permissions` | string | `"309237763136"` | the permissions the invite link asks for |
 
 ## patchNotes
 

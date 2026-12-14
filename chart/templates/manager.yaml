@@ -28,6 +28,12 @@
 {{- if ($p.airlock | default dict).enabled }}{{ $programs = append $programs (dict "name" "airlock" "tokenFile" "/secrets/programs/airlock" "dms" true) }}{{ end -}}
 {{- if (.Values.frontDoor | default dict).enabled }}{{ $programs = append $programs (dict "name" "front-door" "tokenFile" "/secrets/programs/front-door") }}{{ end -}}
 {{- $_ := set $config "postOffice" (dict "dir" "/data/post-office" "mailboxes" $mailboxes "programs" $programs "patchNotes" (.Values.patchNotes | default list)) -}}
+{{- with .Values.botSetup }}{{ if .enabled -}}
+{{- $setup := dict "permissions" (.permissions | default "309237763136") -}}
+{{- with .role }}{{ $_ := set $setup "role" . }}{{ end -}}
+{{- with .server }}{{ $_ := set $setup "server" . }}{{ end -}}
+{{- $_ := set $config "botSetup" $setup -}}
+{{- end }}{{ end -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
 {{- if $bot -}}
 {{- $_ := set $config "bot" (dict

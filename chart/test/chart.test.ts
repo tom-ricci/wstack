@@ -191,6 +191,16 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).bot).toBeUndefined()
   })
 
+  test("setting up the agents' bots: off unless asked, then the role, server and permissions", () => {
+    expect(JSON.parse(find(render(team), 'ConfigMap', 'manager').data!['manager.json']!).botSetup).toBeUndefined()
+    {
+      const docs = render({ ...team, botSetup: { enabled: true } })
+      expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!).botSetup).toEqual({ permissions: '309237763136' })
+    }
+    const docs = render({ ...team, botSetup: { enabled: true, role: '55', server: '900', permissions: '8' } })
+    expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!).botSetup).toEqual({ role: '55', server: '900', permissions: '8' })
+  })
+
   test('patch notes and shutdowns: the notes go to the post office, and an agent being stopped gets its grace period', () => {
     const notes = [{ n: 6, text: 'Verity has the GPU now.' }]
     const docs = render({ ...team, patchNotes: notes, shutdownSeconds: 900 })

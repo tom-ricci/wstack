@@ -27,6 +27,8 @@ export type DiscordOptions = {
   channels: string[]
   intents?: { members: boolean; presence: boolean }
   log?: (line: string) => void
+  /** The bot was added to a server (bot-setup.ts: the office bot gives it the agents' role). */
+  onServerJoin?: (serverId: string) => void
 }
 
 const IMAGE_TYPES = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp'])
@@ -370,6 +372,7 @@ export class DiscordTransport implements Transport {
       })()
     })
     client.on('interactionCreate', interaction => void this.onInteraction(interaction))
+    client.on('guildCreate', guild => this.options.onServerJoin?.(guild.id))
     // a shard becoming ready again after the first time is a new session, not a resumed one:
     // nothing is replayed, so whatever was said in between has to be fetched
     let readyBefore = false

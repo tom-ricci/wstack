@@ -135,6 +135,23 @@ bot:
   enabled: false
   opsChannel: ""
   announcements: ""
+# the office sets up its agents' own Discord bots, with each bot's own token, so a new agent takes
+# only: make the app in Discord's developer portal, put its token in the Secret agent-<id>, add the
+# agent. At every start it turns on each bot's privileged intents (message content, server members,
+# presence), makes it install to servers only, with no install link, and turns Public Bot off;
+# what Discord won't let a bot's token change is said, with the switch to flip in the portal. The
+# office bot (needs bot.enabled) DMs the admins a card for a bot that is in none of the office's
+# servers yet: a form for its name, description, picture and banner, and its invite link. /wstack
+# setup shows the same card for any agent.
+# role: the agents' role, given to each bot in the office's servers (the office bot needs Manage
+# Roles, and a role above it). server: where the invite link adds a bot (else the first of
+# servers). permissions: what the invite asks for (view, history, send, threads, embeds, files,
+# reactions)
+botSetup:
+  enabled: false
+  role: ""
+  server: ""
+  permissions: "309237763136"
 # what the office's operator changed that its people and agents will notice (a new token, a GPU, a
 # new coworker), as numbered notes: { n: 7, text: "..." }. Each is posted once to
 # bot.announcements and handed once to every agent, as a local message from wstack. Number them

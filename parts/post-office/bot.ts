@@ -16,12 +16,13 @@
  */
 
 import {
-  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, EmbedBuilder, GatewayIntentBits, LabelBuilder,
-  MessageFlags, ModalBuilder, Partials, TextInputBuilder, TextInputStyle,
+  ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, Client, ContainerBuilder, EmbedBuilder, FileUploadBuilder, GatewayIntentBits, LabelBuilder,
+  MessageFlags, ModalBuilder, Partials, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction,
 } from 'discord.js'
 import { chunk } from '@wstack/common/format.ts'
 import type { AgentStatus } from './manager.ts'
+import type { Branding } from './bot-setup.ts'
 import type { Button, Card, CardRef, OfficeChat, People, Where } from './people.ts'
 
 /** What the bot can have done: the manager's own operations. */
@@ -38,6 +39,12 @@ export interface Ops {
   login(name: string): Promise<{ action: string; name?: string; url?: string; code?: string }>
   loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }>
   signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]>
+  /** An agent's own Discord bot (bot-setup.ts), when the office sets them up: set it up again, and say how it stands. */
+  setup?(name: string): Promise<{ action: string; name?: string; text?: string; invite?: string }>
+  /** What the form for a bot's name and look starts from: its name and description now. Null: no such bot. */
+  branding?(name: string): { name: string; description: string } | null
+  /** Names and dresses an agent's bot from that form. */
+  brand?(name: string, branding: Branding): Promise<{ action: string }>
 }
 
 export type BotDeps = {
@@ -53,6 +60,8 @@ export type Answer = {
   file?: { name: string; text: string }
   /** Buttons under the reply: [custom id, label]. */
   buttons?: [string, string][]
+  /** Link buttons under the reply: [label, url]. */
+  links?: [string, string][]
 }
 
 /** A form the bot opens for a button: what it asks for, and where the answer goes. */
@@ -62,8 +71,8 @@ const NOT_ADMIN = 'Only the admins can use these commands.'
 /** Lines of log /wstack logs gives when not told. */
 const LOG_LINES = 100
 
-/** The one command, as Discord registers it. */
-export function commands(agents: { id: string; name: string }[]) {
+/** The one command, as Discord registers it. `setup`: the office sets up the agents' own bots. */
+export function commands(agents: { id: string; name: string }[], setup = false) {
   const agent = (all: boolean) => ({
     type: 3, // string
     name: 'agent',
@@ -85,6 +94,7 @@ export function commands(agents: { id: string; name: string }[]) {
         sub('logs', "An agent's last log lines, as a file", [agent(false), { type: 4, name: 'lines', description: `How many (${LOG_LINES} if not said)`, required: false, min_value: 1, max_value: 5000 }]),
         sub('login', "Sign an agent's Claude Code in: a link, then the code its page shows", [agent(false)]),
         sub('signing-keys', "Every agent's public key for signing commits"),
+        ...(setup ? [sub('setup', "An agent's own bot: its settings, its name and look, its invite link", [agent(false)])] : []),
       ],
     },
   ]
@@ -187,12 +197,58 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
           ...(file ? { file: { name: 'signing-keys.txt', text: file + '\n' } } : {}),
         }
       }
+      case 'setup': {
+        if (!deps.ops.setup) return { reply: 'This office does not set up its agents\' bots (the chart\'s botSetup).' }
+        const r = await deps.ops.setup(target)
+        if (r.text === undefined) return { reply: `${target}: ${r.action}` }
+        return setupAnswer(target, r.name ?? target, r.text, r.invite)
+      }
       default:
         return { reply: `no command ${command}` }
     }
   } catch (e) {
     return { reply: `${target ? `${target}: ` : ''}could not: ${e instanceof Error ? e.message : e}` }
   }
+}
+
+/** How an agent's bot stands, with a button for its name and look, and its invite link. */
+export function setupAnswer(id: string, name: string, text: string, invite?: string): Answer {
+  return {
+    reply: `**${name}'s bot**\n${text}`,
+    buttons: [[`setup-brand:${id}`, 'Name and look']],
+    ...(invite ? { links: [['Invite it', invite]] } : {}),
+  }
+}
+
+/** The form for a bot's name and look. Null: not an admin, or no such bot. */
+export function brandingForm(deps: BotDeps, userId: string, customId: string): { id: string; agent: string; name: string; description: string } | null {
+  if (!deps.admins.includes(userId)) return null
+  const m = /^setup-brand:(.+)$/.exec(customId)
+  const now = m && deps.ops.branding?.(m[1]!)
+  return now ? { id: customId, agent: m[1]!, ...now } : null
+}
+
+/** The form for a bot's name and look: each field may be left as it is. */
+export function brandingModal(branding: { id: string; agent: string; name: string; description: string }): ModalBuilder {
+  const text = (id: string, label: string, value: string, style: TextInputStyle, max: number) => {
+    const input = new TextInputBuilder().setCustomId(id).setStyle(style).setRequired(false).setMaxLength(max)
+    if (value) input.setValue(value.slice(0, max))
+    return new LabelBuilder().setLabel(label).setTextInputComponent(input)
+  }
+  const picture = (id: string, label: string, description: string) =>
+    new LabelBuilder()
+      .setLabel(label)
+      .setDescription(description)
+      .setFileUploadComponent(new FileUploadBuilder().setCustomId(id).setRequired(false).setMinValues(0).setMaxValues(1).setFileTypes('image'))
+  return new ModalBuilder()
+    .setCustomId(branding.id)
+    .setTitle(`${branding.name || branding.agent}'s bot`.slice(0, 45))
+    .addLabelComponents(
+      text('name', 'Name', branding.name, TextInputStyle.Short, 32),
+      text('description', 'Description', branding.description, TextInputStyle.Paragraph, 400),
+      picture('picture', 'Profile picture', 'Square, PNG, JPEG or GIF. Leave empty to keep it.'),
+      picture('banner', 'Banner', 'About 680×240. Leave empty to keep it.'),
+    )
 }
 
 /** A button on a notice: "restart:<agent>" or "fresh:<agent>". */
@@ -264,6 +320,15 @@ export function buttons(name: string, actions: ('restart' | 'fresh')[]) {
       ),
     ),
   ]
+}
+
+/** An answer's buttons and links, in one row. */
+function answerButtons(answer: Answer) {
+  const shown = [
+    ...(answer.buttons ?? []).map(([id, label]) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(ButtonStyle.Primary)),
+    ...(answer.links ?? []).map(([label, url]) => new ButtonBuilder().setLabel(label).setStyle(ButtonStyle.Link).setURL(url)),
+  ]
+  return shown.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...shown)] : []
 }
 
 const STYLES = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger }
@@ -352,7 +417,7 @@ export class ManagerBot implements OfficeChat {
     await this.client.login(this.options.token)
     await ready
     this.ready = true
-    const defs = commands(this.options.ops.agents())
+    const defs = commands(this.options.ops.agents(), !!this.options.ops.setup)
     const servers = await commandServers(this.options.servers, [this.options.opsChannel, this.options.announcements], async id => {
       const channel = await this.client.channels.fetch(id)
       return channel && !channel.isDMBased() ? channel.guildId : null
@@ -445,6 +510,66 @@ export class ManagerBot implements OfficeChat {
     await (await this.channelFor({ user })).sendTyping()
   }
 
+  // the agents' own bots (bot-setup.ts)
+
+  /** DMs every admin a card for an agent's new bot: how it stands, its name and look, its invite link. */
+  async setupCard(id: string, name: string, text: string, invite?: string): Promise<void> {
+    if (!this.ready) return
+    const answer = setupAnswer(id, name, text, invite)
+    const container = new ContainerBuilder()
+      .addTextDisplayComponents(new TextDisplayBuilder().setContent(`### A new bot: ${name}\n${text}\n\nSet its name and look, then invite it.`.slice(0, 4000)))
+      .addActionRowComponents(...answerButtons(answer))
+    for (const admin of this.options.admins) {
+      try {
+        const channel = await this.channelFor({ user: admin })
+        await channel.send({ components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } })
+      } catch (e) {
+        this.log(`could not DM ${admin} the card for ${id}'s bot: ${e}`)
+      }
+    }
+  }
+
+  /** DMs every admin a line. */
+  async tellAdmins(text: string): Promise<void> {
+    if (!this.ready) return
+    for (const admin of this.options.admins) await this.dm(admin, text).catch(e => this.log(`could not DM ${admin}: ${e}`))
+  }
+
+  /** Gives a member of a server a role, unless it has it: 'given', or 'had'. Needs Manage Roles, and a role above it. */
+  async giveRole(server: string, user: string, role: string): Promise<'given' | 'had'> {
+    const guild = await this.client.guilds.fetch(server)
+    const member = await guild.members.fetch(user)
+    if (member.roles.cache.has(role)) return 'had'
+    await member.roles.add(role, 'an agent of the office')
+    return 'given'
+  }
+
+  private async onBrandingForm(i: ModalSubmitInteraction, agent: string): Promise<void> {
+    await i.deferReply({ flags: MessageFlags.Ephemeral })
+    if (!this.options.admins.includes(i.user.id)) return void (await i.editReply(NOT_ADMIN))
+    if (!this.options.ops.brand) return void (await i.editReply('This office does not set up its agents\' bots.'))
+    const file = async (id: string) => {
+      const a = i.fields.getUploadedFiles(id, false)?.first()
+      if (!a) return undefined
+      const response = await fetch(a.url)
+      if (!response.ok) throw new Error(`could not download ${a.name}: ${response.status}`)
+      return { bytes: new Uint8Array(await response.arrayBuffer()), type: a.contentType ?? 'image/png' }
+    }
+    try {
+      const branding: Branding = {
+        name: i.fields.getTextInputValue('name'),
+        description: i.fields.getTextInputValue('description'),
+        picture: await file('picture'),
+        banner: await file('banner'),
+      }
+      const r = await this.options.ops.brand(agent, branding)
+      await i.editReply(r.action.slice(0, 2000))
+      await this.post(`${i.user.displayName} set ${agent}'s bot's name and look: ${r.action}`.slice(0, 2000))
+    } catch (e) {
+      await i.editReply(`${agent}: could not: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+
   // Discord's side
 
   private async onMessage(m: Message): Promise<void> {
@@ -470,9 +595,7 @@ export class ManagerBot implements OfficeChat {
     await i.editReply({
       content: answer.reply.slice(0, 2000),
       files: answer.file ? [new AttachmentBuilder(Buffer.from(answer.file.text), { name: answer.file.name })] : [],
-      components: answer.buttons?.length
-        ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...answer.buttons.map(([id, label]) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(ButtonStyle.Primary)))]
-        : [],
+      components: answerButtons(answer),
     })
     if (answer.log) await this.post(answer.log)
   }
@@ -486,6 +609,11 @@ export class ManagerBot implements OfficeChat {
   }
 
   private async onButton(i: ButtonInteraction): Promise<void> {
+    const branding = brandingForm(this.options, i.user.id, i.customId)
+    if (branding) {
+      await i.showModal(brandingModal(branding))
+      return
+    }
     const opened = form(this.options, i.user.id, i.customId, this.options.people)
     if (opened) {
       const input = new TextInputBuilder()
@@ -515,6 +643,8 @@ export class ManagerBot implements OfficeChat {
   }
 
   private async onForm(i: ModalSubmitInteraction): Promise<void> {
+    const brand = /^setup-brand:(.+)$/.exec(i.customId)
+    if (brand) return this.onBrandingForm(i, brand[1]!)
     const text = i.fields.getTextInputValue('text')
     const review = /^ask-review:(.+)$/.exec(i.customId)
     if (review && this.options.people) {
