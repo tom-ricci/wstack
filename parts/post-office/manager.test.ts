@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { EventEmitter } from 'events'
+import { Collection, MessageFlags, type Client } from 'discord.js'
 import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
+import { ManagerBot, type commands } from './bot.ts'
 import { botIdOfToken, createManager, DeskAway, fillBotIds, kubernetesRunner, type ManagedAgent, type ManagerConfig, type Runner } from './manager.ts'
 
 const agents: ManagedAgent[] = [
@@ -64,6 +67,82 @@ describe('what the admins ask the manager', () => {
     expect(m.tell('bo', '  ')).toEqual({ action: 'nothing to say' })
     expect(told).toEqual(['bo admin: check the backups'])
   })
+})
+
+test('the manager bot applies the layout once ready, then only for an admin in that server', async () => {
+  const registered = new Map<string, string[]>()
+  const posts: string[] = []
+  const wanted = Array.from({ length: 100 }, (_, i) => ({ name: `workshop-team-${i}` }))
+  const roles = new Collection<string, { id: string; name: string }>()
+  let reads = 0
+  let canPost = true
+  const guild = (id: string) => ({
+    id,
+    commands: { set: async (defs: ReturnType<typeof commands>) => registered.set(id, defs[0]!.options.map(s => s.name)) },
+    roles: {
+      fetch: async () => {
+        expect(id).toBe('workshop')
+        reads++
+        return roles
+      },
+      create: async ({ name }: { name: string }) => {
+        const role = { id: String(roles.size + 1), name, permissions: { bitfield: 0n }, colors: { primaryColor: 0 }, hoist: false, mentionable: false }
+        roles.set(role.id, role)
+        return role
+      },
+    },
+    channels: { fetch: async () => new Collection() },
+  })
+  const client = Object.assign(new EventEmitter(), {
+    login: async () => client.emit('clientReady'),
+    guilds: { fetch: async (id: string) => guild(id) },
+    channels: { fetch: async () => ({
+      guildId: 'office', isDMBased: () => false, isSendable: () => true,
+      send: async ({ content }: { content: string }) => {
+        if (!canPost) throw new Error('Missing access')
+        posts.push(content)
+      },
+    }) },
+  })
+  const bot = new ManagerBot({
+    admins: ['admin1'], servers: ['office'], opsChannel: 'ops', token: 'test', ops: createManager(config, runner),
+    serverLayout: { server: 'workshop', roles: wanted, channels: [], categories: [] },
+  }, client as unknown as Client)
+  const apply = (id: string, guildId: string | null = 'workshop') => {
+    const { promise, resolve } = Promise.withResolvers<string>()
+    client.emit('interactionCreate', {
+      isChatInputCommand: () => true, commandName: 'wstack', guildId, user: { id }, options: { data: [{ name: 'apply' }] },
+      deferReply: async ({ flags }: { flags: number }) => expect(flags).toBe(MessageFlags.Ephemeral),
+      editReply: async ({ content }: { content: string }) => resolve(content),
+    })
+    return promise
+  }
+  expect(reads).toBe(0)
+  await bot.start()
+  expect(registered.get('workshop')).toEqual(['apply'])
+  expect(registered.get('office')).not.toContain('apply')
+  expect(posts.length).toBeGreaterThan(1)
+  expect(posts.every(p => p.length <= 2000)).toBe(true)
+  expect(posts.join('\n').split('\n')).toHaveLength(wanted.length)
+  expect(roles.size).toBe(wanted.length)
+  posts.length = 0
+  expect(await apply('someone')).toContain('Only the admins')
+  expect(await apply('admin1', 'office')).toContain('does not manage')
+  expect(await apply('admin1', null)).toContain('does not manage')
+  expect(reads).toBe(1)
+  expect(await apply('admin1')).toContain('already matches')
+  expect(posts).toEqual([])
+  roles.first()!.name = 'renamed'
+  expect(await apply('admin1')).toBe(posts[0]!)
+  expect(posts).toHaveLength(1)
+  expect(roles.size).toBe(wanted.length + 1)
+  expect(roles.first()!.name).toBe('renamed')
+  expect(roles.last()!.name).toBe(wanted[0]!.name)
+  canPost = false
+  roles.last()!.name = 'renamed-again'
+  const report = await apply('admin1')
+  expect(report).toContain('made role workshop-team-0')
+  expect(report).toContain("couldn't post")
 })
 
 describe('the kubernetes runner', () => {

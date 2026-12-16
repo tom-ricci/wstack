@@ -15,6 +15,30 @@ members: []
 # the Discord server the agents work in
 servers: ["000000000000000900"]
 
+# To manage this server, enable the office bot, set its ops channel id and turn on
+# serverLayout. The bot needs Manage Channels and Manage Roles, with its role above
+# the roles it edits. An admin can run /wstack apply to restore these settings.
+# bot: { enabled: true, opsChannel: "000000000000000777" }
+serverLayout:
+  enabled: false
+  roles:
+    - name: agents
+      color: "#5865f2"
+      hoist: true
+      mentionable: true
+  categories:
+    - name: office
+      permissions:
+        # Replace wstack with the office bot's existing role so it can see this category.
+        - { role: wstack, allow: [ViewChannel] }
+        - { role: "@everyone", deny: [ViewChannel] }
+        - { role: agents, allow: [ViewChannel, SendMessages] }
+      channels:
+        - { name: builds, type: text, topic: "Build results" }
+        - { name: tasks, type: forum, tags: [Ready, In progress, Done] }
+  channels:
+    - { name: general, type: text }
+
 router:
   model: sonnet
 

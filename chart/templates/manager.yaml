@@ -44,6 +44,12 @@
   "blockedHosts" ($web.blockedHosts | default list)) -}}
 {{- end -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
+{{- with .Values.serverLayout }}{{ if .enabled -}}
+{{- if not $bot }}{{ fail "serverLayout needs the office bot (bot.enabled)" }}{{ end -}}
+{{- if not $.Values.bot.opsChannel }}{{ fail "serverLayout needs bot.opsChannel to report changes" }}{{ end -}}
+{{- if not (or .server $.Values.servers) }}{{ fail "set serverLayout.server or supply at least one id in servers" }}{{ end -}}
+{{- $_ := set $config "serverLayout" (omit . "enabled") -}}
+{{- end }}{{ end -}}
 {{- if $bot -}}
 {{- $_ := set $config "bot" (dict
   "tokenFile" "/secrets/bot/token"

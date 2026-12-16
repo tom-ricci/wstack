@@ -1,11 +1,17 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'fs'
+import { PermissionFlagsBits } from 'discord.js'
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
 // renders the Helm chart and checks what it makes. Needs helm on PATH; skipped without it.
 const helm = Bun.which('helm') !== null
 const chart = join(import.meta.dir, '..')
+
+test('the chart accepts the permission names in this version of discord.js', () => {
+  const schema = JSON.parse(readFileSync(join(chart, 'values.schema.json'), 'utf8'))
+  expect(schema.definitions.permissionName.enum.sort()).toEqual(Object.keys(PermissionFlagsBits).sort())
+})
 
 type Obj = { kind: string; metadata: { name: string; namespace?: string }; data?: Record<string, string>; spec?: any; rules?: any[] }
 
@@ -210,6 +216,44 @@ describe.skipIf(!helm)('the Helm chart', () => {
     }
     const docs = render({ ...team, botSetup: { enabled: true, role: '55', server: '900', permissions: '8' } })
     expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!).botSetup).toEqual({ role: '55', server: '900', permissions: '8' })
+  })
+
+  test('the server layout goes to the manager only when enabled, preserving omitted and empty fields', () => {
+    const bot = { enabled: true, opsChannel: '777' }
+    const config = (values: object) => JSON.parse(find(render({ ...team, bot, ...values }), 'ConfigMap', 'manager').data!['manager.json']!)
+    const layout = {
+      roles: [{ name: 'agents', color: '#5865f2', hoist: false, permissions: [] }],
+      categories: [
+        {
+          name: 'office',
+          permissions: [{ role: '@everyone', deny: ['ViewChannel'] }, { role: 'agents', allow: ['ViewChannel', 'SendMessages'] }],
+          channels: [{ name: 'tasks', type: 'forum', tags: ['Ready', 'Done'] }],
+        },
+      ],
+      channels: [{ name: 'general', type: 'text', topic: '', permissions: [] }],
+    }
+    expect(config({ serverLayout: layout }).serverLayout).toBeUndefined()
+    expect(config({ serverLayout: { ...layout, enabled: true } }).serverLayout).toEqual({ ...layout, server: '' })
+    expect(config({ servers: [], serverLayout: { enabled: true, server: '901' } }).serverLayout).toEqual({
+      server: '901', roles: [], categories: [], channels: [],
+    })
+  })
+
+  test('the server layout needs a bot, an ops channel and a target server', () => {
+    const on = { ...team, serverLayout: { enabled: true } }
+    expect(() => render(on)).toThrow(/bot\.enabled/)
+    expect(() => render({ ...on, bot: { enabled: true } })).toThrow(/bot\.opsChannel/)
+    expect(() => render({ ...on, servers: [], bot: { enabled: true, opsChannel: '777' } })).toThrow(/serverLayout\.server/)
+  })
+
+  test('the schema checks role permissions, overwrites, channel types and forum tags', () => {
+    const check = (serverLayout: object) => () => render({ ...team, serverLayout })
+    expect(check({ roles: [{ name: 'agents', permissions: [1] }] })).toThrow(/permissions/)
+    expect(check({ roles: [{ name: 'agents', permissions: ['Wrong'] }] })).toThrow(/permissions/)
+    expect(check({ categories: [{ name: 'office', permissions: [{ role: '@everyone', deny: ['Wrong'] }] }] })).toThrow(/deny/)
+    expect(check({ channels: [{ name: 'general', type: 'voice' }] })).toThrow(/type/)
+    expect(check({ channels: [{ name: 'general', type: 'text', tags: ['Ready'] }] })).toThrow(/tags/)
+    expect(check({ channels: [{ name: 'tasks', type: 'forum', tags: ['Ready', 'Ready'] }] })).toThrow(/tags/)
   })
 
   test('patch notes and shutdowns: the notes go to the post office, and an agent being stopped gets its grace period', () => {
