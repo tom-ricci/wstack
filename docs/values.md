@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -359,6 +359,22 @@ fast mode for every agent: Claude Code's (--fast-mode on) or Codex's (service_ti
 
 Type: boolean. Default: `false`.
 
+## permissions
+
+what checks every agent's actions; an agent's own wins:
+
+```yaml
+bypass  nothing: the agent's pod is its sandbox
+auto    the harness's own reviewer: Claude Code's auto mode (a classifier), or Codex's
+        auto-review of each step out of its sandbox (the network, writes outside the agent's
+        home, /shared and /tmp). What it can't decide asks the admins, as a card
+ask     every action asks the admins first
+```
+
+In every mode a ChatGPT app's tool that writes (Codex) asks the admins first
+
+Type: "bypass" \| "auto" \| "ask". Default: `bypass`.
+
 ## git
 
 the agents' git author is their displayName, with this email (the GitHub account's noreply address, say; &lt;id>@wstack.invalid without one). Every commit and tag is signed with a key the agent makes on its first start (~/.ssh/signing_ed25519.pub: add it to the account as a signing key). An agent's own git.email wins
@@ -416,7 +432,7 @@ notes         more for its managed CLAUDE.md, after the policy
 policy        its own policy, in place of the office's
 instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
 harness       claude or codex, over the office's
-model, effort, fast, git.email, github.login, env, image: its own, over the office's
+model, effort, fast, permissions, git.email, github.login, env, image: its own, over the office's
               (model and effort for its harness)
 secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
               { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
@@ -445,6 +461,7 @@ Each entry needs `id`.
 | `agents[].model` | string |  | this agent's model, over the office's for its harness |
 | `agents[].effort` | string |  | this agent's effort level, over the office's for its harness |
 | `agents[].fast` | boolean |  | fast mode for this agent, over the office's |
+| `agents[].permissions` | "bypass" \| "auto" \| "ask" |  | what checks this agent's actions, over the office's |
 | `agents[].git` | object |  | this agent's git email, over the office's |
 | `agents[].git.email` | string |  |  |
 | `agents[].github` | object |  | the GitHub account this agent's token belongs to, over the office's |

@@ -5,12 +5,13 @@
 # model, its effort, and the approval and sandbox settings come from the desk with each thread.
 check_for_update_on_startup = false
 
-# ChatGPT apps (connectors on the signed-in account): their write tools, the ones marked
-# destructive, are off. The desk runs Codex without approval prompts, so an app's own "ask before
-# writes" setting would be skipped and the write would just run. Other tools (the office's, MCP
-# servers, skills, the shell) are untouched and follow the agent's permission mode
+# ChatGPT apps (connectors on the signed-in account): a tool that writes (not marked read-only)
+# asks first, and the ask goes to a person: the desk makes it a card for the admins, in every
+# permission mode. Other tools (the office's, MCP servers, skills, the shell) follow the agent's
+# permission mode
 [apps._default]
-destructive_enabled = false
+default_tools_approval_mode = "writes"
+approvals_reviewer = "user"
 
 [mcp_servers.discord]
 command = "wstack-codex-tools"
