@@ -29,6 +29,14 @@ type = "command"
 command = "wstack-codex-hook session-start"
 timeout = 30
 
+# a curl or wget that was blocked: the agent is told to try web_read (when the office has it)
+[[hooks.PostToolUse]]
+matcher = "Bash"
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = "wstack-codex-hook post-tool-use"
+timeout = 30
+
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
 type = "command"

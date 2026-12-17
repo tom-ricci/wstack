@@ -21,6 +21,7 @@ import { join } from 'path'
 import type { Harness, HarnessSession, Permissions, SessionEvent, StartOptions } from '../harness.ts'
 import type { UserMessage } from '../session-host.ts'
 import type { Usage } from '../usage.ts'
+import { curlLooksBlocked, WEB_READ_HINT } from '../web-hint.ts'
 import { Rpc, RpcError, spawnAppServer, type Transport } from './rpc.ts'
 
 /** What marks a hook as the desk's own, to trust at start. */
@@ -184,6 +185,7 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
       if (url.pathname === '/tools/list') return Response.json({ tools: o.tools.list() })
       if (url.pathname === '/tools/call') return Response.json(await o.tools.call(String(body.name), body.arguments as Record<string, unknown> | undefined))
       if (url.pathname === '/hook/stop') return Response.json(await o.onStop(body.stop_hook_active === true, undefined))
+      if (url.pathname === '/hook/post-tool-use') return Response.json(webReadHint(body, o.tools.list()))
       return new Response('not found', { status: 404 })
     },
   })
@@ -368,6 +370,18 @@ export async function answerRequest(method: string, p: any, canUseTool: StartOpt
     default:
       throw new Error(`wstack does not answer ${method}`)
   }
+}
+
+/**
+ * The PostToolUse hook's answer: a shell command whose curl or wget was refused or got a bot check
+ * is told about web_read, when the office has it (web-hint.ts). Codex gives the command's output as
+ * a string.
+ */
+export function webReadHint(input: { tool_name?: unknown; tool_input?: unknown; tool_response?: unknown }, tools: unknown[]): object {
+  const command = (input.tool_input as { command?: unknown } | undefined)?.command
+  if (input.tool_name !== 'Bash' || !curlLooksBlocked(command, input.tool_response)) return {}
+  if (!tools.some(t => (t as { name?: string }).name === 'web_read')) return {}
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: WEB_READ_HINT } }
 }
 
 /**

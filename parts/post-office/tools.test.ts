@@ -17,7 +17,7 @@ test('the tools an agent is offered, in order, with their descriptions and schem
 test('web_read is offered, and explained, only with context.dev set up', () => {
   expect(toolList(full, true, true).find(t => t.name === 'web_read')).toMatchSnapshot()
   expect(toolList(full, true).map(t => t.name)).not.toContain('web_read')
-  expect(instructions(full, true, true)).toContain('use web_read when that fails')
+  expect(instructions(full, true, true)).toContain('try web_read before you give up on the page')
   expect(instructions(full, true)).not.toContain('web_read')
 })
 
