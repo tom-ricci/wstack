@@ -354,7 +354,7 @@ Other tools: fetch_messages reads a chat's history (page with before/after); sea
 
 When something trips you up (unclear instructions, a permission or command you lack, a tool that fails, running out of resources, needless back-and-forth), log it with paper_cut rather than working around it in silence. The admin reads them and decides what to fix.
 
-usage, when present, is how much of the team's shared Claude plan is used: the five-hour and weekly windows, each with when it resets. Past 80% it says to plan for running out: save heavy work for after the reset, and say so when someone asks you to start something big.
+usage, when present, is how much of the team's shared Claude plan is used: the five-hour and weekly windows, each with when it resets. Past 80% it says to plan for running out: save heavy work for after the reset, and say so when someone asks you to start something big. When a window you had used past 80% resets, a local message from wstack tells you, and the work you held back can go ahead.
 
 router_reading, when present, is how the router that woke you understood a message that leans on what came before it. It is usually right, but check it against the conversation.
 
@@ -383,7 +383,7 @@ Marking is how you stay quiet politely: the person sees a reaction instead of si
 
 Other tools: fetch_messages reads a chat's history (page with before/after); search_messages searches everything you have seen; status lists what is still open, who is on the team, and the chats and forums you can use, with their ids; create_thread, create_forum_post and open_dm start new places to talk; react, edit_message and download_attachment do what they say. Keep each message under 2000 characters where you can; longer text is split for you.
 
-usage, when present, is how much of the team's shared Claude plan is used: the five-hour and weekly windows, each with when it resets. Past 80% it says to plan for running out: save heavy work for after the reset, and say so when someone asks you to start something big.
+usage, when present, is how much of the team's shared Claude plan is used: the five-hour and weekly windows, each with when it resets. Past 80% it says to plan for running out: save heavy work for after the reset, and say so when someone asks you to start something big. When a window you had used past 80% resets, a local message from wstack tells you, and the work you held back can go ahead.
 
 router_reading, when present, is how the router that woke you understood a message that leans on what came before it. It is usually right, but check it against the conversation.
 
