@@ -9,7 +9,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SessionEvent, StartOptions } from '../harness.ts'
 import { SessionHost } from '../session-host.ts'
-import { codexHarness, codexUsage } from './codex.ts'
+import { answerRequest, codexHarness, codexUsage, threadPermissions } from './codex.ts'
 import { spawnAppServer } from './rpc.ts'
 import type { Rpc } from './rpc.ts'
 import { fakeResponses, type Step, userTexts } from './fake-responses.ts'
@@ -130,7 +130,7 @@ function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { syst
       },
     },
     resume: false,
-    ask: false,
+    permissions: 'bypass',
     handoffs: true,
     canUseTool: async () => ({ behavior: 'allow' }),
     onStop: async active => {
@@ -168,6 +168,65 @@ function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { syst
       }),
   }
 }
+
+describe('permissions', () => {
+  test('bypass: no sandbox, and only an app write (an MCP elicitation) asks', () => {
+    expect(threadPermissions('bypass')).toEqual({
+      sandbox: 'danger-full-access',
+      config: { approval_policy: { granular: { sandbox_approval: false, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: true } } },
+    })
+  })
+
+  test('auto: the sandbox, and auto-review decides each step out of it', () => {
+    const auto = threadPermissions('auto')
+    expect(auto).toMatchObject({ approvalPolicy: 'on-request', approvalsReviewer: 'auto_review', sandbox: 'workspace-write' })
+    expect(auto.config).toMatchObject({ 'sandbox_workspace_write.network_access': false })
+    expect(auto.config['sandbox_workspace_write.writable_roots']).toContain('/shared')
+  })
+
+  test('ask: the sandbox, and the admins decide each step out of it', () => {
+    expect(threadPermissions('ask')).toMatchObject({ approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'workspace-write' })
+  })
+
+  // as codex 0.177.3 sends it for a ChatGPT app tool that writes
+  const appWrite = {
+    threadId: 't',
+    turnId: 'u',
+    serverName: 'codex_apps',
+    mode: 'form',
+    message: 'Allow ChatGPT Space to run tool "chatgpt_space.create_page"?',
+    requestedSchema: { type: 'object', properties: {} },
+    _meta: {
+      codex_approval_kind: 'mcp_tool_call',
+      source: 'connector',
+      tool_name: 'chatgpt_space.create_page',
+      connector_name: 'ChatGPT Space',
+      tool_params: { title: 'notes' },
+    },
+  }
+
+  test("an app's write becomes a card, and the admin's answer goes back", async () => {
+    const asked: unknown[][] = []
+    const allow = await answerRequest('mcpServer/elicitation/request', appWrite, async (...a) => {
+      asked.push(a.filter(x => !(x instanceof AbortSignal)))
+      return { behavior: 'allow', updatedInput: {} }
+    })
+    expect(asked).toEqual([['ChatGPT Space: chatgpt_space.create_page', { title: 'notes' }, 'a ChatGPT app tool that writes']])
+    expect(allow).toEqual({ action: 'accept', content: {}, _meta: null })
+    const deny = await answerRequest('mcpServer/elicitation/request', appWrite, async () => ({ behavior: 'deny', message: 'no' }))
+    expect(deny).toEqual({ action: 'decline', content: null, _meta: null })
+  })
+
+  test('any other elicitation is declined without asking', async () => {
+    let asked = false
+    const r = await answerRequest('mcpServer/elicitation/request', { ...appWrite, _meta: null }, async () => {
+      asked = true
+      return { behavior: 'allow', updatedInput: {} }
+    })
+    expect(r).toEqual({ action: 'decline', content: null, _meta: null })
+    expect(asked).toBe(false)
+  })
+})
 
 describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
   // fast mode is the model's service tier: Codex sends it only for a model that has one (GPT-6.3

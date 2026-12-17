@@ -30,6 +30,13 @@ function hasConversation(cwd: string): boolean {
 export const WEB_READ_HINT =
   "If that page is public and WebFetch was blocked (a 403 or 429, a captcha or Cloudflare page) or got nothing useful, the office's web_read tool (mcp__discord__web_read) can read it through context.dev. It costs a credit, so don't use it for a URL that simply doesn't exist."
 
+/** The SDK's options for each permission mode (see StartOptions.permissions). */
+const MODES = {
+  ask: { permissionMode: 'default' as const },
+  auto: { permissionMode: 'auto' as const, allowedTools: ['mcp__discord'] },
+  bypass: { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true },
+}
+
 function start(o: StartOptions): HarnessSession {
   // the tools are offered here and passed on to the post office
   const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: o.tools.instructions })
@@ -60,13 +67,14 @@ function start(o: StartOptions): HarnessSession {
         // compacting it while idle
         ...(o.handoffs ? { idleCompaction: false } : {}),
       },
-      canUseTool: (toolName: string, input: Record<string, unknown>, { signal }: { signal: AbortSignal }) => o.canUseTool(toolName, input, signal),
-      // with WSTACK_PERMISSIONS=ask every tool asks the admins first, as a card on Discord.
-      // Otherwise nothing asks, and only what needs a person reaches canUseTool: plan approval goes
-      // to the admins as a card, and a question for a person is turned back to be asked on Discord
-      ...(o.ask
-        ? { permissionMode: 'default' as const }
-        : { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true }),
+      canUseTool: (toolName: string, input: Record<string, unknown>, { signal, decisionReason }: { signal: AbortSignal; decisionReason?: string }) =>
+        o.canUseTool(toolName, input, signal, decisionReason),
+      // ask: every tool asks the admins first, as a card on Discord. auto: Claude Code's classifier
+      // allows or blocks each action, and what it can't decide asks the admins; the office's own
+      // tools are the desk's, so they skip it. bypass: nothing asks. In every mode, plan approval
+      // goes to the admins as a card, and a question for a person is turned back to be asked on
+      // Discord
+      ...MODES[o.permissions],
       ...(o.resume ? { continue: true } : {}),
       // fast mode (the chart's fast): quicker answers, which use the plan's limits faster
       ...(process.env.WSTACK_FAST === '1' ? { extraArgs: { 'fast-mode': 'on' } } : {}),
@@ -101,6 +109,17 @@ function start(o: StartOptions): HarnessSession {
       stderr: data => process.stderr.write(data),
     },
   })
+
+  // auto mode isn't there for every login and model, and Claude Code falls back to asking for
+  // everything without it: say so in the log
+  void session.initializationResult().then(
+    init => {
+      const wanted = MODES[o.permissions].permissionMode
+      const mode = (init as { current_permission_mode?: string }).current_permission_mode
+      if (mode && mode !== wanted) o.log(`permissions: asked for ${wanted}, but the session runs in ${mode}`)
+    },
+    () => {},
+  )
 
   async function* events(): AsyncGenerator<SessionEvent> {
     for await (const message of session) {

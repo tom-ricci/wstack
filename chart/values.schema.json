@@ -127,6 +127,7 @@
     "model": { "type": "string", "description": "every Claude agent's model (ANTHROPIC_MODEL); an agent's own wins" },
     "effort": { "type": "string", "description": "every Claude agent's effort level (CLAUDE_CODE_EFFORT_LEVEL); an agent's own wins" },
     "fast": { "type": "boolean", "description": "fast mode for every agent (Claude Code's --fast-mode on, Codex's service_tier fast); an agent's own wins" },
+    "permissions": { "enum": ["bypass", "auto", "ask"], "description": "what checks every agent's actions: nothing, the harness's own reviewer (asking the admins when it can't decide), or the admins every time; an agent's own wins" },
     "codex": {
       "type": "object",
       "additionalProperties": false,
@@ -380,6 +381,7 @@
           "model": { "type": "string", "description": "this agent's model, over the office's for its harness" },
           "effort": { "type": "string", "description": "this agent's effort level, over the office's for its harness" },
           "fast": { "type": "boolean", "description": "fast mode for this agent, over the office's" },
+          "permissions": { "enum": ["bypass", "auto", "ask"], "description": "what checks this agent's actions, over the office's" },
           "git": {
             "type": "object",
             "properties": { "email": { "type": "string" } },

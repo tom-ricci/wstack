@@ -55,6 +55,9 @@ mode over the office's.
 {{- with $agent.effort }}{{ $_ := set $own $effortKey . }}{{ end }}
 {{- /* fast mode: the agent's own (true or false) over the office's */}}
 {{- if (hasKey $agent "fast" | ternary $agent.fast $values.fast) }}{{ $_ := set $own "WSTACK_FAST" "1" }}{{ end }}
+{{- /* the permission mode: the agent's own over the office's (an env WSTACK_PERMISSIONS of the agent's still wins over the office's) */}}
+{{- with $values.permissions }}{{ $_ := set $office "WSTACK_PERMISSIONS" . }}{{ end }}
+{{- with $agent.permissions }}{{ $_ := set $own "WSTACK_PERMISSIONS" . }}{{ end }}
 {{- range $k, $v := merge (dict) $own ($agent.env | default dict) $office ($values.env | default dict) }}
 - name: {{ $k }}
   value: {{ $v | quote }}

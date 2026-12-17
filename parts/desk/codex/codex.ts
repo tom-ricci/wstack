@@ -18,7 +18,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
-import type { Harness, HarnessSession, SessionEvent, StartOptions } from '../harness.ts'
+import type { Harness, HarnessSession, Permissions, SessionEvent, StartOptions } from '../harness.ts'
 import type { UserMessage } from '../session-host.ts'
 import type { Usage } from '../usage.ts'
 import { Rpc, RpcError, spawnAppServer, type Transport } from './rpc.ts'
@@ -53,6 +53,33 @@ export type CodexOptions = {
   effort?: string
   /** Fast mode (service_tier fast): quicker answers, which use the plan's limits faster. */
   fast?: boolean
+}
+
+/**
+ * A thread's approval and sandbox settings for each permission mode (see StartOptions.permissions).
+ * Codex asks only for what leaves its sandbox, so the sandbox decides what gets checked:
+ * - bypass: no sandbox, and nothing asks but a ChatGPT app's write (an MCP elicitation, the one
+ *   prompt let through).
+ * - auto: the sandbox, and Codex's auto-review decides each step out of it; an app's write still
+ *   asks the admins (apps._default.approvals_reviewer "user" in config.toml).
+ * - ask: the sandbox, and every step out of it asks the admins.
+ * The sandbox lets the agent write its home and /shared (and /tmp, Codex's own default); anything
+ * else, the network above all (git push, gh, curl), is a step out of it.
+ */
+export function threadPermissions(mode: Permissions): { approvalPolicy?: string; approvalsReviewer?: string; sandbox: string; config: Record<string, unknown> } {
+  if (mode === 'bypass') {
+    // granular as a thread setting needs the app-server's experimental API; as config it doesn't
+    return {
+      sandbox: 'danger-full-access',
+      config: { approval_policy: { granular: { sandbox_approval: false, rules: false, skill_approval: false, request_permissions: false, mcp_elicitations: true } } },
+    }
+  }
+  return {
+    approvalPolicy: 'on-request',
+    approvalsReviewer: mode === 'auto' ? 'auto_review' : 'user',
+    sandbox: 'workspace-write',
+    config: { 'sandbox_workspace_write.writable_roots': [process.env.HOME ?? '/home/claude', '/shared'], 'sandbox_workspace_write.network_access': false },
+  }
 }
 
 /** The plan's windows as usage.ts knows them: the shorter one is the five-hour window, the longer the week. */
@@ -201,31 +228,19 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         if (!active && waiting.length) void send(waiting.shift()!)
         break
       }
+      case 'item/autoApprovalReview/completed': {
+        // auto mode's reviewer: what it blocked goes in the log (the agent is told, and goes on)
+        const r = p as { review?: { status?: string; rationale?: string | null }; action?: { command?: string; type?: string } }
+        if (r.review?.status !== 'approved') log(`auto-review ${r.review?.status}: ${r.action?.command ?? r.action?.type ?? '?'}: ${r.review?.rationale ?? ''}`.slice(0, 500))
+        break
+      }
       case 'error':
         if (!p.willRetry) log(`error: ${p.error?.message ?? JSON.stringify(p).slice(0, 300)}`)
         break
     }
   }
 
-  // what Codex asks: approvals go to the admins as cards, questions for a person back to Discord
-  rpc.onRequest = async (method, p) => {
-    const ask = async (tool: string, input: Record<string, unknown>) => (await o.canUseTool(tool, input, new AbortController().signal)).behavior === 'allow'
-    switch (method) {
-      case 'item/commandExecution/requestApproval':
-        return { decision: (await ask('Bash', { command: p.command ?? '', description: p.reason ?? '' })) ? 'accept' : 'decline' }
-      case 'item/fileChange/requestApproval':
-        return { decision: (await ask('Edit', { description: p.reason ?? 'a change to files' })) ? 'accept' : 'decline' }
-      case 'item/tool/requestUserInput': {
-        const answer = await o.canUseTool('AskUserQuestion', { questions: p.questions }, new AbortController().signal)
-        const text = answer.behavior === 'deny' ? answer.message : ''
-        return { answers: Object.fromEntries((p.questions as { id: string }[]).map(q => [q.id, { answers: [text] }])) }
-      }
-      case 'mcpServer/elicitation/request':
-        return { action: 'decline', content: null, _meta: null }
-      default:
-        throw new Error(`wstack does not answer ${method}`)
-    }
-  }
+  rpc.onRequest = (method, p) => answerRequest(method, p, o.canUseTool)
 
   /** Hands a message over: it starts a turn, or goes into the one running. */
   async function send(m: UserMessage): Promise<void> {
@@ -251,19 +266,16 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
     await rpc.request('initialize', { clientInfo: { name: 'wstack', title: 'wstack desk', version: process.env.WSTACK_OFFICE_VERSION ?? '0.0.0' }, capabilities: null })
     rpc.notify('initialized')
     await trustOwnHooks(rpc, o.cwd, o.log)
+    const permissions = threadPermissions(o.permissions)
     const settings = {
       cwd: o.cwd,
-      approvalPolicy: o.ask ? 'on-request' : 'never',
-      sandbox: o.ask ? 'workspace-write' : 'danger-full-access',
+      ...permissions,
       ...(options.model ? { model: options.model } : {}),
-      ...(options.effort || options.fast
-        ? {
-            config: {
-              ...(options.effort ? { model_reasoning_effort: options.effort } : {}),
-              ...(options.fast ? { service_tier: 'fast' } : {}),
-            },
-          }
-        : {}),
+      config: {
+        ...permissions.config,
+        ...(options.effort ? { model_reasoning_effort: options.effort } : {}),
+        ...(options.fast ? { service_tier: 'fast' } : {}),
+      },
     }
     const saved = savedThread(options.stateDir)
     if (o.resume && saved) {
@@ -317,6 +329,44 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
       return codexUsage(r.rateLimits)
     },
     raw: rpc,
+  }
+}
+
+/**
+ * What Codex asks the desk: approvals go to the admins as cards (a ChatGPT app's write among them),
+ * questions for a person back to Discord.
+ */
+export async function answerRequest(method: string, p: any, canUseTool: StartOptions['canUseTool']): Promise<unknown> {
+  const ask = async (tool: string, input: Record<string, unknown>) => (await canUseTool(tool, input, new AbortController().signal)).behavior === 'allow'
+  switch (method) {
+    case 'item/commandExecution/requestApproval':
+      return { decision: (await ask('Bash', { command: p.command ?? '', description: p.reason ?? '' })) ? 'accept' : 'decline' }
+    case 'item/fileChange/requestApproval':
+      return { decision: (await ask('Edit', { description: p.reason ?? 'a change to files' })) ? 'accept' : 'decline' }
+    case 'item/tool/requestUserInput': {
+      const answer = await canUseTool('AskUserQuestion', { questions: p.questions }, new AbortController().signal)
+      const text = answer.behavior === 'deny' ? answer.message : ''
+      return { answers: Object.fromEntries((p.questions as { id: string }[]).map(q => [q.id, { answers: [text] }])) }
+    }
+    case 'mcpServer/elicitation/request': {
+      // a ChatGPT app's tool that writes (default_tools_approval_mode "writes" in config.toml)
+      // asks first, as an MCP elicitation the desk answers with a card (so does an MCP server's tool
+      // set to ask, approval_mode "prompt"). Any other elicitation (a
+      // form an MCP server wants filled in) has nobody to fill it in
+      const meta = (p._meta ?? {}) as { codex_approval_kind?: string; source?: string; connector_name?: string; tool_name?: string; tool_params?: Record<string, unknown> }
+      if (meta.codex_approval_kind !== 'mcp_tool_call') return { action: 'decline', content: null, _meta: null }
+      const tool = `${meta.connector_name ?? p.serverName}: ${meta.tool_name ?? 'a tool'}`
+      const why = meta.source === 'connector' ? 'a ChatGPT app tool that writes' : 'an MCP tool set to ask first'
+      const answer = await canUseTool(tool, meta.tool_params ?? {}, new AbortController().signal, why)
+      return { action: answer.behavior === 'allow' ? 'accept' : 'decline', content: answer.behavior === 'allow' ? {} : null, _meta: null }
+    }
+    case 'item/permissions/requestApproval': {
+      // the agent asks for more than its sandbox gives (ask mode; auto mode's reviewer takes these)
+      const allow = await ask('Permissions', { description: p.reason ?? 'more access than the sandbox gives', ...p.permissions })
+      return { permissions: allow ? Object.fromEntries(Object.entries(p.permissions ?? {}).filter(([, v]) => v)) : {}, scope: 'turn' }
+    }
+    default:
+      throw new Error(`wstack does not answer ${method}`)
   }
 }
 

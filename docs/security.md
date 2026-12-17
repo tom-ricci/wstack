@@ -89,9 +89,14 @@ the port, with the header `x-wstack-admin`.)
   so keep Manage Roles away from people who shouldn't.
 - **An agent can only send** to chats it listens in and to DMs with people on the team, and won't
   upload the files its tokens were read from.
-- **Agents run with permissions bypassed**: an agent's pod is its sandbox, and what it can do is
-  what the pod holds and reaches. `WSTACK_PERMISSIONS=ask` in an agent's `env` makes every tool
-  use ask the admins first.
+- **What checks an agent's actions** is the chart's `permissions`. With `bypass` (the default)
+  nothing does: an agent's pod is its sandbox, and what it can do is what the pod holds and
+  reaches. `auto` has the harness's own reviewer allow or block each action (Claude Code's
+  classifier, or Codex's auto-review of anything leaving its sandbox: the network, and writes
+  outside the agent's home, `/shared` and `/tmp`), and asks the admins what it can't decide.
+  `ask` asks the admins before every action. Whatever the mode, a ChatGPT app's tool that writes
+  asks the admins first. A reviewer is a model and can be talked round, so `auto` narrows what an
+  agent does unasked; it doesn't replace the pod as the boundary.
 
 ## The locked model services
 
