@@ -97,9 +97,8 @@ describe.skipIf(!gitBin || !bash)('the guarded git', () => {
     for (const args of [
       ['push', '--no-verify', 'origin', ':main'],
       ['push', '--no-veri', 'origin', ':main'],
-      ['-c', 'core.hooksPath=/dev/null', 'push', 'origin', ':main'],
-      ['-c', 'core.hookspath=/dev/null', 'status'],
-      ['--config-env=core.hooksPath=HOME', 'push', 'origin', ':main'],
+      ['push', '-c', 'core.hooksPath=/dev/null'],
+      ['log', '--grep', 'core.hooksPath=/dev/null'],
     ]) {
       const r = run(args)
       expect(r.ok).toBe(false)
@@ -112,6 +111,28 @@ describe.skipIf(!gitBin || !bash)('the guarded git', () => {
     // --no-verify on a commit skips only the repo's own commit hooks: allowed
     commit('four')
     expect(run(['commit', '-q', '--allow-empty', '--no-verify', '-m', 'five']).ok).toBe(true)
+  })
+
+  test('a core.hooksPath set before the command is dropped, and the guard still runs', () => {
+    // a tool keeping hooks out of its own git calls, as GitHub Next's Projections does
+    for (const args of [
+      ['-c', 'core.hooksPath=/dev/null', 'log', '-1'],
+      ['-c', 'core.hookspath=/dev/null', 'status'],
+      ['-C', join(dir, 'work'), '-c', 'core.hooksPath', '--config-env=core.hooksPath=HOME', '--config-env', 'core.hooksPath=HOME', 'log', '-1'],
+    ]) {
+      expect(run(args)).toEqual({ ok: true, err: '' })
+    }
+    // other settings keep their place
+    const abbrev = Bun.spawnSync([git, '-c', 'core.hooksPath=/dev/null', '-c', 'core.abbrev=12', 'log', '-1', '--format=%h'], { cwd: join(dir, 'work'), env: env() })
+    expect(abbrev.stdout.toString().trim()).toHaveLength(12)
+    for (const args of [
+      ['-c', 'core.hooksPath=/dev/null', 'push', 'origin', ':main'],
+      ['--config-env=core.hooksPath=HOME', 'push', 'origin', ':main'],
+    ]) {
+      const r = run(args)
+      expect(r.ok).toBe(false)
+      expect(r.err).toContain('it would delete main')
+    }
   })
 
   test("the repo's own pre-push hook still runs after the guard", () => {
