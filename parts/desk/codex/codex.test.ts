@@ -101,7 +101,7 @@ type Run = {
   turnEnd(n?: number, ms?: number): Promise<void>
 }
 
-function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean } } = {}): Run {
+function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean; subagents?: number; subagentDepth?: number } } = {}): Run {
   const facts = new Map<string, string>()
   const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, () => {})
   const events: SessionEvent[] = []
@@ -238,6 +238,22 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     await r.turnEnd()
     expect(o.fake.requests[0]).toMatchObject({ model: 'gpt-6.3-astra', service_tier: 'priority', reasoning: { effort: 'high' } })
   })
+
+  // agents.max_concurrent_threads_per_session and agents.max_depth, set in the thread's config
+  test('the subagent limits reach Codex', async () => {
+    const o = office([{ tool: 'spawn_agent', args: { message: 'say a' } }, { tool: 'spawn_agent', args: { message: 'say b' } }, { text: 'a' }, { text: 'b' }, { text: 'c' }, { text: 'd' }])
+    const r = run(o, { codex: { subagents: 1, subagentDepth: 1 } })
+    r.host.send('hello')
+    // every request carries the whole conversation: each output once
+    const outputs = () => [...new Set(o.fake.requests.flatMap(q => ((q as { input?: { type?: string; output?: unknown }[] }).input ?? []).filter(i => i.type === 'function_call_output').map(i => JSON.stringify(i.output))))]
+    for (let i = 0; i < 100 && !outputs().some(x => x.includes('limit')); i++) await Bun.sleep(100)
+    // the second at once is refused
+    expect(outputs().filter(x => x.includes('agent_id'))).toHaveLength(1)
+    expect(outputs().some(x => x.includes('agent thread limit reached'))).toBe(true)
+    // depth 1: the subagent is offered no spawn_agent of its own
+    const offers = o.fake.requests.map(q => JSON.stringify((q as { tools?: unknown }).tools ?? []).includes('spawn_agent'))
+    expect(offers).toContain(false)
+  }, 30_000)
 
   test('without fast mode, no service tier', async () => {
     const o = office([{ text: 'hi' }])
