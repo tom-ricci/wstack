@@ -18,6 +18,7 @@
  *   WSTACK_MANAGER_CONFIG=/path/manager.json bun src/manager.ts
  */
 
+import { type BlindJobsConfig, kubernetesBlindJobs } from './blind-jobs.ts'
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
 import { fromFile } from '@wstack/common/config.ts'
@@ -77,6 +78,11 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
      * day, for the office a month) and the requests at once. Without it, agents don't get web_read.
      */
     web?: { keyFile: string; perAgentDaily?: number; monthly?: number; concurrency?: number; blockedHosts?: string[]; api?: string }
+    /**
+     * Blind research runs (blind-jobs.ts): the agents that may start them (by id), and how their
+     * Jobs are made. Without it, no agent can.
+     */
+    blind?: BlindJobsConfig & { agents: string[] }
   }
   /**
    * The office bot (bot.ts): /wstack for the admins, notices with buttons in the ops channel, and
@@ -594,6 +600,9 @@ if (import.meta.main) {
         patchNotes: config.postOffice.patchNotes,
         ...(config.postOffice.web
           ? { web: new Web({ ...config.postOffice.web, db: join(config.postOffice.dir, 'web.sqlite'), log: officeLog }) }
+          : {}),
+        ...(config.postOffice.blind && config.runner === 'kubernetes'
+          ? { blind: { jobs: kubernetesBlindJobs(config.postOffice.blind), agents: config.postOffice.blind.agents } }
           : {}),
         // the mailboxes run in this process: they ask the router and the supervisor by calling them,
         // whatever address the agent's own config names

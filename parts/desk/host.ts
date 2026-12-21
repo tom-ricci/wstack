@@ -22,6 +22,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { configProblems, loadConfig } from '@wstack/common/config.ts'
+import { BLIND_TOOL_DEFS, BLIND_TOOLS, BlindDesk } from './blind.ts'
 import { claude } from './claude.ts'
 import { codex } from './codex/codex.ts'
 import { type Harness, type HarnessSession, permissionsOf } from './harness.ts'
@@ -200,10 +201,39 @@ await side.start().catch(e => {
 })
 clearTimeout(deadline)
 
+// blind research runs (blind.ts): with WSTACK_BLIND, this agent gets the tools, and the runs' gateway
+// is served on this pod's address, the only place in the office the runs can reach
+const blind = process.env.WSTACK_BLIND === '1' && process.env.WSTACK_POD_IP ? startBlind(process.env.WSTACK_POD_IP) : null
+function startBlind(podIp: string): BlindDesk {
+  const port = Number(process.env.WSTACK_BLIND_PORT || 8791)
+  const desk = new BlindDesk({
+    stateDir: config.stateDir,
+    home: process.env.HOME ?? '/home/claude',
+    harness: harness === codex ? 'codex' : 'claude',
+    defaults:
+      harness === codex
+        ? { model: process.env.WSTACK_CODEX_MODEL || undefined, effort: process.env.WSTACK_CODEX_EFFORT || undefined, fast: process.env.WSTACK_FAST === '1' }
+        : { model: process.env.ANTHROPIC_MODEL || undefined, effort: process.env.CLAUDE_CODE_EFFORT_LEVEL || undefined, fast: process.env.WSTACK_FAST === '1' },
+    office: { start: (runs, gateway) => side.blind('start', { runs, gateway }), stop: ids => side.blind('stop', { ids }) },
+    gatewayUrl: `http://${podIp.includes(':') ? `[${podIp}]` : podIp}:${port}`,
+    tools: { list: () => side.tools(), call: (name, args) => side.callRaw(name, args) },
+    usage: () => host.usage?.() ?? null,
+    tell: text => void host.send(channelTag('local', { from: 'wstack' }, text), 'local blind'),
+    log,
+  })
+  Bun.serve({ port, hostname: '0.0.0.0', idleTimeout: 255, fetch: desk.fetch })
+  log(`blind runs: gateway on port ${port}`)
+  return desk
+}
+
 session = harness.start({
   cwd: process.cwd(),
   input: host.input(),
-  tools: { instructions: side.instructions(), list: () => side.tools(), call: (name, args) => side.call(name, args) },
+  tools: {
+    instructions: side.instructions(),
+    list: () => (blind ? [...side.tools(), ...BLIND_TOOL_DEFS] : side.tools()),
+    call: (name, args) => (blind && BLIND_TOOLS.has(name) ? blind.call(name, args) : side.call(name, args)),
+  },
   // the conversation goes on across restarts, unless the manager asked for a fresh one (or
   // there has never been one: continuing nothing is an error). An agent moving over from an
   // interactive session continues that one

@@ -33,6 +33,11 @@ export interface Side {
   instructions(): string
   tools(): ToolDef[]
   call(name: string, args: Record<string, unknown> | undefined): Promise<ToolResult>
+  /** A tool's answer as the post office gives it, files and all (for a blind run, which keeps them itself). */
+  callRaw(name: string, args: Record<string, unknown> | undefined): Promise<ToolResult>
+  /** Blind runs (blind.ts): the post office starts them as pods, or stops them. */
+  blind(op: 'start', params: { runs: { id: string; token: string }[]; gateway: string }): Promise<void>
+  blind(op: 'stop', params: { ids: string[] }): Promise<void>
   markRead(messageId: string): void
   askPermission(request: PermissionRequest): Promise<void>
   stopGate(alreadyBlocked: boolean): Promise<{ decision: 'block'; reason: string } | Record<string, never>>
@@ -172,6 +177,14 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
         return text(`${name} failed: ${e instanceof Error ? e.message : String(e)}`, true)
       }
     },
+    async callRaw(name, args) {
+      try {
+        return await link.call<ToolResult>('tool', { name, args })
+      } catch (e) {
+        return text(`${name} failed: ${e instanceof Error ? e.message : String(e)}`, true)
+      }
+    },
+    blind: (op: 'start' | 'stop', params: unknown) => link.call('blind', { op, ...(params as object) }).then(() => {}),
     markRead: messageId => void link.call('read', { messageId }).catch(e => log(`read: ${e}`)),
     askPermission: request => link.call('ask-permission', { request }).then(() => {}),
     stopGate: alreadyBlocked => link.call('stop-gate', { alreadyBlocked }),
