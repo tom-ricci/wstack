@@ -14,6 +14,7 @@
  * is kept until the agent acknowledges it, and sent again when it comes back.
  */
 
+import type { BlindJobs } from './blind-jobs.ts'
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'fs'
 import { join } from 'path'
@@ -70,6 +71,8 @@ export type PostOfficeOptions = {
   patchNotes?: PatchNote[]
   /** context.dev, for web_read (web.ts): without it, agents don't get the tool. */
   web?: Web
+  /** Blind research runs (blind-jobs.ts), for the agents with them on (their ids). */
+  blind?: { jobs: BlindJobs; agents: string[] }
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
   onLongAway?: (mailbox: Mailbox, downForMs: number) => void
   longAwayMs?: number
@@ -119,6 +122,8 @@ export class Mailbox {
   /** The agent said its pod is shutting down (parked), and has not said otherwise since. */
   private parked = false
   private readonly manager: ManagerService | null
+  /** Blind runs' Jobs, when this agent has them on. */
+  blind: BlindJobs | null = null
 
   constructor(
     readonly id: string,
@@ -179,6 +184,14 @@ export class Mailbox {
     link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))
     link.handle('stop-gate', ({ alreadyBlocked }: { alreadyBlocked: boolean }) => stopGate(store, Date.now(), alreadyBlocked) ?? {})
     link.handle('fresh-start', ({ marker }: { marker: string }) => core.announceFreshStart(marker))
+    // blind research runs: the desk keeps them and serves their gateway; here they become pods
+    link.handle('blind', async ({ op, runs, gateway, ids }: { op: 'start' | 'stop'; runs?: { id: string; token: string }[]; gateway?: string; ids?: string[] }) => {
+      if (!this.blind) throw new Error('blind runs are off for this agent')
+      if (op === 'start') await this.blind.start(this.id, runs ?? [], gateway ?? '')
+      else if (op === 'stop') await this.blind.stop(this.id, ids ?? [])
+      else throw new Error(`no blind ${op}`)
+      return {}
+    })
     // the session's state, whole: as an event whenever it changes, and as a call when its pod
     // starts shutting down, so that it knows the mailbox has heard before it ends its session
     link.on('session', (state: SessionState) => this.heard(state))
@@ -303,6 +316,7 @@ export class PostOffice {
         mailbox.tellNotes()
       }
       if (options.onLongAway) mailbox.onLongAway = ms => options.onLongAway!(mailbox, ms)
+      if (options.blind?.agents.includes(spec.id)) mailbox.blind = options.blind.jobs
       this.mailboxes.set(spec.id, mailbox)
       this.links.set(spec.id, mailbox.link)
       senders.add(spec.linkToken, { kind: 'agent', name: spec.id })
