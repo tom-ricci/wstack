@@ -501,7 +501,7 @@ export class DiscordTransport implements Transport {
   async download(channelId: string, messageId: string, dir: string): Promise<string[]> {
     const channel = await this.textChannel(channelId)
     const message = await channel.messages.fetch(messageId)
-    return saveAll([...message.attachments.values()].map(a => ({ id: a.id, name: a.name ?? a.id, url: a.url, size: a.size })), dir)
+    return saveAll([...message.attachments.values()].map(a => ({ id: a.id, name: a.name ?? a.id, url: a.url })), dir)
   }
 
   // ---------------------------------------------------------------- permission prompts
