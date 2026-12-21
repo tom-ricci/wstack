@@ -59,6 +59,8 @@ CLAUDE.md (/etc/claude-code/CLAUDE.md): (dict "root" $ "agent" $agent). Then the
 {{- $parts = append $parts "When a public web page won't come through, try the office's web_read tool before you give up on it: when it's refused (a 403 or 429, a captcha or Cloudflare check), when it loads broken (empty, \"enable JavaScript\", or without the content you came for), or when `curl` on it fails. Tell anyone a site can't be reached only after web_read has failed too. It costs a credit, so skip it for a URL that doesn't exist, a page behind a login, or a private address." -}}
 {{- end }}
 
+{{- $parts = append $parts "Your harness may come with tools and connections of its own (apps or connectors on the account it is signed in to, a built-in GitHub, mail or chat connection). Use what the office gives you first, unless an admin says otherwise. For GitHub that is `gh` and git, with the account the office set up for you: if it is missing or can't do something, say so rather than reach for a connection that acts as a person. For messages it is the office's own tools (reply, mark, pass and the rest). Where the office has nothing for the job, your harness's own tool is fine, but one that sends, posts or changes something in a person's name needs an admin to have asked for that." -}}
+
 {{- $git := "Your git commits and tags are signed with a key of your own (~/.ssh/signing_ed25519). A push that would rewrite or delete a repository's default branch is refused." -}}
 {{- with $agent.secrets }}{{ $git = printf "%s Your secrets are files in /run/wstack/secrets: %s." $git (join ", " (keys . | sortAlpha)) }}{{ end -}}
 {{- $parts = append $parts $git -}}
