@@ -26,6 +26,8 @@ export type SessionEvent =
 
 /** The office's tools for the agent (the post office's, through the link), and what they come with. */
 export type Tools = {
+  /** The name the tools go under in the session (mcp__<server>__<tool>): discord unless given. */
+  server?: string
   instructions: string
   list(): unknown[]
   call(name: string, args: Record<string, unknown> | undefined): Promise<unknown>

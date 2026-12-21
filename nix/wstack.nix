@@ -91,5 +91,6 @@ runCommand "wstack" { passthru = { inherit deps; }; } ''
   ${tool "wstack-say" "parts/desk/say.ts"}
   ${tool "wstack-codex-tools" "parts/desk/codex/tools.ts"}
   ${tool "wstack-codex-hook" "parts/desk/codex/hook.ts"}
+  ${tool "wstack-blind-run" "parts/blind/run.ts"}
   ${tool "idle-nudge" "programs/idle-nudge/idle-nudge.ts"}
 ''

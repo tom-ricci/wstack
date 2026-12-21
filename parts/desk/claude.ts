@@ -36,7 +36,8 @@ const MODES = {
 
 function start(o: StartOptions): HarnessSession {
   // the tools are offered here and passed on to the post office
-  const tools = new McpServer({ name: 'discord', version: '0.1.0' }, { capabilities: { tools: {} }, instructions: o.tools.instructions })
+  const server = o.tools.server ?? 'discord'
+  const tools = new McpServer({ name: server, version: '0.1.0' }, { capabilities: { tools: {} }, instructions: o.tools.instructions })
   tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: o.tools.list() as never }))
   tools.server.setRequestHandler(CallToolRequestSchema, async request =>
     o.tools.call(request.params.name, request.params.arguments as Record<string, unknown> | undefined) as never,
@@ -78,7 +79,7 @@ function start(o: StartOptions): HarnessSession {
       ...(o.resume ? { continue: true } : {}),
       // fast mode (the chart's fast): quicker answers, which use the plan's limits faster
       ...(process.env.WSTACK_FAST === '1' ? { extraArgs: { 'fast-mode': 'on' } } : {}),
-      mcpServers: { discord: { type: 'sdk', name: 'discord', instance: tools } },
+      mcpServers: { [server]: { type: 'sdk', name: server, instance: tools } },
       hooks: {
         // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
         ...(o.handoffs ? { PostCompact: [{ hooks: [async () => (o.onCompacted(), {})] }] } : {}),
