@@ -198,7 +198,7 @@ Type: object.
 
 ## bot
 
-the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. /wstack is registered in servers and in the servers of opsChannel and announcements. opsChannel: where notices, what admins did, and programs' cards that name no one go. announcements: where patch notes for people go, once each: the changelog of each version the office moves to, and the office's own patchNotes (below)
+the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| pair|signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. /wstack is registered in servers and in the servers of opsChannel and announcements. opsChannel: where notices, what admins did, and programs' cards that name no one go. announcements: where patch notes for people go, once each: the changelog of each version the office moves to, and the office's own patchNotes (below)
 
 Type: object.
 
@@ -468,9 +468,10 @@ model, effort, fast, permissions, subagents, git.email, github.login, env, image
               (model and effort for its harness)
 secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
               { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
-remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude
-              agents only). The office's token can't do that: it needs the agent's own login
-              (`wstack login <id>`), which an agent uses over the token whenever it has one
+remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude;
+              for Codex, the ChatGPT app once paired: `wstack pair <id>`). The office's token
+              can't do that: it needs the agent's own login (`wstack login <id>`), which an
+              agent uses over the token whenever it has one
 storage       the size of its home volume (10Gi), or home: { hostPath } for a folder on the node
               that already exists, owned by uid 1500
 idleNudge, volumes, volumeMounts, ports
@@ -503,7 +504,7 @@ Each entry needs `id`.
 | `agents[].github.login` | string |  |  |
 | `agents[].secrets` | map of string |  | files in /run/wstack/secrets, read-only: { &lt;file>: &lt;key in the Secret secrets-&lt;id>> } |
 | `agents[].storage` | string |  | the size of the agent's home volume (default 10Gi) |
-| `agents[].remoteControl` | string \| boolean |  | the agent's session shows in claude.ai/code, under its displayName (true) or this name (Claude agents only). Needs the agent's own login (wstack login &lt;id>), which it uses over the office's token whenever it has one |
+| `agents[].remoteControl` | string \| boolean |  | the agent's session shows in claude.ai/code, under its displayName (true) or this name; a Codex agent's in the ChatGPT app once a phone is paired (wstack pair &lt;id>). Needs the agent's own login (wstack login &lt;id>), which it uses over the office's token whenever it has one |
 | `agents[].idleNudge` | integer |  | minutes idle before this agent is nudged (programs.idleNudge.idle otherwise) |
 | `agents[].image` | string |  | this agent's own image (one with more tools baked in: mkAgentImage) |
 | `agents[].env` | map of string |  | this agent's environment variables, over the office's env |

@@ -76,6 +76,8 @@ export type HarnessSession = {
   contextUsage(): Promise<{ totalTokens: number; maxTokens: number }>
   /** How much of the plan is used, or null if this harness can't say. */
   usage: (() => Promise<Usage>) | null
+  /** A code that pairs a device with the session's Remote Control (Codex: typed in the ChatGPT app). Claude Code needs none. */
+  pairDevice?: () => Promise<{ code: string; expiresAt: number; name: string }>
   /** The raw session, for what only one harness has (Remote Control). */
   raw: unknown
 }

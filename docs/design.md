@@ -204,7 +204,10 @@ it.
   goes to the admins as a card, and AskUserQuestion is turned back to be asked on Discord.
 - **Remote Control** (`agents[].remoteControl`): the desk turns on the session's own Remote
   Control bridge, so the agent's session can be watched and used from claude.ai/code and the
-  apps, under its name. It needs a full login ([setup.md](setup.md#the-claude-login)).
+  apps, under its name. It needs a full login ([setup.md](setup.md#the-claude-login)). A Codex
+  agent's desk turns on the app-server's Remote Control instead (an experimental API), which
+  enrolls the agent's ChatGPT login; a phone is then paired with a code from `wstack pair <id>`,
+  entered in the ChatGPT app, and the agent shows there under its pod's hostname.
 - **Usage limits are waited out.** A rejected rate limit holds the session until its reset (or 30
   minutes). Messages wait with 💤, the bot says when it'll be back, and once the limit resets the
   agent is told why it stopped and handed again what it was on.

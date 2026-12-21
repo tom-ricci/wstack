@@ -4,8 +4,8 @@
  * into them.
  *
  * - One slash command for the admins, /wstack, answered only to whoever used it (ephemeral),
- *   checked here and logged in the ops channel: status, restart, fresh, stop, start, logs, login
- *   and signing-keys. The chart can also enable setup and apply.
+ *   checked here and logged in the ops channel: status, restart, fresh, stop, start, logs, login,
+ *   pair and signing-keys. The chart can also enable setup and apply.
  * - Notices in the ops channel when an agent may need an admin (a turn failed, a link has been down
  *   a while), with buttons for what can be done: Restart, Fresh start.
  * - The one way programs ask people anything (people.ts): their cards, with buttons and a Review
@@ -40,6 +40,8 @@ export interface Ops {
   login(name: string): Promise<{ action: string; name?: string; url?: string; code?: string }>
   loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }>
   signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]>
+  /** A code that pairs a device with a Codex agent's Remote Control. */
+  pairDevice(name: string): Promise<{ action: string; name?: string; code?: string; expiresAt?: number; device?: string }>
   /** An agent's own Discord bot (bot-setup.ts), when the office sets them up: set it up again, and say how it stands. */
   setup?(name: string): Promise<{ action: string; name?: string; text?: string; invite?: string }>
   /** What the form for a bot's name and look starts from: its name and description now. Null: no such bot. */
@@ -95,6 +97,7 @@ export function commands(agents: { id: string; name: string }[], setup = false, 
         sub('start', 'Start a stopped agent (or all) again', [agent(true)]),
         sub('logs', "An agent's last log lines, as a file", [agent(false), { type: 4, name: 'lines', description: `How many (${LOG_LINES} if not said)`, required: false, min_value: 1, max_value: 5000 }]),
         sub('login', "Sign an agent's Claude Code in: a link, then the code its page shows", [agent(false)]),
+        sub('pair', "Pair your phone with a Codex agent's Remote Control: a code for the ChatGPT app", [agent(false)]),
         sub('signing-keys', "Every agent's public key for signing commits"),
         ...(setup ? [sub('setup', "An agent's own bot: its settings, its name and look, its invite link", [agent(false)])] : []),
         ...(apply ? [sub('apply', "Apply the chart's roles, categories and channels to this server")] : []),
@@ -188,6 +191,17 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
             'The page then shows a code: press **Enter code** and paste it. The sign-in waits ten minutes for it.',
           buttons: [[`login-code:${target}`, 'Enter code']],
           log: `${userName} started a sign-in for ${r.name}`,
+        }
+      }
+      case 'pair': {
+        const r = await deps.ops.pairDevice(target)
+        if (!r.code) return { reply: `${target}: ${r.action}` }
+        const until = r.expiresAt ? ` It works until <t:${Math.floor(r.expiresAt / 1000)}:t>.` : ''
+        return {
+          reply:
+            `To control ${r.name} from your phone, enter this pairing code in the ChatGPT app: **${r.code}**.${until}\n` +
+            `${r.name} shows there as "${r.device || r.name}". To pair another device, ask for a new code.`,
+          log: `${userName} asked for a code to pair a device with ${r.name}'s Remote Control`,
         }
       }
       case 'signing-keys': {

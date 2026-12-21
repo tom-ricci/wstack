@@ -410,6 +410,22 @@ export function createManager(
       return { action: answer.ok ? 'signed in' : 'not signed in', ...answer }
     },
 
+    /**
+     * A code that pairs a device with the agent's Remote Control: a Codex agent's session shows in
+     * the ChatGPT app once the code is typed there (Settings, Codex, add a device).
+     */
+    async pairDevice(name: string): Promise<{ action: string; name?: string; code?: string; expiresAt?: number; device?: string }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      log({ agent: agent.name, action: 'remote control pairing' })
+      try {
+        const r = await desk<{ code: string; expiresAt: number; name: string }>(agent, 'remote-control-pair')
+        return { action: 'pairing code', name: agent.name, code: r.code, expiresAt: r.expiresAt, device: r.name }
+      } catch (e) {
+        return { action: e instanceof Error ? e.message : String(e), name: agent.name }
+      }
+    },
+
     /** Each agent's public signing key (null: none yet), or why it could not be read. */
     async signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]> {
       return Promise.all(
@@ -552,6 +568,7 @@ if (import.meta.main) {
       const b = await body()
       return Response.json(await manager.loginCode(b.agent ?? '', b.code ?? ''))
     }
+    if (request.method === 'POST' && url.pathname === '/remote-control/pair') return Response.json(await manager.pairDevice((await body()).agent ?? ''))
     if (request.method === 'GET' && url.pathname === '/signing-keys') return Response.json(await manager.signingKeys())
     // the lines with agents outside the office: private to the agents on them, and to the admins
     if (request.method === 'GET' && url.pathname === '/lines') return Response.json({ lines: lines?.all(Number(url.searchParams.get('limit') ?? 50)) ?? [] })
@@ -567,7 +584,7 @@ if (import.meta.main) {
     }
     return null
   }
-  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|signing-keys|lines)(\/|$)/
+  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|remote-control|signing-keys|lines)(\/|$)/
   const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
   if (config.postOffice) mkdirSync(config.postOffice.dir, { recursive: true })
   const setups =

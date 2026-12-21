@@ -60,6 +60,18 @@ describe('what the admins ask the manager', () => {
     await expect(createManager(config, runner).login('ada')).rejects.toThrow('not behind a post office')
   })
 
+  test("a pairing code for Remote Control is asked of the agent's desk, and its refusal said", async () => {
+    const m = createManager(config, runner, () => {}, {
+      desk: async (a, method) => {
+        if (a.mailbox === 'bo') throw new Error('Remote Control is off for this agent (remoteControl in the chart)')
+        return method === 'remote-control-pair' ? { code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, name: 'agent-ada-0' } : {}
+      },
+    })
+    expect(await m.pairDevice('ada')).toEqual({ action: 'pairing code', name: 'Ada', code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-ada-0' })
+    expect(await m.pairDevice('bo')).toEqual({ action: 'Remote Control is off for this agent (remoteControl in the chart)', name: 'Bo' })
+    expect(await m.pairDevice('cy')).toEqual({ action: 'unknown agent' })
+  })
+
   test("an admin's message goes to the agent's mailbox as a local one", () => {
     const told: string[] = []
     const m = createManager(config, runner, () => {}, { tell: (a, from, text) => (told.push(`${a.mailbox} ${from}: ${text}`), { seq: 7, delivered: true }) })

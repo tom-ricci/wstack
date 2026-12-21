@@ -61,7 +61,7 @@ volume of its own (`manager-data`, `managerStorage`), which uninstalling leaves 
 manager has no route that takes a caller's word for which agent it is: agents reach it only over
 their links.
 
-**The office bot** (`bot.enabled`): `/wstack status|restart|fresh|stop|start|logs|login|signing-keys`
+**The office bot** (`bot.enabled`): `/wstack status|restart|fresh|stop|start|logs|login|pair|signing-keys`
 for the admins, notices with buttons in `bot.opsChannel`, and programs' cards and DM conversations
 (`parts/post-office/README.md`, "Programs asking people"). It is a bot of its own, from the Secret
 `manager-bot` (`DISCORD_BOT_TOKEN`), invited to the servers with the `applications.commands` scope.

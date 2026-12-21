@@ -2,7 +2,7 @@
  * The admin verbs of the wstack CLI. Whoever holds a kubeconfig for the office's namespace is its
  * admin, so these go through kubectl and nothing else:
  *
- * - what the manager does (status, restart, fresh, stop, start, say, login, signing-keys) is asked
+ * - what the manager does (status, restart, fresh, stop, start, say, login, pair, signing-keys) is asked
  *   of its admin socket, by running admin-call.ts in the manager's container (kubectl exec): no
  *   port is opened for it and no secret is needed
  * - an agent's log is its pod's (kubectl logs)
@@ -216,6 +216,15 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
         if (!/try the code again/.test(r.message ?? '')) return 1
       }
       return 1
+    }
+
+    case 'pair': {
+      const id = agentId(words, 'wstack pair <id>')
+      const r = await office<{ action: string; name?: string; code?: string; expiresAt?: number; device?: string }>(a, 'POST', '/remote-control/pair', { agent: id })
+      if (!r.code) throw new Failure(`${id}: ${r.action}`)
+      const until = r.expiresAt ? ` (it works until ${new Date(r.expiresAt).toLocaleTimeString()})` : ''
+      show(r, `To control ${r.name ?? id} from your phone, enter this pairing code in the ChatGPT app${until}:\n\n  ${r.code}\n\nIt shows there as "${r.device || r.name || id}".`)
+      return 0
     }
 
     case 'signing-keys': {

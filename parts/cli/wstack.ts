@@ -20,6 +20,7 @@ for admins, through your kubeconfig (kubectl on PATH):
   wstack fresh <id> [--reason <why>]         start it afresh, with a new conversation
   wstack stop <id>|all, wstack start <id>|all
   wstack login <id> [--console]              sign its Claude Code in: a link, then the code its page shows
+  wstack pair <id>                           a code that pairs your phone with a Codex agent's Remote Control
   wstack signing-keys                        each agent's public signing key, as allowed_signers lines
   wstack restore <id> --from <date> [--yes]  put an agent's home back from a backup (it is stopped meanwhile)
   wstack restore <id> --list                 the backups there are of it
@@ -35,7 +36,7 @@ through the front door, with a key (an agent outside the office, on a line to on
 `
 
 const DOOR_VERBS = new Set(['ask', 'wait', 'show', 'inbox'])
-const ADMIN_VERBS = new Set(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'say', 'login', 'signing-keys', 'restore', 'lines'])
+const ADMIN_VERBS = new Set(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'say', 'login', 'pair', 'signing-keys', 'restore', 'lines'])
 
 /** Splits argv into words and flags: --x=y, --x y for the flags that take a value, -n y, -f, --x. */
 export function parse(argv: string[]): { words: string[]; flags: Flags } {

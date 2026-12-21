@@ -9,6 +9,9 @@
  *   login-code { code }        → { ok, message }          Claude Code: the code the sign-in page shows,
  *                                                         typed into that login. Codex: waits a while
  *                                                         for the sign-in to finish (code is ignored)
+ *   remote-control-pair        → { code, expiresAt, name } a code to type in the ChatGPT app, pairing a
+ *                                                         device with a Codex agent's Remote Control
+ *                                                         (answered in linked.ts, by the session)
  *
  * Signing in is Claude Code's own flow for a machine without a browser: `claude auth login` prints
  * a link, the page behind it shows a code once the person has signed in, and the command waits for

@@ -28,6 +28,11 @@ function fakeOps() {
       { id: 'ada', name: 'Ada', key: 'ssh-ed25519 AAAA ada' },
       { id: 'bo', name: 'Bo', key: null, error: "Bo's desk is not linked just now" },
     ],
+    pairDevice: async n => {
+      done.push(`pair ${n}`)
+      if (n === 'hal') return { action: 'pairing code', name: 'Hal', code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-hal-0' }
+      return { action: 'Remote Control is off for this agent (remoteControl in the chart)', name: 'Ada' }
+    },
   }
   const deps: BotDeps = { ops, admins: ['admin1'] }
   return { deps, done }
@@ -107,6 +112,18 @@ describe('the office bot', () => {
     expect(done).toEqual(['login ada', 'code ada bad', 'code ada good', 'login bo'])
   })
 
+  test("pairing a phone with a Codex agent's Remote Control: the code, and until when it works", async () => {
+    const { deps, done } = fakeOps()
+    const paired = await respond(deps, 'admin1', 'Sam', 'pair', { agent: 'hal' })
+    expect(paired.reply).toContain('**K7QP-2M9X**')
+    expect(paired.reply).toContain('<t:1800000600:t>')
+    expect(paired.reply).toContain('"agent-hal-0"')
+    expect(paired.log).toBe("Sam asked for a code to pair a device with Hal's Remote Control")
+    expect((await respond(deps, 'admin1', 'Sam', 'pair', { agent: 'ada' })).reply).toBe('ada: Remote Control is off for this agent (remoteControl in the chart)')
+    expect((await respond(deps, 'someone', 'Mallory', 'pair', { agent: 'hal' })).reply).toContain('Only the admins')
+    expect(done).toEqual(['pair hal', 'pair ada'])
+  })
+
   test("signing keys: each agent's, and a file of the ones there are", async () => {
     const { deps } = fakeOps()
     const r = await respond(deps, 'admin1', 'Sam', 'signing-keys', {})
@@ -139,7 +156,7 @@ describe('the office bot', () => {
     const defs = commands([{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }])
     expect(defs.map(d => d.name)).toEqual(['wstack'])
     const subs = defs[0]!.options
-    expect(subs.map(s => s.name)).toEqual(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'login', 'signing-keys'])
+    expect(subs.map(s => s.name)).toEqual(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'login', 'pair', 'signing-keys'])
     const choices = (name: string) => ((subs.find(s => s.name === name)!.options[0] as { choices: { name: string; value: string }[] }).choices)
     expect(choices('restart')).toEqual([{ name: 'Ada', value: 'ada' }, { name: 'Bo', value: 'bo' }])
     expect(choices('stop').map(c => c.value)).toEqual(['ada', 'bo', 'all'])

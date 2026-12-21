@@ -57,7 +57,14 @@ export type CodexOptions = {
   /** How many subagents at once (besides the agent), and how deep they nest (1: they start none), if not Codex's own defaults. */
   subagents?: number
   subagentDepth?: number
+  /** Remote Control (WSTACK_REMOTE_CONTROL): the session can be driven from the ChatGPT app, once a device is paired. */
+  remoteControl?: boolean
 }
+
+/** A code that pairs a device (the ChatGPT app) with this agent's Remote Control, typed in the app. */
+export type Pairing = { code: string; expiresAt: number; name: string }
+
+type RemoteStatus = { status: 'disabled' | 'connecting' | 'connected' | 'errored'; serverName: string; environmentId: string | null }
 
 /**
  * A thread's approval and sandbox settings for each permission mode (see StartOptions.permissions).
@@ -171,6 +178,8 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
   let tokens: TokenUsage | null = null
   let limits: RateLimits | null = null
   let limited = false
+  /** Remote Control's last status, when it is on (see pairDevice). */
+  let remote: RemoteStatus | null = null
   /** Called once the thread is ready. */
   let ready!: () => void
   const threadReady = new Promise<void>(r => (ready = r))
@@ -239,6 +248,14 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         if (r.review?.status !== 'approved') log(`auto-review ${r.review?.status}: ${r.action?.command ?? r.action?.type ?? '?'}: ${r.review?.rationale ?? ''}`.slice(0, 500))
         break
       }
+      case 'remoteControl/status/changed': {
+        // sent to every client, Remote Control on or not
+        if (!options.remoteControl) break
+        const r = p as RemoteStatus
+        if (r.status !== remote?.status) log(`remote control: ${r.status} as "${r.serverName}"`)
+        remote = r
+        break
+      }
       case 'error':
         if (!p.willRetry) log(`error: ${p.error?.message ?? JSON.stringify(p).slice(0, 300)}`)
         break
@@ -268,7 +285,9 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
   }
 
   async function begin(): Promise<void> {
-    await rpc.request('initialize', { clientInfo: { name: 'wstack', title: 'wstack desk', version: process.env.WSTACK_OFFICE_VERSION ?? '0.0.0' }, capabilities: null })
+    // Remote Control's methods are in the app-server's experimental API, asked for only when it's on
+    const capabilities = options.remoteControl ? { experimentalApi: true } : null
+    await rpc.request('initialize', { clientInfo: { name: 'wstack', title: 'wstack desk', version: process.env.WSTACK_OFFICE_VERSION ?? '0.0.0' }, capabilities })
     rpc.notify('initialized')
     await trustOwnHooks(rpc, o.cwd, o.log)
     const permissions = threadPermissions(o.permissions)
@@ -302,6 +321,41 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
     }
     writeFileSync(threadFile(options.stateDir), `${threadId}\n`)
     ready()
+    if (options.remoteControl) await enableRemote()
+  }
+
+  /**
+   * Turns Remote Control on, for this app-server's life (ephemeral: the chart decides at every
+   * start, and Codex keeps no preference of its own). Codex then signs the agent's ChatGPT login up
+   * for it (enrolls) and keeps a connection open; the app sees this agent once a device is paired.
+   */
+  async function enableRemote(): Promise<void> {
+    try {
+      const r = await rpc.request<RemoteStatus>('remoteControl/enable', { ephemeral: true })
+      if (r.status !== remote?.status) log(`remote control: ${r.status} as "${r.serverName}"`)
+      remote = r
+    } catch (e) {
+      log(`remote control: could not turn it on (${e instanceof Error ? e.message : e})`)
+    }
+  }
+
+  /** A code to type in the ChatGPT app, to pair a device with this agent. */
+  async function pairDevice(): Promise<Pairing> {
+    if (!options.remoteControl) throw new Error('Remote Control is off for this agent (remoteControl in the chart)')
+    await threadReady
+    try {
+      const r = await rpc.request<{ pairingCode: string; manualPairingCode?: string | null; expiresAt: number }>('remoteControl/pairing/start', { manualCode: true })
+      // Codex gives the time in seconds or milliseconds depending on where it came from
+      const expiresAt = r.expiresAt < 1e12 ? r.expiresAt * 1000 : r.expiresAt
+      log(`remote control: pairing code made, good until ${new Date(expiresAt).toISOString()}`)
+      return { code: r.manualPairingCode || r.pairingCode, expiresAt, name: remote?.serverName ?? '' }
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      // enrollment needs the agent's own ChatGPT login; without one Remote Control stays "errored"
+      if (/enrollment|account/i.test(message) && remote?.status !== 'connected')
+        throw new Error(`${message} (Remote Control is ${remote?.status ?? 'not on'}: it needs the agent signed in with ChatGPT, wstack login)`)
+      throw new Error(message)
+    }
   }
 
   void (async () => {
@@ -336,6 +390,7 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
       const r = await rpc.request<{ rateLimits: RateLimits }>('account/rateLimits/read')
       return codexUsage(r.rateLimits)
     },
+    pairDevice,
     raw: rpc,
   }
 }
@@ -419,4 +474,5 @@ export const codex: Harness = codexHarness({
   fast: process.env.WSTACK_FAST === '1',
   subagents: count(process.env.WSTACK_CODEX_SUBAGENTS),
   subagentDepth: count(process.env.WSTACK_CODEX_SUBAGENT_DEPTH),
+  remoteControl: !!process.env.WSTACK_REMOTE_CONTROL,
 })

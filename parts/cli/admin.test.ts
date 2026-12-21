@@ -120,6 +120,18 @@ describe('the wstack CLI, for admins', () => {
     expect((await run(['login', 'bo'], kube)).code).toBe(1)
   })
 
+  test("pair: a code for the ChatGPT app, or why there's none", async () => {
+    const { kube, calls } = fakeKube({ '/remote-control/pair': { action: 'pairing code', name: 'Hal', code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-hal-0' } })
+    const { code, out } = await run(['pair', 'hal'], kube)
+    expect(code).toBe(0)
+    expect(out).toContain('K7QP-2M9X')
+    expect(out).toContain('"agent-hal-0"')
+    expect(calls).toEqual([`${EXEC} POST /remote-control/pair {"agent":"hal"}`])
+    const off = fakeKube({ '/remote-control/pair': { action: 'Remote Control is off for this agent (remoteControl in the chart)', name: 'Ada' } })
+    const refused = await run(['pair', 'ada'], off.kube)
+    expect(refused.code).toBe(1)
+  })
+
   test('signing keys as allowed_signers lines', async () => {
     const { kube } = fakeKube({
       '/signing-keys': [
