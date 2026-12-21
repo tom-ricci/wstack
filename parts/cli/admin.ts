@@ -128,6 +128,22 @@ export function statusTable(status: Status[], now = Date.now()): string {
 
 const AGENT = /^[a-z0-9]([-a-z0-9]{0,62}[a-z0-9])?$/
 
+/** A code for pairing a device with a Codex agent's Remote Control, or why there is none (the manager's pairing). */
+type Pairing = { code?: string; expiresAt?: number; device?: string; off?: string; error?: string }
+
+/** A pairing code, as the admin is shown it (or why there's none yet). */
+function pairingText(id: string, name: string, p: Pairing): string {
+  if (!p.code) return `Remote Control: no pairing code yet (${p.error ?? p.off ?? 'none given'}). Once ${id} has started again, wstack pair ${id} makes one.`
+  const until = p.expiresAt ? ` (it works until ${new Date(p.expiresAt).toLocaleTimeString()})` : ''
+  return `To control ${name} from your phone, enter this pairing code in the ChatGPT app${until}:\n\n  ${p.code}\n\nIt shows there as "${p.device || name}". The pairing lasts; wstack pair ${id} makes a code for another device.`
+}
+
+/** A sign-in that worked: the restart it needs, and a Codex agent's pairing code for Remote Control. */
+function signedIn(id: string, r: { message?: string; pairing?: Pairing }): string {
+  const done = `${id} is signed in (${r.message}). Its session uses the new login once it starts again: wstack restart ${id}`
+  return r.pairing ? `${done}\n\n${pairingText(id, id, r.pairing)}` : done
+}
+
 function agentId(words: string[], usage: string, all = false): string {
   const id = words[0]
   if (!id || (!AGENT.test(id) && !(all && id === 'all'))) throw new Usage(usage)
@@ -194,9 +210,9 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
         for (;;) {
           const answer = (await a.ask('press enter once you have entered it (q to stop): ')).trim()
           if (answer === 'q') throw new Failure('stopped; the sign-in on the agent gives up by itself')
-          const r = await office<{ action: string; ok?: boolean; message?: string }>(a, 'POST', '/login/code', { agent: id, code: '' })
+          const r = await office<{ action: string; ok?: boolean; message?: string; pairing?: Pairing }>(a, 'POST', '/login/code', { agent: id, code: '' })
           if (r.ok) {
-            a.print(`${id} is signed in (${r.message}). Its session uses the new login once it starts again: wstack restart ${id}`)
+            a.print(signedIn(id, r))
             return 0
           }
           a.print(`${id}: ${r.message ?? r.action}`)
@@ -207,9 +223,9 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
       for (let tries = 0; tries < 3; tries++) {
         const code = (await a.ask('code: ')).trim()
         if (!code) throw new Failure('no code given; the sign-in on the agent gives up by itself')
-        const r = await office<{ action: string; ok?: boolean; message?: string }>(a, 'POST', '/login/code', { agent: id, code })
+        const r = await office<{ action: string; ok?: boolean; message?: string; pairing?: Pairing }>(a, 'POST', '/login/code', { agent: id, code })
         if (r.ok) {
-          a.print(`${id} is signed in (${r.message}). Its session uses the new login once it starts again: wstack restart ${id}`)
+          a.print(signedIn(id, r))
           return 0
         }
         a.print(`${id}: ${r.message ?? r.action}`)
@@ -220,10 +236,9 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
 
     case 'pair': {
       const id = agentId(words, 'wstack pair <id>')
-      const r = await office<{ action: string; name?: string; code?: string; expiresAt?: number; device?: string }>(a, 'POST', '/remote-control/pair', { agent: id })
+      const r = await office<{ action: string; name?: string } & Pairing>(a, 'POST', '/remote-control/pair', { agent: id })
       if (!r.code) throw new Failure(`${id}: ${r.action}`)
-      const until = r.expiresAt ? ` (it works until ${new Date(r.expiresAt).toLocaleTimeString()})` : ''
-      show(r, `To control ${r.name ?? id} from your phone, enter this pairing code in the ChatGPT app${until}:\n\n  ${r.code}\n\nIt shows there as "${r.device || r.name || id}".`)
+      show(r, pairingText(id, r.name ?? id, r))
       return 0
     }
 

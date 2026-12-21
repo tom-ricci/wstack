@@ -21,7 +21,7 @@ import {
   type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type Message, type ModalSubmitInteraction,
 } from 'discord.js'
 import { chunk, MESSAGE_LIMIT } from '@wstack/common/format.ts'
-import type { AgentStatus } from './manager.ts'
+import type { AgentStatus, Pairing } from './manager.ts'
 import type { Branding } from './bot-setup.ts'
 import { ServerLayouts, type ServerLayout } from './server-layout.ts'
 import type { Button, Card, CardRef, OfficeChat, People, Where } from './people.ts'
@@ -38,10 +38,10 @@ export interface Ops {
   status(): Promise<AgentStatus[]>
   logs(name: string, lines?: number): Promise<{ action: string; name?: string; text?: string }>
   login(name: string): Promise<{ action: string; name?: string; url?: string; code?: string }>
-  loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }>
+  loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string; pairing?: Pairing }>
   signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]>
   /** A code that pairs a device with a Codex agent's Remote Control. */
-  pairDevice(name: string): Promise<{ action: string; name?: string; code?: string; expiresAt?: number; device?: string }>
+  pairDevice(name: string): Promise<{ action: string; name?: string } & Pairing>
   /** An agent's own Discord bot (bot-setup.ts), when the office sets them up: set it up again, and say how it stands. */
   setup?(name: string): Promise<{ action: string; name?: string; text?: string; invite?: string }>
   /** What the form for a bot's name and look starts from: its name and description now. Null: no such bot. */
@@ -72,6 +72,22 @@ export type Answer = {
 export type Form = { id: string; title: string; label: string; description?: string; value?: string; short?: boolean }
 
 const NOT_ADMIN = 'Only the admins can use these commands.'
+
+/** A sign-in that worked: the restart it needs, and a Codex agent's pairing code for Remote Control. */
+function signedIn(agent: string, r: { message?: string; pairing?: Pairing }): string {
+  const done = `${agent} is signed in (${r.message}). Its session uses the new login once it starts again: \`/wstack restart agent:${agent}\`.`
+  return r.pairing ? `${done}\n\n${pairingText(agent, agent, r.pairing)}` : done
+}
+
+/** A pairing code for Remote Control, as the admin is shown it (or why there's none yet). */
+export function pairingText(agent: string, name: string, p: Pairing): string {
+  if (!p.code) return `Remote Control: no pairing code yet (${p.error ?? p.off ?? 'none given'}). Once ${name} has started again, \`/wstack pair agent:${agent}\` makes one.`
+  const until = p.expiresAt ? ` It works until <t:${Math.floor(p.expiresAt / 1000)}:t>.` : ''
+  return (
+    `To control ${name} from your phone, enter this pairing code in the ChatGPT app: **${p.code}**.${until} ` +
+    `It shows there as "${p.device || name}". The pairing lasts; \`/wstack pair agent:${agent}\` makes a code for another device.`
+  )
+}
 /** Lines of log /wstack logs gives when not told. */
 const LOG_LINES = 100
 
@@ -97,7 +113,7 @@ export function commands(agents: { id: string; name: string }[], setup = false, 
         sub('start', 'Start a stopped agent (or all) again', [agent(true)]),
         sub('logs', "An agent's last log lines, as a file", [agent(false), { type: 4, name: 'lines', description: `How many (${LOG_LINES} if not said)`, required: false, min_value: 1, max_value: 5000 }]),
         sub('login', "Sign an agent's Claude Code in: a link, then the code its page shows", [agent(false)]),
-        sub('pair', "Pair your phone with a Codex agent's Remote Control: a code for the ChatGPT app", [agent(false)]),
+        sub('pair', "Pair another device with a Codex agent's Remote Control (login pairs the first)", [agent(false)]),
         sub('signing-keys', "Every agent's public key for signing commits"),
         ...(setup ? [sub('setup', "An agent's own bot: its settings, its name and look, its invite link", [agent(false)])] : []),
         ...(apply ? [sub('apply', "Apply the chart's roles, categories and channels to this server")] : []),
@@ -196,13 +212,7 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
       case 'pair': {
         const r = await deps.ops.pairDevice(target)
         if (!r.code) return { reply: `${target}: ${r.action}` }
-        const until = r.expiresAt ? ` It works until <t:${Math.floor(r.expiresAt / 1000)}:t>.` : ''
-        return {
-          reply:
-            `To control ${r.name} from your phone, enter this pairing code in the ChatGPT app: **${r.code}**.${until}\n` +
-            `${r.name} shows there as "${r.device || r.name}". To pair another device, ask for a new code.`,
-          log: `${userName} asked for a code to pair a device with ${r.name}'s Remote Control`,
-        }
+        return { reply: pairingText(target, r.name ?? target, r), log: `${userName} asked for a code to pair a device with ${r.name}'s Remote Control` }
       }
       case 'signing-keys': {
         const keys = await deps.ops.signingKeys()
@@ -284,7 +294,7 @@ export async function press(deps: BotDeps, userId: string, userName: string, cus
   if (action === 'fresh') return respond(deps, userId, userName, 'fresh', { agent: name })
   if (action === 'login-done') {
     const r = await deps.ops.loginCode(name, '')
-    if (r.ok) return { reply: `${name} is signed in (${r.message}). Its session uses the new login once it starts again: \`/wstack restart agent:${name}\`.`, log: `${userName} signed ${name} in` }
+    if (r.ok) return { reply: signedIn(name, r), log: `${userName} signed ${name} in` }
     return { reply: `${name}: ${r.message ?? r.action}`, ...(/try again/.test(r.message ?? '') ? { buttons: [[`login-done:${name}`, 'Done']] } : {}) }
   }
   return { reply: 'That button no longer does anything.' }
@@ -321,7 +331,7 @@ export async function submit(deps: BotDeps, userId: string, userName: string, cu
     const r = await deps.ops.loginCode(target, text.trim())
     if (r.ok) {
       return {
-        reply: `${target} is signed in (${r.message}). Its session uses the new login once it starts again: \`/wstack restart agent:${target}\`.`,
+        reply: signedIn(target, r),
         log: `${userName} signed ${target} in`,
       }
     }

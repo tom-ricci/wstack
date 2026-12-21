@@ -19,7 +19,7 @@ wstack restart ada                     # restart it: it finishes its turn and ha
 wstack fresh ada --reason "stuck"      # start it afresh, with a new conversation
 wstack stop ada | wstack stop all      # the stop switch; start brings it back
 wstack login ada                       # sign its Claude Code in: prints a link, then asks for the code
-wstack pair hal                        # a code that pairs your phone with a Codex agent's Remote Control
+wstack pair hal                        # a code that pairs another device with a Codex agent's Remote Control
 wstack signing-keys                    # each agent's public signing key, as allowed_signers lines
 wstack restore ada --from 2026-12-01   # its home from a backup; --list shows the backups there are
 ```

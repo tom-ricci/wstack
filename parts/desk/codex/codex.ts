@@ -343,6 +343,15 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
   async function pairDevice(): Promise<Pairing> {
     if (!options.remoteControl) throw new Error('Remote Control is off for this agent (remoteControl in the chart)')
     await threadReady
+    if (remote?.status !== 'connected') {
+      // not enrolled: the login may be newer than the start (wstack login), and Codex reads it
+      // afresh, so Remote Control is turned off and on again to enroll with it
+      await rpc.request('remoteControl/disable').catch(() => {})
+      await enableRemote()
+      // the notifications change it meanwhile
+      const status = () => remote?.status
+      for (let i = 0; i < 60 && status() !== 'connected' && status() !== 'errored'; i++) await Bun.sleep(500)
+    }
     try {
       const r = await rpc.request<{ pairingCode: string; manualPairingCode?: string | null; expiresAt: number }>('remoteControl/pairing/start', { manualCode: true })
       // Codex gives the time in seconds or milliseconds depending on where it came from

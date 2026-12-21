@@ -20,7 +20,7 @@ for admins, through your kubeconfig (kubectl on PATH):
   wstack fresh <id> [--reason <why>]         start it afresh, with a new conversation
   wstack stop <id>|all, wstack start <id>|all
   wstack login <id> [--console]              sign its Claude Code in: a link, then the code its page shows
-  wstack pair <id>                           a code that pairs your phone with a Codex agent's Remote Control
+  wstack pair <id>                           a code that pairs another device with a Codex agent's Remote Control
   wstack signing-keys                        each agent's public signing key, as allowed_signers lines
   wstack restore <id> --from <date> [--yes]  put an agent's home back from a backup (it is stopped meanwhile)
   wstack restore <id> --list                 the backups there are of it

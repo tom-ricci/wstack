@@ -34,6 +34,9 @@ import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
 import { Lines } from './lines.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from '@wstack/router/router.ts'
 
+/** A code for pairing a device with an agent's Remote Control, or why there is none (see pairing in createManager). */
+export type Pairing = { code?: string; expiresAt?: number; device?: string; off?: string; error?: string }
+
 export type ManagedAgent = RouterAgent & {
   /**
    * The agent's id in the office (the chart's agents[].id): its mailbox in the post office, and
@@ -248,6 +251,22 @@ export function createManager(
   }
 
   /** Asks an agent's desk, with what to say when it cannot be asked. */
+  /**
+   * A code that pairs a device (a phone's ChatGPT app) with a Codex agent's Remote Control, typed in
+   * the app; it works for a few minutes, the pairing it makes for good. off: the agent has nothing
+   * to pair (no Remote Control, or a Claude agent, whose session shows on its account by itself).
+   */
+  async function pairing(agent: ManagedAgent): Promise<Pairing> {
+    try {
+      const r = await desk<{ code: string; expiresAt: number; name: string } | { off: string }>(agent, 'remote-control-pair')
+      if ('off' in r) return { off: r.off }
+      log({ agent: agent.name, action: 'remote control pairing code' })
+      return { code: r.code, expiresAt: r.expiresAt, device: r.name }
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+
   async function desk<T>(agent: ManagedAgent, method: string, args?: unknown): Promise<T> {
     if (!hooks.desk) throw new DeskAway('the agents are not behind a post office here, so their desks cannot be asked')
     return (await hooks.desk(agent, method, args)) as T
@@ -401,29 +420,28 @@ export function createManager(
       return code ? { action: 'waiting for the code to be entered', name: agent.name, url, code } : { action: 'waiting for the code', name: agent.name, url }
     },
 
-    /** The code the sign-in page showed, for the login started on the agent's desk (for Codex: whether it finished). */
-    async loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string }> {
+    /**
+     * The code the sign-in page showed, for the login started on the agent's desk (for Codex: whether
+     * it finished). A Codex agent with Remote Control is then paired too: a device stays paired, so
+     * signing in is when it's done (pairing, below), and the answer carries the code.
+     */
+    async loginCode(name: string, code: string): Promise<{ action: string; ok?: boolean; message?: string; pairing?: Pairing }> {
       const agent = find(name)
       if (!agent) return { action: 'unknown agent' }
       const answer = await desk<{ ok: boolean; message: string }>(agent, 'login-code', { code })
       log({ agent: agent.name, action: answer.ok ? 'signed in' : 'sign-in failed', message: answer.message })
-      return { action: answer.ok ? 'signed in' : 'not signed in', ...answer }
+      const signed = { action: answer.ok ? 'signed in' : 'not signed in', ...answer }
+      if (!answer.ok) return signed
+      const p = await pairing(agent)
+      return p.off ? signed : { ...signed, pairing: p }
     },
 
-    /**
-     * A code that pairs a device with the agent's Remote Control: a Codex agent's session shows in
-     * the ChatGPT app once the code is typed there (Settings, Codex, add a device).
-     */
-    async pairDevice(name: string): Promise<{ action: string; name?: string; code?: string; expiresAt?: number; device?: string }> {
+    /** A code that pairs another device with the agent's Remote Control (the first comes with its sign-in). */
+    async pairDevice(name: string): Promise<{ action: string; name?: string } & Pairing> {
       const agent = find(name)
       if (!agent) return { action: 'unknown agent' }
-      log({ agent: agent.name, action: 'remote control pairing' })
-      try {
-        const r = await desk<{ code: string; expiresAt: number; name: string }>(agent, 'remote-control-pair')
-        return { action: 'pairing code', name: agent.name, code: r.code, expiresAt: r.expiresAt, device: r.name }
-      } catch (e) {
-        return { action: e instanceof Error ? e.message : String(e), name: agent.name }
-      }
+      const p = await pairing(agent)
+      return { action: p.code ? 'pairing code' : (p.error ?? p.off ?? 'no code'), name: agent.name, ...p }
     },
 
     /** Each agent's public signing key (null: none yet), or why it could not be read. */

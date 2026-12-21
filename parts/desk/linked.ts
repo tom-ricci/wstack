@@ -56,7 +56,7 @@ export type Callbacks = {
   permissionAnswer(requestId: string, allow: boolean): void
   startAfresh(reason: string): void
   /** A code that pairs a device with the session's Remote Control (Codex), for an admin. */
-  pairDevice?(): Promise<{ code: string; expiresAt: number; name: string }>
+  pairDevice?(): Promise<{ code: string; expiresAt: number; name: string } | { off: string }>
 }
 
 type Hello = { agent: string; bot: { id: string; name: string }; tools: ToolDef[]; instructions: string }
