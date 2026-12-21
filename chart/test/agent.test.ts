@@ -55,6 +55,8 @@ describe.skipIf(!helm)('the agents', () => {
     // the policy, then the agent's notes
     expect(text).toEndWith('\n\nBe kind.\n\nYou keep the database.')
     expect(intro(docs, 'bo')).toEndWith('\n\nBe kind.')
+    // the office's tools and accounts come before the harness's own
+    expect(text).toContain('Use what the office gives you first, unless an admin says otherwise.')
     // web_read only when the office has it
     expect(text).not.toContain('web_read')
     expect(intro(render({ ...office, webRead: { keySecret: 'context-dev' } }), 'ada')).toContain("try the office's web_read tool before you give up on it")
