@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -312,6 +312,21 @@ Type: object.
 | `webRead.concurrency` | integer | `2` | requests to context.dev at once: the plan's concurrency (2 on Free) |
 | `webRead.blockedHosts` | list of string | `[]` | hosts refused besides private addresses, as suffixes (a name refuses its subdomains too) |
 
+## blind
+
+blind research runs (parts/blind): an agent starts runs that know nothing but their prompt, each a fresh agent of its kind in a pod of its own, on the agent's own login. A run reaches the internet, the LAN and meshes, and of the office only its caller's gateway: none of the cluster's addresses (the agents' and the post office's), no /shared, no files, no login. Reports land in the caller's ~/blind. No limits: agents manage their runs (blind_status, blind_stop). An agent's own blind (true or false) wins
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `blind.enabled` | boolean | `false` | every agent may start blind research runs (an agent's own blind wins) |
+| `blind.port` | integer | `8791` | the gateway's port on each agent's pod |
+| `blind.clusterCidrs` | list of string | `[10.42.0.0/16, 10.43.0.0/16]` | the cluster's pod and Service ranges (k3s's by default), which runs can't reach |
+| `blind.resources` | object |  | a run pod's resources, as an agent's: none by default |
+| `blind.resources.cpu` | string \| number |  | a cpu cap, e.g. "4" or 500m |
+| `blind.resources.memory` | string |  | a memory cap, e.g. 8Gi |
+
 ## env
 
 settings every agent gets as environment variables (an agent's own env wins)
@@ -479,6 +494,7 @@ Each entry needs `id`.
 | `agents[].devices.kvm` | boolean |  | /dev/kvm (shared) |
 | `agents[].devices.gpu` | boolean |  | a time slice of an NVIDIA GPU |
 | `agents[].docker` | boolean |  | a docker daemon of the agent's own, in place of the office's docker |
+| `agents[].blind` | boolean |  | this agent may start blind research runs, over the office's blind.enabled |
 | `agents[].network.coworkers` | boolean |  | reach, and be reached by, the other agents with coworkers on |
 | `agents[].network.lan` | boolean |  | reach private addresses (10/8, 172.16/12, 192.168/16) |
 | `agents[].resources.cpu` | string \| number |  | a cpu cap, e.g. "4" or 500m |

@@ -302,6 +302,11 @@
       "properties": { "keySecret": { "type": "string", "description": "a Secret with context.dev's API key under key; empty: no web_read" }, "perAgentDaily": { "type": "integer", "minimum": 0, "description": "most credits one agent spends a day (UTC)" }, "monthly": { "type": "integer", "minimum": 0, "description": "most credits the office spends a calendar month (UTC)" }, "concurrency": { "type": "integer", "minimum": 1, "description": "requests to context.dev at once (the plan's)" }, "blockedHosts": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "hosts refused besides private addresses, as suffixes" } },
       "additionalProperties": false
     },
+    "blind": {
+      "type": "object",
+      "properties": { "enabled": { "type": "boolean", "description": "every agent may start blind research runs (an agent's own blind wins)" }, "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "the port of the runs' gateway on each agent's pod (default 8791)" }, "clusterCidrs": { "type": "array", "items": { "type": "string", "pattern": "^[0-9a-fA-F.:]+/[0-9]{1,3}$" }, "description": "the cluster's pod and Service ranges, which a run can't reach (default k3s's)" }, "resources": { "$ref": "#/definitions/resources" } },
+      "additionalProperties": false
+    },
     "managerStorage": { "type": "string", "description": "the size of the manager's volume for the post office (default 1Gi)" },
     "devices": { "$ref": "#/definitions/devices", "description": "the devices every agent gets (an agent's own devices win key by key)" },
     "devicePlugins": {
@@ -411,6 +416,7 @@
           "volumeMounts": { "type": "array", "description": "where its container mounts them" },
           "devices": { "$ref": "#/definitions/devices" },
           "docker": { "type": "boolean", "description": "a docker daemon of the agent's own, in place of the office's docker" },
+          "blind": { "type": "boolean", "description": "this agent may start blind research runs, over the office's blind.enabled" },
           "network": { "$ref": "#/definitions/network" },
           "resources": { "$ref": "#/definitions/resources" },
           "ports": {

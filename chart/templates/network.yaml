@@ -149,3 +149,62 @@ spec:
           protocol: TCP
         - port: 6443
           protocol: TCP
+{{- $blind := .Values.blind | default dict }}
+{{- if include "wstack.anyAgent" (dict "root" $ "key" "blind") }}
+---
+# blind research runs (parts/blind): out to anywhere but the cluster's own addresses (the agents',
+# the post office's), plus DNS and their callers' gateways. Nothing reaches them
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: blind-runs
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: blind
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: {{ $blind.clusterCidrs | default (list "10.42.0.0/16" "10.43.0.0/16") | toJson }}
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: agent
+              wstack/blind: "true"
+      ports:
+        - port: {{ $blind.port | default 8791 }}
+---
+# the agents with blind runs: their runs reach the gateway on their pod
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-blind
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: agent
+      wstack/blind: "true"
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/role: blind
+      ports:
+        - port: {{ $blind.port | default 8791 }}
+{{- end }}

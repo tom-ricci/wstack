@@ -276,3 +276,31 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(has(render({ ...office, priorityClasses: { create: false } }), 'PriorityClass', 'wstack-essential')).toBe(false)
   })
 })
+
+describe.skipIf(!helm)('blind research runs', () => {
+  test('off by default: no env, no policies, no Job rights', () => {
+    const docs = render(office)
+    expect(env(agentContainer(docs, 'ada')).WSTACK_BLIND).toBeUndefined()
+    expect(has(docs, 'NetworkPolicy', 'blind-runs')).toBe(false)
+    expect(JSON.stringify(find(docs, 'Role', 'manager').spec ?? find(docs, 'Role', 'manager'))).not.toContain('jobs')
+    expect(JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!).postOffice.blind).toBeUndefined()
+  })
+
+  test("on for the office, off for one agent: that agent's runs, gateway, Jobs and network", () => {
+    const docs = render(withAgents({}, { blind: false }, { blind: { enabled: true } }))
+    const ada = agentContainer(docs, 'ada')
+    expect(env(ada)).toMatchObject({ WSTACK_BLIND: '1', WSTACK_BLIND_PORT: '8791' })
+    expect(ada.env.find((e: any) => e.name === 'WSTACK_POD_IP').valueFrom.fieldRef.fieldPath).toBe('status.podIP')
+    expect(env(agentContainer(docs, 'bo')).WSTACK_BLIND).toBeUndefined()
+    expect(find(docs, 'StatefulSet', 'agent-ada').spec.template.metadata.labels['wstack/blind']).toBe('true')
+    expect(find(docs, 'StatefulSet', 'agent-bo').spec.template.metadata.labels['wstack/blind']).toBe('false')
+    const blind = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!).postOffice.blind
+    expect(blind).toMatchObject({ agents: ['ada'], namespace: 'crew', image: 'wstack-agent:1', images: { ada: 'wstack-agent:1' } })
+    expect(JSON.stringify(find(docs, 'Role', 'manager'))).toContain('"deletecollection"')
+    const runs = find(docs, 'NetworkPolicy', 'blind-runs').spec
+    expect(runs.ingress).toEqual([])
+    expect(runs.egress[0].to[0].ipBlock).toEqual({ cidr: '0.0.0.0/0', except: ['10.42.0.0/16', '10.43.0.0/16'] })
+    expect(runs.egress[2]).toEqual({ to: [{ podSelector: { matchLabels: { 'wstack/role': 'agent', 'wstack/blind': 'true' } } }], ports: [{ port: 8791 }] })
+    expect(find(docs, 'NetworkPolicy', 'agents-blind').spec.ingress[0].from[0].podSelector.matchLabels).toEqual({ 'wstack/role': 'blind' })
+  })
+})
