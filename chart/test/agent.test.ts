@@ -154,6 +154,20 @@ describe.skipIf(!helm)('the agents', () => {
     expect(env(docs, 'bo').WSTACK_PERMISSIONS).toBe('ask')
   })
 
+  test("subagents: the office's, each key the agent's own over it, in its harness's terms", () => {
+    const off = env(render(office), 'ada')
+    expect(off.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBeUndefined()
+    expect(off.CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH).toBeUndefined()
+    const docs = render({
+      ...office,
+      subagents: { concurrent: 20, depth: 3 },
+      agents: [{ ...office.agents[0], subagents: { concurrent: 4 } }, { ...office.agents[1], harness: 'codex' }],
+    })
+    expect(env(docs, 'ada')).toMatchObject({ CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS: '4', CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '3' })
+    expect(env(docs, 'bo')).toMatchObject({ WSTACK_CODEX_SUBAGENTS: '20', WSTACK_CODEX_SUBAGENT_DEPTH: '3' })
+    expect(env(docs, 'bo').CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBeUndefined()
+  })
+
   test('model and effort: the office default, each key the agent\'s own when it has one', () => {
     const docs = render({
       ...office,

@@ -54,6 +54,9 @@ export type CodexOptions = {
   effort?: string
   /** Fast mode (service_tier fast): quicker answers, which use the plan's limits faster. */
   fast?: boolean
+  /** How many subagents at once (besides the agent), and how deep they nest (1: they start none), if not Codex's own defaults. */
+  subagents?: number
+  subagentDepth?: number
 }
 
 /**
@@ -277,6 +280,9 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         ...permissions.config,
         ...(options.effort ? { model_reasoning_effort: options.effort } : {}),
         ...(options.fast ? { service_tier: 'fast' } : {}),
+        // the thread's config sets these too (checked against the real app-server in codex.test.ts)
+        ...(options.subagents ? { 'agents.max_concurrent_threads_per_session': options.subagents } : {}),
+        ...(options.subagentDepth ? { 'agents.max_depth': options.subagentDepth } : {}),
       },
     }
     const saved = savedThread(options.stateDir)
@@ -404,4 +410,13 @@ export async function trustOwnHooks(rpc: Rpc, cwd: string, log: (line: string) =
   }
 }
 
-export const codex: Harness = codexHarness({ model: process.env.WSTACK_CODEX_MODEL || undefined, effort: process.env.WSTACK_CODEX_EFFORT || undefined, fast: process.env.WSTACK_FAST === '1' })
+/** A positive whole number from the environment, or undefined. */
+const count = (value: string | undefined) => (value && /^[1-9][0-9]*$/.test(value) ? Number(value) : undefined)
+
+export const codex: Harness = codexHarness({
+  model: process.env.WSTACK_CODEX_MODEL || undefined,
+  effort: process.env.WSTACK_CODEX_EFFORT || undefined,
+  fast: process.env.WSTACK_FAST === '1',
+  subagents: count(process.env.WSTACK_CODEX_SUBAGENTS),
+  subagentDepth: count(process.env.WSTACK_CODEX_SUBAGENT_DEPTH),
+})

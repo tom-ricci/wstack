@@ -69,6 +69,17 @@ mode over the office's.
 {{- /* the permission mode: the agent's own over the office's (an env WSTACK_PERMISSIONS of the agent's still wins over the office's) */}}
 {{- with $values.permissions }}{{ $_ := set $office "WSTACK_PERMISSIONS" . }}{{ end }}
 {{- with $agent.permissions }}{{ $_ := set $own "WSTACK_PERMISSIONS" . }}{{ end }}
+{{- /* subagents: each key the agent's own over the office's, in its harness's terms */}}
+{{- $concurrentKey := ternary "WSTACK_CODEX_SUBAGENTS" "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" (eq $harness "codex") }}
+{{- $depthKey := ternary "WSTACK_CODEX_SUBAGENT_DEPTH" "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH" (eq $harness "codex") }}
+{{- with ($values.subagents | default dict) }}
+{{- with .concurrent }}{{ $_ := set $office $concurrentKey (toString .) }}{{ end }}
+{{- with .depth }}{{ $_ := set $office $depthKey (toString .) }}{{ end }}
+{{- end }}
+{{- with ($agent.subagents | default dict) }}
+{{- with .concurrent }}{{ $_ := set $own $concurrentKey (toString .) }}{{ end }}
+{{- with .depth }}{{ $_ := set $own $depthKey (toString .) }}{{ end }}
+{{- end }}
 {{- range $k, $v := merge (dict) $own ($agent.env | default dict) $office ($values.env | default dict) }}
 - name: {{ $k }}
   value: {{ $v | quote }}
