@@ -55,6 +55,8 @@ export type Callbacks = {
   say(from: string, text: string): boolean
   permissionAnswer(requestId: string, allow: boolean): void
   startAfresh(reason: string): void
+  /** A code that pairs a device with the session's Remote Control (Codex), for an admin. */
+  pairDevice?(): Promise<{ code: string; expiresAt: number; name: string } | { off: string }>
 }
 
 type Hello = { agent: string; bot: { id: string; name: string }; tools: ToolDef[]; instructions: string }
@@ -117,6 +119,11 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
   link.on('permission-answer', ({ requestId, allow }: { requestId: string; allow: boolean }) => cb.permissionAnswer(requestId, allow))
   // what an admin asks of this desk: its signing key, and signing Claude Code in (admin.ts)
   answerAdmins(link)
+  // and a code to pair a device with Remote Control (Codex: codex/codex.ts)
+  link.handle('remote-control-pair', async () => {
+    if (!cb.pairDevice) throw new Error('this desk cannot pair devices')
+    return cb.pairDevice()
+  })
 
   const facts: Facts = {
     getFact: key => store.getFact(key),

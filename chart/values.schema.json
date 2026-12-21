@@ -416,7 +416,7 @@
             "additionalProperties": { "type": "string", "pattern": "^[-._A-Za-z0-9]+$" }
           },
           "storage": { "type": "string", "description": "the size of the agent's home volume (default 10Gi)" },
-          "remoteControl": { "type": ["string", "boolean"], "description": "the agent's session shows in claude.ai/code, under its displayName (true) or this name (Claude agents only). Needs the agent's own login (wstack login <id>), which it uses over the office's token whenever it has one" },
+          "remoteControl": { "type": ["string", "boolean"], "description": "the agent's session shows in claude.ai/code, under its displayName (true) or this name; a Codex agent's in the ChatGPT app once a phone is paired (wstack pair <id>). Needs the agent's own login (wstack login <id>), which it uses over the office's token whenever it has one" },
           "idleNudge": { "type": "integer", "minimum": 1, "description": "minutes idle before this agent is nudged (programs.idleNudge.idle otherwise)" },
           "image": { "type": "string", "description": "this agent's own image (one with more tools baked in: mkAgentImage)" },
           "env": { "type": "object", "additionalProperties": { "type": "string" }, "description": "this agent's environment variables, over the office's env" },

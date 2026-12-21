@@ -110,8 +110,10 @@ An agent with `harness: codex` (or the whole office, with `harness: codex` at th
 values) runs on [Codex](https://github.com/openai/codex) instead of Claude Code, with
 `codex.model` (GPT-6.3 Astra by default) and `codex.effort`. Everything else is the same: its
 messages, tools, handoffs, usage on every message, permissions cards and signed commits. What
-Codex has no counterpart for: Remote Control, the agent's own timers (CronCreate), and claude.ai's
-tools such as Artifacts. Its instructions are AGENTS.md, its skills are in `~/.agents/skills`, and
+Codex has no counterpart for: the agent's own timers (CronCreate), and claude.ai's tools such as
+Artifacts. Its Remote Control (experimental in Codex) is the ChatGPT app's: signing it in with
+`wstack login <id>` ends with a code to enter there, and `wstack pair <id>` makes one for another
+device. Its instructions are AGENTS.md, its skills are in `~/.agents/skills`, and
 its memory is `~/memory`, with MEMORY.md given to it at every start.
 
 A Codex agent signs in with ChatGPT on its own: Codex refreshes its login as it goes, so one

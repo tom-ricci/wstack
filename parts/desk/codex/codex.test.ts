@@ -101,7 +101,7 @@ type Run = {
   turnEnd(n?: number, ms?: number): Promise<void>
 }
 
-function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean; subagents?: number; subagentDepth?: number } } = {}): Run {
+function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean; subagents?: number; subagentDepth?: number; remoteControl?: boolean } } = {}): Run {
   const facts = new Map<string, string>()
   const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, () => {})
   const events: SessionEvent[] = []
@@ -263,6 +263,29 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     expect(o.fake.requests[0]).toMatchObject({ model: 'gpt-6.3-astra' })
     expect((o.fake.requests[0] as Record<string, unknown>).service_tier).toBeUndefined()
   })
+
+  // Remote Control needs the agent's ChatGPT login to enroll: without one it is on but errored,
+  // and a pairing code can't be made yet. What the app does with a code is checked by hand
+  test('Remote Control: on when the chart says, and pairing says what it needs', async () => {
+    const o = office([{ text: 'hi' }])
+    const r = run(o, { codex: { remoteControl: true } })
+    r.host.send('hello')
+    await r.turnEnd()
+    const lines = () => r.events.flatMap(e => (e.type === 'log' ? [e.line] : []))
+    for (let i = 0; i < 50 && !lines().some(l => /remote control: errored/.test(l)); i++) await Bun.sleep(100)
+    expect(lines()).toContainEqual(expect.stringMatching(/^remote control: (connecting|errored) as ".+"$/))
+    expect(r.session.pairDevice).toBeFunction()
+    await expect(r.session.pairDevice!()).rejects.toThrow(/enrollment.*wstack login/)
+  }, 30_000)
+
+  test('Remote Control: off, no pairing', async () => {
+    const o = office([{ text: 'hi' }])
+    const r = run(o)
+    r.host.send('hello')
+    await r.turnEnd()
+    expect(r.events.some(e => e.type === 'log' && e.line.startsWith('remote control'))).toBe(false)
+    await expect(r.session.pairDevice!()).rejects.toThrow(/off for this agent/)
+  }, 30_000)
 
   test('a message starts a turn, is read, and the turn ends', async () => {
     const o = office([{ text: 'hello back' }])

@@ -86,6 +86,12 @@ const side: Side = linkedSide(config, store, log, {
   say: (from, text) => say(from, text) !== null,
   permissionAnswer: (requestId, allow) => host.permissionAnswer(requestId, allow),
   startAfresh,
+  pairDevice: async () => {
+    if (!remoteName) return { off: 'Remote Control is off for this agent (remoteControl in the chart)' }
+    if (harness !== codex) return { off: `a ${harness.name} session needs no pairing: it shows in the app of the account it is signed in with` }
+    if (!session?.pairDevice) throw new Error('the session has not started yet; try again in a minute')
+    return session.pairDevice()
+  },
 })
 const host = new SessionHost(side.facts, log)
 host.asker = request => side.askPermission(request)

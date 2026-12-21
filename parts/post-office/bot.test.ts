@@ -23,11 +23,16 @@ function fakeOps() {
       if (n === 'hal') return { action: 'waiting for the code to be entered', name: 'Hal', url: 'https://auth.openai.com/codex/device', code: 'WQ4H-35VUX' }
       return { action: 'waiting for the code', name: 'Ada', url: 'https://claude.example/oauth/authorize?x' }
     },
-    loginCode: async (n, code) => (done.push(`code ${n} ${code}`), n === 'hal' ? (done.filter(d => d === 'code hal ').length > 1 ? { action: 'signed in', ok: true, message: 'signed in with ChatGPT' } : { action: 'not signed in', ok: false, message: 'not signed in yet: enter the code on the page, then try again' }) : code === 'good' ? { action: 'signed in', ok: true, message: 'Login successful.' } : { action: 'not signed in', ok: false, message: 'Invalid code' }),
+    loginCode: async (n, code) => (done.push(`code ${n} ${code}`), n === 'hal' ? (done.filter(d => d === 'code hal ').length > 1 ? { action: 'signed in', ok: true, message: 'signed in with ChatGPT', pairing: { code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-hal-0' } } : { action: 'not signed in', ok: false, message: 'not signed in yet: enter the code on the page, then try again' }) : code === 'good' ? { action: 'signed in', ok: true, message: 'Login successful.' } : { action: 'not signed in', ok: false, message: 'Invalid code' }),
     signingKeys: async () => [
       { id: 'ada', name: 'Ada', key: 'ssh-ed25519 AAAA ada' },
       { id: 'bo', name: 'Bo', key: null, error: "Bo's desk is not linked just now" },
     ],
+    pairDevice: async n => {
+      done.push(`pair ${n}`)
+      if (n === 'hal') return { action: 'pairing code', name: 'Hal', code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-hal-0' }
+      return { action: 'Remote Control is off for this agent (remoteControl in the chart)', name: 'Ada', off: 'Remote Control is off for this agent (remoteControl in the chart)' }
+    },
   }
   const deps: BotDeps = { ops, admins: ['admin1'] }
   return { deps, done }
@@ -86,6 +91,9 @@ describe('the office bot', () => {
     const signed = await press(deps, 'admin1', 'Sam', 'login-done:hal')
     expect(signed.reply).toContain('hal is signed in (signed in with ChatGPT)')
     expect(signed.reply).toContain('/wstack restart agent:hal')
+    // with Remote Control: the code to pair a phone, as it signs in
+    expect(signed.reply).toContain('**K7QP-2M9X**')
+    expect(signed.reply).toContain('/wstack pair agent:hal')
     expect((await press(deps, 'someone', 'Mallory', 'login-done:hal')).reply).toContain('Only the admins')
     expect(done).toEqual(['login hal', 'code hal ', 'code hal '])
   })
@@ -105,6 +113,18 @@ describe('the office bot', () => {
     // a desk that is not there says why
     expect((await respond(deps, 'admin1', 'Sam', 'login', { agent: 'bo' })).reply).toBe("bo: could not: Bo's desk is not linked just now (it may be restarting)")
     expect(done).toEqual(['login ada', 'code ada bad', 'code ada good', 'login bo'])
+  })
+
+  test("pairing a phone with a Codex agent's Remote Control: the code, and until when it works", async () => {
+    const { deps, done } = fakeOps()
+    const paired = await respond(deps, 'admin1', 'Sam', 'pair', { agent: 'hal' })
+    expect(paired.reply).toContain('**K7QP-2M9X**')
+    expect(paired.reply).toContain('<t:1800000600:t>')
+    expect(paired.reply).toContain('"agent-hal-0"')
+    expect(paired.log).toBe("Sam asked for a code to pair a device with Hal's Remote Control")
+    expect((await respond(deps, 'admin1', 'Sam', 'pair', { agent: 'ada' })).reply).toBe('ada: Remote Control is off for this agent (remoteControl in the chart)')
+    expect((await respond(deps, 'someone', 'Mallory', 'pair', { agent: 'hal' })).reply).toContain('Only the admins')
+    expect(done).toEqual(['pair hal', 'pair ada'])
   })
 
   test("signing keys: each agent's, and a file of the ones there are", async () => {
@@ -139,7 +159,7 @@ describe('the office bot', () => {
     const defs = commands([{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }])
     expect(defs.map(d => d.name)).toEqual(['wstack'])
     const subs = defs[0]!.options
-    expect(subs.map(s => s.name)).toEqual(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'login', 'signing-keys'])
+    expect(subs.map(s => s.name)).toEqual(['status', 'restart', 'fresh', 'stop', 'start', 'logs', 'login', 'pair', 'signing-keys'])
     const choices = (name: string) => ((subs.find(s => s.name === name)!.options[0] as { choices: { name: string; value: string }[] }).choices)
     expect(choices('restart')).toEqual([{ name: 'Ada', value: 'ada' }, { name: 'Bo', value: 'bo' }])
     expect(choices('stop').map(c => c.value)).toEqual(['ada', 'bo', 'all'])

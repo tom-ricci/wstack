@@ -104,7 +104,7 @@ describe('the wstack CLI, for admins', () => {
     const { kube, calls } = fakeKube({
       '/login': { action: 'waiting for the code to be entered', name: 'Hal', url: 'https://auth.openai.com/codex/device', code: 'WQ4H-35VUX' },
       '/login/code': () =>
-        ++asks > 1 ? { action: 'signed in', ok: true, message: 'signed in with ChatGPT' } : { action: 'not signed in', ok: false, message: 'not signed in yet: enter the code on the page, then try again' },
+        ++asks > 1 ? { action: 'signed in', ok: true, message: 'signed in with ChatGPT', pairing: { code: 'K7QP-2M9X', device: 'agent-hal-0' } } : { action: 'not signed in', ok: false, message: 'not signed in yet: enter the code on the page, then try again' },
     })
     const { code, out } = await run(['login', 'hal'], kube, ['', ''])
     expect(code).toBe(0)
@@ -112,12 +112,25 @@ describe('the wstack CLI, for admins', () => {
     expect(out).toContain('WQ4H-35VUX')
     expect(out).toContain('not signed in yet')
     expect(out).toContain('hal is signed in (signed in with ChatGPT)')
+    expect(out).toContain('K7QP-2M9X')
     expect(calls.slice(1)).toEqual([`${EXEC} POST /login/code {"agent":"hal","code":""}`, `${EXEC} POST /login/code {"agent":"hal","code":""}`])
   })
 
   test("a manager's error is said, with exit 1", async () => {
     const { kube } = fakeKube({ '/login': undefined })
     expect((await run(['login', 'bo'], kube)).code).toBe(1)
+  })
+
+  test("pair: a code for the ChatGPT app, or why there's none", async () => {
+    const { kube, calls } = fakeKube({ '/remote-control/pair': { action: 'pairing code', name: 'Hal', code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-hal-0' } })
+    const { code, out } = await run(['pair', 'hal'], kube)
+    expect(code).toBe(0)
+    expect(out).toContain('K7QP-2M9X')
+    expect(out).toContain('"agent-hal-0"')
+    expect(calls).toEqual([`${EXEC} POST /remote-control/pair {"agent":"hal"}`])
+    const off = fakeKube({ '/remote-control/pair': { action: 'Remote Control is off for this agent (remoteControl in the chart)', name: 'Ada' } })
+    const refused = await run(['pair', 'ada'], off.kube)
+    expect(refused.code).toBe(1)
   })
 
   test('signing keys as allowed_signers lines', async () => {

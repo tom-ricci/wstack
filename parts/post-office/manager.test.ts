@@ -45,6 +45,8 @@ describe('what the admins ask the manager', () => {
         if (a.mailbox === 'bo') throw new DeskAway("Bo's desk is not linked just now")
         if (method === 'login-start') return { url: 'https://claude.example/oauth/authorize?x' }
         if (method === 'login-code') return { ok: true, message: 'Login successful.' }
+        // a Claude agent: nothing to pair
+        if (method === 'remote-control-pair') return { off: 'a claude session needs no pairing' }
         return { key: 'ssh-ed25519 AAAA ada' }
       },
     })
@@ -55,9 +57,26 @@ describe('what the admins ask the manager', () => {
       { id: 'bo', name: 'Bo', key: null, error: "Bo's desk is not linked just now" },
     ])
     await expect(m.login('bo')).rejects.toThrow('not linked')
-    expect(calls).toEqual(['ada login-start {"console":false}', 'ada login-code {"code":"abc#def"}', 'ada signing-key null', 'bo signing-key null', 'bo login-start {"console":false}'])
+    expect(calls).toEqual(['ada login-start {"console":false}', 'ada login-code {"code":"abc#def"}', 'ada remote-control-pair null', 'ada signing-key null', 'bo signing-key null', 'bo login-start {"console":false}'])
     // without a post office there is no desk to ask
     await expect(createManager(config, runner).login('ada')).rejects.toThrow('not behind a post office')
+  })
+
+  test("a Codex agent with Remote Control is paired as it signs in, and more devices with pairDevice", async () => {
+    const m = createManager(config, runner, () => {}, {
+      desk: async (a, method) => {
+        if (method === 'login-code') return { ok: true, message: 'signed in with ChatGPT' }
+        if (a.mailbox === 'bo') throw new Error('remote control pairing is unavailable until enrollment completes')
+        return { code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, name: 'agent-ada-0' }
+      },
+    })
+    const pairing = { code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-ada-0' }
+    expect(await m.loginCode('ada', '')).toEqual({ action: 'signed in', ok: true, message: 'signed in with ChatGPT', pairing })
+    expect(await m.pairDevice('ada')).toEqual({ action: 'pairing code', name: 'Ada', ...pairing })
+    // no code yet: the sign-in still worked, and says why
+    expect(await m.loginCode('bo', '')).toEqual({ action: 'signed in', ok: true, message: 'signed in with ChatGPT', pairing: { error: 'remote control pairing is unavailable until enrollment completes' } })
+    expect(await m.pairDevice('bo')).toEqual({ action: 'remote control pairing is unavailable until enrollment completes', name: 'Bo', error: 'remote control pairing is unavailable until enrollment completes' })
+    expect(await m.pairDevice('cy')).toEqual({ action: 'unknown agent' })
   })
 
   test("an admin's message goes to the agent's mailbox as a local one", () => {

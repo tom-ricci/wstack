@@ -19,6 +19,7 @@ wstack restart ada                     # restart it: it finishes its turn and ha
 wstack fresh ada --reason "stuck"      # start it afresh, with a new conversation
 wstack stop ada | wstack stop all      # the stop switch; start brings it back
 wstack login ada                       # sign its Claude Code in: prints a link, then asks for the code
+wstack pair hal                        # a code that pairs another device with a Codex agent's Remote Control
 wstack signing-keys                    # each agent's public signing key, as allowed_signers lines
 wstack restore ada --from 2026-12-01   # its home from a backup; --list shows the backups there are
 ```
@@ -32,8 +33,8 @@ How it reaches the office:
   (`kubectl exec deploy/manager -c manager`). No port is opened for it and no secret is needed:
   being allowed to exec into the manager is being an admin. The socket's paths are `GET /status`,
   `POST /restart|/fresh|/stop|/start {agent, reason?}`, `POST /stop-all|/start-all`,
-  `POST /tell {agent, text, from}`, `POST /login {agent, console?}`, `POST /login/code {agent, code}`
-  and `GET /signing-keys` (see `parts/post-office/manager.ts`).
+  `POST /tell {agent, text, from}`, `POST /login {agent, console?}`, `POST /login/code {agent, code}`,
+  `POST /remote-control/pair {agent}` and `GET /signing-keys` (see `parts/post-office/manager.ts`).
 - An agent's log is its pod's: `kubectl logs agent-<id>-0 -c agent`.
 - `login` runs Claude Code's own sign-in on the agent's desk (`parts/desk/admin.ts`): the link to
   sign in at comes back, and the code the page then shows goes to the login waiting for it. The
