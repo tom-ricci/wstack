@@ -7,7 +7,7 @@ import {
   ActionRowBuilder, ActivityType, AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
   FileBuilder, GatewayIntentBits, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, MessageReferenceType, ModalBuilder, Partials, RadioGroupBuilder,
   RadioGroupOptionBuilder, RESTJSONErrorCodes, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
-  type Channel, type Interaction, type Message, type PartialMessage,
+  type Attachment, type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
 import { saveAll } from '@wstack/common/download.ts'
 import { statSync } from 'fs'
@@ -91,6 +91,14 @@ function bySnowflake(a: { id: string }, b: { id: string }): number {
 function reactionKey(emoji: string): string {
   const custom = /^<a?:(\w+):(\d+)>$/.exec(emoji)
   return encodeURIComponent(custom ? `${custom[1]}:${custom[2]}` : emoji)
+}
+
+/**
+ * A message's files, and those of any message it forwards: a forwarded screenshot comes as the
+ * forward's snapshot, not as a file of the message itself.
+ */
+export function filesOf(message: Pick<Message, 'attachments' | 'messageSnapshots'>): Attachment[] {
+  return [...message.attachments.values(), ...[...(message.messageSnapshots?.values() ?? [])].flatMap(s => [...s.attachments.values()])]
 }
 
 export class DiscordTransport implements Transport {
@@ -270,7 +278,13 @@ export class DiscordTransport implements Transport {
     }))
     const extras: string[] = []
     for (const snapshot of message.messageSnapshots?.values() ?? []) {
-      if (snapshot.content) extras.push(`[Forwarded message] ${snapshot.content}`)
+      const files = snapshot.attachments.size
+      const note = files > 0 ? ` (with ${files} file${files === 1 ? '' : 's'}, listed with this message's own)` : ''
+      if (snapshot.content || note) extras.push(`[Forwarded message]${note} ${snapshot.content}`.trimEnd())
+      for (const embed of snapshot.embeds) {
+        const text = [embed.title, embed.description].filter(Boolean).join(': ')
+        if (text && !snapshot.content.includes(text)) extras.push(`[Forwarded embed] ${text}`)
+      }
     }
     for (const embed of message.embeds) {
       const text = [embed.title, embed.description].filter(Boolean).join(': ')
@@ -304,7 +318,7 @@ export class DiscordTransport implements Transport {
       mentions,
       mentionRoleIds: [...message.mentions.roles.keys()],
       mentionEveryone: message.mentions.everyone,
-      attachments: [...message.attachments.values()].map(a => ({
+      attachments: filesOf(message).map(a => ({
         id: a.id,
         name: (a.name ?? a.id).replace(/[\[\]\r\n;]/g, '_'),
         type: a.contentType ?? 'unknown',
@@ -501,7 +515,7 @@ export class DiscordTransport implements Transport {
   async download(channelId: string, messageId: string, dir: string): Promise<string[]> {
     const channel = await this.textChannel(channelId)
     const message = await channel.messages.fetch(messageId)
-    return saveAll([...message.attachments.values()].map(a => ({ id: a.id, name: a.name ?? a.id, url: a.url, size: a.size })), dir)
+    return saveAll(filesOf(message).map(a => ({ id: a.id, name: a.name ?? a.id, url: a.url })), dir)
   }
 
   // ---------------------------------------------------------------- permission prompts
