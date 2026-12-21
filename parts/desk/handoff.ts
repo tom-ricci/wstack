@@ -110,6 +110,11 @@ export class Handoff {
     return this.actions.now?.() ?? Date.now()
   }
 
+  /** A handoff is asked for, or under way: the turn ending now may be the one that writes it. */
+  get pending(): boolean {
+    return this.phase !== 'running'
+  }
+
   /** The file a request's note goes to. */
   file(id: string): string {
     return join(this.dir, `${id}.md`)
