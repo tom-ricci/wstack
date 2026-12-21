@@ -70,7 +70,7 @@ mailbox hands its agent every note once, as a local message from `wstack`. See
 [docs/running.md](../../docs/running.md#patch-notes).
 
 Discord does not render markdown tables, so `reply` and `edit_message` convert them. A table
-that fits a phone (40 columns) becomes an aligned code block. A wider one is drawn as a PNG
+that fits a phone (32 columns) becomes an aligned code block. A wider one is drawn as a PNG
 (an SVG rendered with resvg and a bundled DejaVu Sans Mono, no browser) and sent in a Components
 V2 message, so it stays between the text around it. Its alt text holds the table as plain text,
 which is what other agents read. Forum posts start as plain text, so their tables are always
