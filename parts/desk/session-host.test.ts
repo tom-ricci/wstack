@@ -125,6 +125,18 @@ describe('the headless session host', () => {
     expect(await denied).toMatchObject({ behavior: 'deny' })
   })
 
+  test("the card says why the session asks, when it says", async () => {
+    const host = new SessionHost(new Store(':memory:'), () => {})
+    const cards: string[] = []
+    host.asker = async request => {
+      cards.push(request.description)
+      host.permissionAnswer(request.requestId, false)
+    }
+    await host.canUseTool('Bash', { command: 'git push --force' }, undefined, 'the classifier could not decide')
+    await host.canUseTool('Bash', { command: 'ls' })
+    expect(cards).toEqual(['Run: git push --force (the classifier could not decide)', 'Run: ls'])
+  })
+
   test('the Stop gate holds a turn while a delivered message from a person is open', () => {
     const store = new Store(':memory:')
     const host = new SessionHost(store, () => {})

@@ -195,11 +195,13 @@ it.
   background agents and the tool call running. An edit that comes while the agent is on the
   message says it may already have answered the first version. Only a handoff or a shutdown
   stops a turn (`wstack stop` stops an agent by hand).
-- **Permissions.** The session runs with permissions bypassed, since its pod is its sandbox. The desk
-  still takes permission prompts, so the session has every tool an interactive one has: a plan
-  to approve goes to the admins as a card, and AskUserQuestion is turned back to be asked on
-  Discord. With `WSTACK_PERMISSIONS=ask` in an agent's `env`, every tool use asks the admins
-  first.
+- **Permissions** (`permissions`, the office's or an agent's own). `bypass`: nothing asks, since
+  the pod is the agent's sandbox. `auto`: the harness's own reviewer decides each action, Claude
+  Code's auto mode (a classifier) or Codex's auto-review of each step out of its sandbox, and
+  what it can't decide asks the admins as a card. `ask`: every action asks the admins first. In
+  every mode a ChatGPT app's tool that writes (Codex) asks the admins, and the desk takes
+  permission prompts, so the session has every tool an interactive one has: a plan to approve
+  goes to the admins as a card, and AskUserQuestion is turned back to be asked on Discord.
 - **Remote Control** (`agents[].remoteControl`): the desk turns on the session's own Remote
   Control bridge, so the agent's session can be watched and used from claude.ai/code and the
   apps, under its name. It needs a full login ([setup.md](setup.md#the-claude-login)).

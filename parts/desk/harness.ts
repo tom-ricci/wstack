@@ -31,6 +31,13 @@ export type Tools = {
   call(name: string, args: Record<string, unknown> | undefined): Promise<unknown>
 }
 
+export type Permissions = 'bypass' | 'auto' | 'ask'
+
+/** The permission mode WSTACK_PERMISSIONS names: bypass unless it says auto or ask. */
+export function permissionsOf(value: string | undefined): Permissions {
+  return value === 'auto' || value === 'ask' ? value : 'bypass'
+}
+
 /** What the desk gives a harness to start a session with. */
 export type StartOptions = {
   cwd: string
@@ -39,12 +46,17 @@ export type StartOptions = {
   tools: Tools
   /** Continue the conversation the folder has (true), or start a new one. */
   resume: boolean
-  /** Every tool asks first (WSTACK_PERMISSIONS=ask); otherwise nothing asks. */
-  ask: boolean
+  /**
+   * What checks the agent's actions (WSTACK_PERMISSIONS): `bypass`, nothing does; `auto`, the
+   * harness's own reviewer (Claude Code's classifier, Codex's auto-review), which hands what it
+   * can't decide to the admins; `ask`, every action asks the admins. In every mode a ChatGPT app's
+   * write (Codex) asks the admins.
+   */
+  permissions: Permissions
   /** With handoffs, the desk hands off an idle agent, so the harness doesn't compact it while idle. */
   handoffs: boolean
-  /** The session asks before using a tool (or asks a person something). */
-  canUseTool(toolName: string, input: Record<string, unknown>, signal: AbortSignal): Promise<PermissionResult>
+  /** The session asks before using a tool (or asks a person something); why it asks, if it says. */
+  canUseTool(toolName: string, input: Record<string, unknown>, signal: AbortSignal, why?: string): Promise<PermissionResult>
   /** The turn is about to end: block it to remind the agent of something, or let it end. crons: the session's own timers, if it has any. */
   onStop(alreadyBlocked: boolean, crons: unknown): Promise<{ decision?: 'block'; reason?: string }>
   /** The session's context was compacted. */

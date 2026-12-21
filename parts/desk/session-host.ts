@@ -131,9 +131,10 @@ export class SessionHost {
   /**
    * The session asks before using a tool. A question for the person (AskUserQuestion) is turned
    * back to the agent to ask on Discord, where the conversation is; anything else goes to the
-   * admins as a permission card, and waits for their answer.
+   * admins as a permission card, and waits for their answer. why, when the harness says, is why it
+   * asks (auto mode couldn't decide, say), for the card.
    */
-  async canUseTool(toolName: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<PermissionResult> {
+  async canUseTool(toolName: string, input: Record<string, unknown>, signal?: AbortSignal, why?: string): Promise<PermissionResult> {
     if (toolName === 'AskUserQuestion') {
       return {
         behavior: 'deny',
@@ -147,7 +148,8 @@ export class SessionHost {
       this.answers.set(requestId, resolve)
       signal?.addEventListener('abort', () => resolve(false))
     })
-    await this.asker({ requestId, toolName, description: describe(toolName, input), inputPreview: JSON.stringify(input).slice(0, 400) })
+    const description = why ? `${describe(toolName, input)} (${why.slice(0, 300)})` : describe(toolName, input)
+    await this.asker({ requestId, toolName, description, inputPreview: JSON.stringify(input).slice(0, 400) })
     const allow = await answer
     this.answers.delete(requestId)
     return allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The admin denied this.' }

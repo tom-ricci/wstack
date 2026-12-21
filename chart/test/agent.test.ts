@@ -144,6 +144,13 @@ describe.skipIf(!helm)('the agents', () => {
     expect(env(own, 'bo').WSTACK_FAST).toBeUndefined()
   })
 
+  test('permissions: the office\'s, the agent\'s own over it', () => {
+    expect(env(render(office), 'ada').WSTACK_PERMISSIONS).toBe('bypass')
+    const docs = render({ ...office, permissions: 'auto', agents: [office.agents[0], { ...office.agents[1], permissions: 'ask' }] })
+    expect(env(docs, 'ada').WSTACK_PERMISSIONS).toBe('auto')
+    expect(env(docs, 'bo').WSTACK_PERMISSIONS).toBe('ask')
+  })
+
   test('model and effort: the office default, each key the agent\'s own when it has one', () => {
     const docs = render({
       ...office,

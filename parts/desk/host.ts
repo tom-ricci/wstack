@@ -24,7 +24,7 @@ import { join } from 'path'
 import { configProblems, loadConfig } from '@wstack/common/config.ts'
 import { claude } from './claude.ts'
 import { codex } from './codex/codex.ts'
-import type { Harness, HarnessSession } from './harness.ts'
+import { type Harness, type HarnessSession, permissionsOf } from './harness.ts'
 import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
@@ -208,9 +208,9 @@ session = harness.start({
   // there has never been one: continuing nothing is an error). An agent moving over from an
   // interactive session continues that one
   resume: resume || (!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd()))),
-  ask: process.env.WSTACK_PERMISSIONS === 'ask',
+  permissions: permissionsOf(process.env.WSTACK_PERMISSIONS),
   handoffs: handoff !== null,
-  canUseTool: (toolName, input, signal) => host.canUseTool(toolName, input, signal),
+  canUseTool: (toolName, input, signal, why) => host.canUseTool(toolName, input, signal, why),
   onStop: (alreadyBlocked, crons) => {
     host.rememberCrons(crons)
     return side.stopGate(alreadyBlocked).catch(e => {
