@@ -163,6 +163,16 @@ the LAN, not the cluster's pods and Services, not the API server. 100.64/10 stay
 meshes like Tailscale. The rules are NetworkPolicies picking pods by labels the settings give them
 (`wstack/coworkers`, `wstack/lan`); they need a network policy controller (k3s has one built in).
 
+**Blind research runs** (`blind: { enabled: false }`, an agent's own `blind` wins). An agent with
+them gets `blind_research`, `blind_status` and `blind_stop`: each run is a fresh agent of its kind,
+a Job of its own (`wstack/role: blind`) with an empty home and nothing in its environment but where
+its caller's gateway is and its token. It reaches the internet, the LAN and meshes, DNS, and of the
+cluster only its caller's gateway port (`blind.port`, 8791): `blind.clusterCidrs` (k3s's pod and
+Service ranges by default) are refused, so no agent, no post office. The gateway, in the caller's
+desk, puts the caller's own login in place of the run's token for the model's API and passes
+nothing else but `web_read`; reports land in the caller's `~/blind/<batch>/`. The manager may
+create Jobs and delete them by label, and nothing more.
+
 **The egress proxy.** The router holds the Claude login, so its only way out is `egress-proxy`, a
 tinyproxy (the `wstack-proxy` image) that lets through CONNECT to the hosts in `egressProxy.allow`
 (api.anthropic.com) on 443 and nothing else; plain http is refused, to those hosts too. The router

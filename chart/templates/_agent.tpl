@@ -40,6 +40,17 @@ mode over the office's.
 - name: CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX
   value: {{ $remote | quote }}
 {{- end }}
+{{- if (include "wstack.host" (dict "root" .root "agent" $agent) | fromJson).blind }}
+# blind research runs (parts/desk/blind.ts): the tools, and the runs' gateway on the pod's address
+- name: WSTACK_BLIND
+  value: "1"
+- name: WSTACK_BLIND_PORT
+  value: {{ ($values.blind | default dict).port | default 8791 | quote }}
+- name: WSTACK_POD_IP
+  valueFrom:
+    fieldRef:
+      fieldPath: status.podIP
+{{- end }}
 {{- $harness := include "wstack.harnessOf" (dict "root" .root "agent" $agent) }}
 - name: WSTACK_HARNESS
   value: {{ $harness | quote }}

@@ -18,6 +18,7 @@ agent's own when it has it, the office's when not (key by key: an agent's false 
 {{- $an := $a.network | default dict -}}
 {{- range $k := list "coworkers" "lan" }}{{ $_ := set $out $k (ternary (index $an $k) (index $on $k) (hasKey $an $k) | default false) }}{{ end -}}
 {{- $_ := set $out "docker" (ternary $a.docker $v.docker (hasKey $a "docker") | default false) -}}
+{{- $_ := set $out "blind" (ternary $a.blind ($v.blind | default dict).enabled (hasKey $a "blind") | default false) -}}
 {{- $or := $v.resources | default dict -}}
 {{- $ar := $a.resources | default dict -}}
 {{- range $k := list "cpu" "memory" }}{{ with ternary (index $ar $k) (index $or $k) (hasKey $ar $k) }}{{ $_ := set $out $k (toString .) }}{{ end }}{{ end -}}
@@ -37,6 +38,7 @@ agent's own when it has it, the office's when not (key by key: an agent's false 
 {{- $h := include "wstack.host" . | fromJson -}}
 wstack/coworkers: {{ $h.coworkers | quote }}
 wstack/lan: {{ $h.lan | quote }}
+wstack/blind: {{ $h.blind | quote }}
 {{- end }}
 
 {{/* The agent pod's own fields: its priority, its user namespace (with docker), its runtime (with a GPU). */}}

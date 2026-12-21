@@ -43,6 +43,24 @@
   "concurrency" ($web.concurrency | default 2)
   "blockedHosts" ($web.blockedHosts | default list)) -}}
 {{- end -}}
+{{- $blindAgents := list -}}
+{{- $blindImages := dict -}}
+{{- range .Values.agents -}}
+{{- if (include "wstack.host" (dict "root" $ "agent" .) | fromJson).blind -}}
+{{- $blindAgents = append $blindAgents .id -}}
+{{- $_ := set $blindImages .id (include "wstack.image" (dict "root" $ "part" "agent" "image" (.image | default $.Values.image))) -}}
+{{- end -}}
+{{- end -}}
+{{- if $blindAgents -}}
+{{- $_ := set $config.postOffice "blind" (dict
+  "agents" $blindAgents
+  "namespace" $ns
+  "image" (include "wstack.image" (dict "root" $ "part" "agent" "image" .Values.image))
+  "images" $blindImages
+  "imagePullPolicy" (include "wstack.pullPolicy" $)
+  "resources" ((.Values.blind | default dict).resources | default dict)
+  "labels" (dict "app.kubernetes.io/part-of" "wstack")) -}}
+{{- end -}}
 {{- $bot := (.Values.bot | default dict).enabled -}}
 {{- with .Values.serverLayout }}{{ if .enabled -}}
 {{- if not $bot }}{{ fail "serverLayout needs the office bot (bot.enabled)" }}{{ end -}}
@@ -109,6 +127,12 @@ rules:
       {{- else }} []
       {{- end }}
     verbs: [get, patch]
+  {{- if $blindAgents }}
+  # blind research runs: the manager starts each as a Job, and deletes them (by label) to stop them
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, deletecollection]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -216,6 +216,20 @@ webRead:
   concurrency: 2
   # hosts refused besides private addresses, as suffixes (a name refuses its subdomains too)
   blockedHosts: []
+# blind research runs (parts/blind): an agent starts runs that know nothing but their prompt, each
+# a fresh agent of its kind in a pod of its own, on the agent's own login. A run reaches the
+# internet, the LAN and meshes, and of the office only its caller's gateway: none of the cluster's
+# addresses (the agents' and the post office's), no /shared, no files, no login. Reports land in
+# the caller's ~/blind. No limits: agents manage their runs (blind_status, blind_stop). An
+# agent's own blind (true or false) wins
+blind:
+  enabled: false
+  # the gateway's port on each agent's pod
+  port: 8791
+  # the cluster's pod and Service ranges (k3s's by default), which runs can't reach
+  clusterCidrs: [10.42.0.0/16, 10.43.0.0/16]
+  # a run pod's resources, as an agent's: none by default
+  resources: {}
 # settings every agent gets as environment variables (an agent's own env wins)
 env: {}
 # every agent's managed CLAUDE.md (/etc/claude-code/CLAUDE.md) starts with an introduction made

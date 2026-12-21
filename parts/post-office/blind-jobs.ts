@@ -19,8 +19,9 @@ export type BlindJobs = {
 
 export type BlindJobsConfig = {
   namespace: string
-  /** The agents' image (with wstack-blind-run in it). */
+  /** The agents' image (with wstack-blind-run in it), and an agent's own where it has one: a run gets its caller's. */
   image: string
+  images?: Record<string, string>
   imagePullPolicy?: string
   imagePullSecrets?: { name: string }[]
   /** Like an agent's: none by default, so a run competes for the machine as agents do. */
@@ -54,7 +55,7 @@ export function blindJob(config: BlindJobsConfig, agent: string, run: { id: stri
           containers: [
             {
               name: 'run',
-              image: config.image,
+              image: config.images?.[agent] ?? config.image,
               ...(config.imagePullPolicy ? { imagePullPolicy: config.imagePullPolicy } : {}),
               command: ['wstack-blind-run'],
               workingDir: '/home/claude',
