@@ -22,7 +22,11 @@
       build = pkgs: rec {
         wstack = pkgs.callPackage ./nix/wstack.nix { };
         codex = pkgs.callPackage ./nix/codex.nix { };
-        images = pkgs.callPackage ./nix/images.nix { inherit wstack codex; };
+        # Claude Code from nixpkgs' own package, at the release in nix/claude-code.json (its
+        # manifest.zst.json: https://downloads.claude.ai/claude-code-releases/<version>/manifest.zst.json).
+        # nixpkgs lags behind the releases a new model needs; to bump, fetch the new manifest
+        claude-code = pkgs.claude-code.override { manifest = pkgs.lib.importJSON ./nix/claude-code.json; };
+        images = pkgs.callPackage ./nix/images.nix { inherit wstack codex claude-code; };
       };
     in
     {
@@ -32,7 +36,7 @@
           b = build pkgs;
         in
         {
-          inherit (b) wstack codex;
+          inherit (b) wstack codex claude-code;
           # each is a script that streams the image as a tarball: `$(nix build --print-out-paths
           # .#agent-image) | docker load`, or straight to a registry with skopeo
           agent-image = b.images.agent;
