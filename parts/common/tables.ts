@@ -17,8 +17,8 @@ export type Segment = { text: string } | { table: Table; source: string }
 /** One message to send: plain text, or text and images in order when parts is set. */
 export type Outgoing = { text: string; parts?: Part[] }
 
-/** Wider than this, a code block wraps on a phone. */
-export const CODE_WIDTH = 40
+/** Wider than this, a table is an image: a code block wraps on a phone well before 40 columns. */
+export const CODE_WIDTH = 32
 /** A cell wider than this wraps onto more lines in an image. */
 const CELL_WIDTH = 30
 /** Discord's limits for alt text and for images in one message. */

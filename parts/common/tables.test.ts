@@ -43,6 +43,12 @@ describe('code blocks', () => {
     expect(codeTable(table)).toBe('```\nAgent  | Tests | Pass\n-------+-------+-----\nB      |    12 | yes\nVerity |     8 |  no\n```')
   })
 
+  test('a table up to 32 columns wide is a code block, and a wider one is not', () => {
+    const at = (n: number): Table => ({ header: ['x'.repeat(n)], align: ['left'], rows: [['y']] })
+    expect(codeTable(at(32))).not.toBeNull()
+    expect(codeTable(at(33))).toBeNull()
+  })
+
   test('a table wider than a phone is not a code block', () => {
     const table = (split(WIDE)[1] as { table: Table }).table
     expect(codeTable(table)).toBeNull()
