@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -97,30 +97,68 @@ describe.skipIf(!gitBin || !bash)('the guarded git', () => {
     for (const args of [
       ['push', '--no-verify', 'origin', ':main'],
       ['push', '--no-veri', 'origin', ':main'],
-      ['-c', 'core.hooksPath=/dev/null', 'push', 'origin', ':main'],
-      ['-c', 'core.hookspath=/dev/null', 'status'],
-      ['--config-env=core.hooksPath=HOME', 'push', 'origin', ':main'],
     ]) {
       const r = run(args)
       expect(r.ok).toBe(false)
       expect(r.err).toContain('is turned off here')
     }
-    const fromEnv = run(['push', 'origin', ':main'], { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '/dev/null' })
-    expect(fromEnv.err).toContain('is turned off here')
-    const fromParameters = run(['push', 'origin', ':main'], { GIT_CONFIG_PARAMETERS: "'core.hooksPath'='/dev/null'" })
-    expect(fromParameters.err).toContain('is turned off here')
+    // the settings that would turn it off or point it elsewhere lose to the wrapper's own
+    const refused = (args: string[], extra: Record<string, string> = {}) => {
+      const r = run([...args, 'push', 'origin', ':main'], extra)
+      expect(r.ok).toBe(false)
+      expect(r.err).toContain('it would delete main')
+    }
+    refused(['-c', 'core.hooksPath=/dev/null'])
+    refused(['-c', 'hook.wstack-guard.enabled=false'])
+    refused(['-c', 'hook.pre-push.enabled=false'])
+    refused(['-c', 'hook.wstack-guard.event='])
+    refused(['-c', 'hook.wstack-guard.command=true'])
+    refused(['--config-env=hook.wstack-guard.enabled=OFF'], { OFF: 'false' })
+    refused(['--config-env', 'hook.wstack-guard.command=OFF'], { OFF: 'true' })
+    refused(['-C', join(dir, 'work'), '-c', 'hook.wstack-guard.enabled=false'])
+    refused([], { GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'hook.wstack-guard.enabled', GIT_CONFIG_VALUE_0: 'false', GIT_CONFIG_KEY_1: 'hook.pre-push.enabled', GIT_CONFIG_VALUE_1: 'false' })
+    refused([], { GIT_CONFIG_PARAMETERS: "'hook.wstack-guard.event'='' 'hook.wstack-guard.enabled'='false'" })
+    // and so do the repo's own
+    for (const [key, value] of <[string, string][]>[['hook.wstack-guard.enabled', 'false'], ['hook.pre-push.enabled', 'false'], ['hook.wstack-guard.command', 'true'], ['core.hooksPath', '/dev/null']]) {
+      expect(run(['config', key, value]).ok).toBe(true)
+    }
+    refused([])
+    expect(run(['config', '--remove-section', 'hook.wstack-guard']).ok).toBe(true)
+    expect(run(['config', '--remove-section', 'hook.pre-push']).ok).toBe(true)
+    expect(run(['config', '--unset', 'core.hooksPath']).ok).toBe(true)
     // --no-verify on a commit skips only the repo's own commit hooks: allowed
     commit('four')
     expect(run(['commit', '-q', '--allow-empty', '--no-verify', '-m', 'five']).ok).toBe(true)
   })
 
-  test("the repo's own pre-push hook still runs after the guard", () => {
+  test("the repo's own hooks run as git runs them, after the guard", () => {
+    // its hooks folder, .git/hooks
     const own = join(dir, 'work', '.git', 'hooks', 'pre-push')
     writeFileSync(own, '#!/bin/sh\necho "own hook ran" >&2\nexit 1\n')
     chmodSync(own, 0o755)
     const r = run(['push', '-q', 'origin', 'main'])
     expect(r.ok).toBe(false)
     expect(r.err).toContain('own hook ran')
+    // the guard runs first, and its refusal stands
+    const deleted = run(['push', '-q', 'origin', ':main'])
+    expect(deleted.err).toContain('it would delete main')
+    rmSync(own)
+    // a hooks folder of its own (husky's .husky), with a pre-commit hook
+    mkdirSync(join(dir, 'work', '.husky'))
+    writeFileSync(join(dir, 'work', '.husky', 'pre-commit'), '#!/bin/sh\necho "husky ran" >&2\n')
+    chmodSync(join(dir, 'work', '.husky', 'pre-commit'), 0o755)
+    expect(run(['config', 'core.hooksPath', '.husky']).ok).toBe(true)
+    expect(run(['commit', '--allow-empty', '-m', 'six']).err).toContain('husky ran')
+    // a tool that quiets the hooks folder for its own call
+    expect(run(['-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-m', 'seven']).err).not.toContain('husky ran')
+    expect(run(['config', '--unset', 'core.hooksPath']).ok).toBe(true)
+  })
+
+  test("git's own options and commands before the command still work", () => {
+    expect(run(['--version']).ok).toBe(true)
+    expect(run(['-C', join(dir, 'work'), '--no-pager', 'log', '-1', '--format=%s']).ok).toBe(true)
+    const abbrev = Bun.spawnSync([git, '-c', 'core.abbrev=12', 'log', '-1', '--format=%h'], { cwd: join(dir, 'work'), env: env() })
+    expect(abbrev.stdout.toString().trim()).toHaveLength(12)
   })
 
   test("a commit keeps the agent's message, without Claude Code's or Codex's attribution, even with --no-verify", () => {

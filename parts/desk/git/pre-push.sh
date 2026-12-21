@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# The agents' pre-push hook (git.sh runs every git command with it). It refuses any push that
-# rewrites or deletes the remote's default branch, or main/master/trunk: that is, a force push or a
-# deletion there. Ordinary pushes, and force pushes to other branches, go through. After its check
-# it runs the repo's own pre-push hook, if it has one, so repos keep theirs.
+# The agents' pre-push hook (git.sh gives every git command it, as a hook from git's config). It
+# refuses any push that rewrites or deletes the remote's default branch, or main/master/trunk: that
+# is, a force push or a deletion there. Ordinary pushes, and force pushes to other branches, go
+# through. git runs the repo's own pre-push hook after it, as usual.
 #
 # git runs it as: pre-push <remote name> <remote url>, with one line per ref on stdin:
 #   <local ref> <local sha> <remote ref> <remote sha>
 set -euo pipefail
 
 remote=$1
-url=$2
 zero=0000000000000000000000000000000000000000
 
 # the remote's default branch, as its HEAD names it. if the remote can't be asked, only
@@ -25,7 +24,7 @@ protected() {
 }
 
 refs=$(cat)
-while read -r local_ref local_sha remote_ref remote_sha; do
+while read -r _ local_sha remote_ref remote_sha; do
   [ -n "${remote_ref:-}" ] || continue
   protected "$remote_ref" || continue
   branch=${remote_ref#refs/heads/}
@@ -40,8 +39,3 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   fi
 done <<<"$refs"
 
-# then the repo's own hook
-own="$(git rev-parse --git-common-dir)/hooks/pre-push"
-if [ -x "$own" ]; then
-  exec "$own" "$remote" "$url" <<<"$refs"
-fi
