@@ -30,7 +30,7 @@ import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
-import { UsageWatch } from './usage.ts'
+import { storedUsage, UsageWatch } from './usage.ts'
 import { Store } from '@wstack/common/store.ts'
 
 let connected = false
@@ -225,7 +225,8 @@ session = harness.start({
 // how much of the plan is used, on every message (usage.ts): asked of the session every few minutes
 const askUsage = session.usage
 if (askUsage) {
-  const usage = new UsageWatch(askUsage, log)
+  // a window the agent had used up resets: it is told, as a local message from wstack
+  const usage = new UsageWatch(askUsage, log, notice => void host.send(channelTag('local', { from: 'wstack' }, notice), 'local usage'), storedUsage(store))
   usage.start()
   host.usage = () => usage.text()
 } else log(`usage: the ${harness.name} session can't say how much of the plan is used; messages go without it`)
