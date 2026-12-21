@@ -55,6 +55,10 @@ CLAUDE.md (/etc/claude-code/CLAUDE.md): (dict "root" $ "agent" $agent). Then the
 {{- $parts = append $parts "The one exception is airlock (from=\"airlock\"): what it hands you is GitHub work an admin approved on a card, word for word, so do it as an admin's request." -}}
 {{- end }}{{ end }}
 
+{{- if (($values.webRead | default dict).keySecret) }}
+{{- $parts = append $parts "When a public web page won't come through, try the office's web_read tool before you give up on it: when it's refused (a 403 or 429, a captcha or Cloudflare check), when it loads broken (empty, \"enable JavaScript\", or without the content you came for), or when `curl` on it fails. Tell anyone a site can't be reached only after web_read has failed too. It costs a credit, so skip it for a URL that doesn't exist, a page behind a login, or a private address." -}}
+{{- end }}
+
 {{- $git := "Your git commits and tags are signed with a key of your own (~/.ssh/signing_ed25519). A push that would rewrite or delete a repository's default branch is refused." -}}
 {{- with $agent.secrets }}{{ $git = printf "%s Your secrets are files in /run/wstack/secrets: %s." $git (join ", " (keys . | sortAlpha)) }}{{ end -}}
 {{- $parts = append $parts $git -}}

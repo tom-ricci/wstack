@@ -13,6 +13,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 import { readdirSync } from 'fs'
 import { join } from 'path'
 import { claudeEvents } from './claude-events.ts'
+import { curlLooksBlocked, fetchLooksBroken, WEB_READ_HINT } from './web-hint.ts'
 import type { Harness, HarnessSession, SessionEvent, StartOptions } from './harness.ts'
 import { sdkUsage } from './usage.ts'
 
@@ -25,10 +26,6 @@ function hasConversation(cwd: string): boolean {
     return false
   }
 }
-
-/** Told after a WebFetch fails, when the office has web_read. */
-export const WEB_READ_HINT =
-  "If that page is public and WebFetch was blocked (a 403 or 429, a captcha or Cloudflare page) or got nothing useful, the office's web_read tool (mcp__discord__web_read) can read it through context.dev. It costs a credit, so don't use it for a URL that simply doesn't exist."
 
 /** The SDK's options for each permission mode (see StartOptions.permissions). */
 const MODES = {
@@ -44,6 +41,9 @@ function start(o: StartOptions): HarnessSession {
   tools.server.setRequestHandler(CallToolRequestSchema, async request =>
     o.tools.call(request.params.name, request.params.arguments as Record<string, unknown> | undefined) as never,
   )
+
+  const hasWebRead = () => o.tools.list().some(t => (t as { name?: string }).name === 'web_read')
+  const hint = (hookEventName: 'PostToolUse' | 'PostToolUseFailure') => ({ hookSpecificOutput: { hookEventName, additionalContext: WEB_READ_HINT } })
 
   const session = query({
     prompt: o.input as AsyncIterable<never>,
@@ -82,15 +82,22 @@ function start(o: StartOptions): HarnessSession {
       hooks: {
         // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
         ...(o.handoffs ? { PostCompact: [{ hooks: [async () => (o.onCompacted(), {})] }] } : {}),
-        // a page Claude Code's own WebFetch couldn't get: point at web_read, when the office has it
+        // a page that didn't come through (WebFetch refused or broken, a curl blocked): point at
+        // web_read, when the office has it (web-hint.ts)
         PostToolUseFailure: [
           {
             matcher: 'WebFetch',
+            hooks: [async input => ((input as { is_interrupt?: boolean }).is_interrupt || !hasWebRead() ? {} : hint('PostToolUseFailure'))],
+          },
+        ],
+        PostToolUse: [
+          {
+            matcher: 'WebFetch|Bash',
             hooks: [
               async input => {
-                const i = input as { is_interrupt?: boolean }
-                if (i.is_interrupt || !o.tools.list().some(t => (t as { name?: string }).name === 'web_read')) return {}
-                return { hookSpecificOutput: { hookEventName: 'PostToolUseFailure' as const, additionalContext: WEB_READ_HINT } }
+                const i = input as { tool_name?: string; tool_input?: { command?: unknown }; tool_response?: unknown }
+                const broken = i.tool_name === 'WebFetch' ? fetchLooksBroken(i.tool_response) : curlLooksBlocked(i.tool_input?.command, i.tool_response)
+                return broken && hasWebRead() ? hint('PostToolUse') : {}
               },
             ],
           },
