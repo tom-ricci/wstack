@@ -3,6 +3,7 @@
   "type": "object",
   "required": ["admins", "agents"],
   "definitions": {
+    "resolution": { "type": "string", "pattern": "^[0-9]{2,4}[02468]x[0-9]{2,4}[02468]$", "description": "the desktop's size, width x height, both even" },
     "subagents": {
       "type": "object",
       "additionalProperties": false,
@@ -408,6 +409,20 @@
     },
     "docker": { "type": "boolean", "description": "a docker daemon beside every agent, root only in a user namespace of its pod's own (an agent's own docker wins)" },
     "dockerImage": { "type": "string", "minLength": 1, "description": "the docker daemon's image (a docker:dind)" },
+    "desktop": {
+      "type": "object",
+      "description": "a desktop beside every agent, with a browser its logins last in (an agent's own desktop wins key by key)",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "description": "give every agent a desktop" },
+        "image": { "type": "string", "description": "the desktop's image, whole (empty: wstack-desktop from images)" },
+        "resolution": { "$ref": "#/definitions/resolution" },
+        "resources": { "$ref": "#/definitions/resources" },
+        "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "screen-relay's port, on the pod's localhost" },
+        "browserPort": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "the port of Chromium's DevTools, on the pod's localhost" },
+        "publicUrl": { "type": "string", "pattern": "^$|^https://[^/]*\\{id\\}[^/]*$", "description": "where an admin opens a desktop: an https origin with {id} for the agent's id, which you point at the Service desktop-<id> (empty: nowhere)" }
+      }
+    },
     "network": { "$ref": "#/definitions/network", "description": "who the agents can reach (an agent's own network wins key by key)" },
     "egressProxy": {
       "type": "object",
@@ -491,6 +506,21 @@
           "volumeMounts": { "type": "array", "description": "where its container mounts them" },
           "devices": { "$ref": "#/definitions/devices" },
           "docker": { "type": "boolean", "description": "a docker daemon of the agent's own, in place of the office's docker" },
+          "desktop": {
+            "description": "a desktop of the agent's own: true or false, or key by key over the office's desktop",
+            "anyOf": [
+              { "type": "boolean" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": { "type": "boolean", "description": "give this agent a desktop" },
+                  "resolution": { "$ref": "#/definitions/resolution" },
+                  "resources": { "$ref": "#/definitions/resources" }
+                }
+              }
+            ]
+          },
           "blind": { "type": "boolean", "description": "this agent may start blind research runs, over the office's blind.enabled" },
           "network": { "$ref": "#/definitions/network" },
           "resources": { "$ref": "#/definitions/resources" },

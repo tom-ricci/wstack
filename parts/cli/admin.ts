@@ -2,9 +2,9 @@
  * The admin verbs of the wstack CLI. Whoever holds a kubeconfig for the office's namespace is its
  * admin, so these go through kubectl and nothing else:
  *
- * - what the manager does (status, restart, fresh, stop, start, say, login, pair, signing-keys) is asked
- *   of its admin socket, by running admin-call.ts in the manager's container (kubectl exec): no
- *   port is opened for it and no secret is needed
+ * - what the manager does (status, restart, fresh, stop, start, say, login, pair, desktop, signing-keys)
+ *   is asked of its admin socket, by running admin-call.ts in the manager's container (kubectl exec):
+ *   no port is opened for it and no secret is needed
  * - an agent's log is its pod's (kubectl logs)
  * - a restore is the backup program's: `wstack-backup restore <id> --from <date>` in the backup
  *   Deployment's container (see README.md)
@@ -239,6 +239,15 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
       const r = await office<{ action: string; name?: string } & Pairing>(a, 'POST', '/remote-control/pair', { agent: id })
       if (!r.code) throw new Failure(`${id}: ${r.action}`)
       show(r, pairingText(id, r.name ?? id, r))
+      return 0
+    }
+
+    case 'desktop': {
+      const id = agentId(words, 'wstack desktop <id>')
+      const r = await office<{ action: string; name?: string; url?: string; expiresAt?: number }>(a, 'POST', '/desktop', { agent: id })
+      if (!r.url) throw new Failure(`${id}: ${r.action}`)
+      const until = r.expiresAt ? ` until ${new Date(r.expiresAt).toLocaleTimeString()}` : ''
+      show(r, `This opens ${r.name ?? id}'s desktop once, for whoever has it, with its mouse and keyboard${until}:\n\n  ${r.url}`)
       return 0
     }
 

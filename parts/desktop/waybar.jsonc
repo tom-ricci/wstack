@@ -1,0 +1,7 @@
+{
+  "layer": "bottom",
+  "height": 26,
+  "modules-left": ["sway/workspaces", "sway/window"],
+  "modules-right": ["tray", "clock"],
+  "clock": { "format": "{:%a %d %b  %H:%M}" }
+}

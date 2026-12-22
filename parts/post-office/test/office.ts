@@ -16,6 +16,8 @@ export function drawn(card: Card): string {
 
 export class FakeOfficeChat implements OfficeChat {
   readonly typing_: string[] = []
+  /** The pictures cards came with. */
+  readonly pictures: Uint8Array[] = []
 
   constructor(
     readonly server: FakeServer,
@@ -31,7 +33,8 @@ export class FakeOfficeChat implements OfficeChat {
     return id
   }
 
-  async postCard(to: Where, card: Card): Promise<CardRef> {
+  async postCard(to: Where, card: Card, picture?: Uint8Array): Promise<CardRef> {
+    if (picture) this.pictures.push(new Uint8Array(picture))
     const channel = 'user' in to ? this.dmChannel(to.user) : to.channel
     return { channel, message: this.server.post(this.botId, channel, drawn(card)).id }
   }

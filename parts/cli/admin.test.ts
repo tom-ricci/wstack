@@ -121,6 +121,18 @@ describe('the wstack CLI, for admins', () => {
     expect((await run(['login', 'bo'], kube)).code).toBe(1)
   })
 
+  test("desktop: a link that opens it, or why there's none", async () => {
+    const url = 'https://desktop-ada.example.com/#token=ff&scope=control'
+    const { kube, calls } = fakeKube({ '/desktop': { action: 'desktop link', name: 'Ada', url, expiresAt: 1_800_000_600_000 } })
+    const { code, out } = await run(['desktop', 'ada'], kube)
+    expect(code).toBe(0)
+    expect(out).toContain("opens Ada's desktop once")
+    expect(out).toContain(url)
+    expect(calls).toEqual([`${EXEC} POST /desktop {"agent":"ada"}`])
+    const none = await run(['desktop', 'zed'], fakeKube({ '/desktop': { action: 'unknown agent' } }).kube)
+    expect(none.code).toBe(1)
+  })
+
   test("pair: a code for the ChatGPT app, or why there's none", async () => {
     const { kube, calls } = fakeKube({ '/remote-control/pair': { action: 'pairing code', name: 'Hal', code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-hal-0' } })
     const { code, out } = await run(['pair', 'hal'], kube)

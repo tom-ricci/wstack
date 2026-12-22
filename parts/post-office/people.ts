@@ -10,6 +10,8 @@
  * - A conversation: what admins DM the office bot goes to the programs set up to take it (the
  *   manager config's `dms` on a program), each in its own stream of events, and a program answers
  *   in the DM.
+ * - The office's own cards (askAdmins): what an agent asks about its desktop (desktops.ts). They go
+ *   to every admin, may carry a picture, and their answers go to `onAnswer` and not to a program.
  *
  * - A post: a program with a channel of its own (the manager config's `channel` on a program) posts
  *   its messages there, for the router to give to whichever agent fits. The mailboxes take what the
@@ -26,12 +28,15 @@ import { Database } from 'bun:sqlite'
 import { randomBytes } from 'crypto'
 
 export type ButtonStyle = 'primary' | 'secondary' | 'success' | 'danger'
-/** A button that answers the card with its id, or one that only opens a link. */
-export type Button = { id: string; label: string; style?: ButtonStyle } | { label: string; url: string }
+/**
+ * A button that answers the card with its id, one that only opens a link, or (on the office's own
+ * cards) one that gives whoever presses it a link to an agent's desktop.
+ */
+export type Button = { id: string; label: string; style?: ButtonStyle } | { label: string; url: string } | { label: string; desktop: string }
 /** The Review button: opens `text` for the admin to edit, and answers with `choice` and the edited text. */
 export type Review = { text: string; choice?: string; label?: string; style?: ButtonStyle; title?: string; field?: string }
 export type Where = { user: string } | { channel: string }
-export type AskSpec = { title: string; body?: string; to?: Where; buttons?: Button[]; review?: Review; key?: string }
+export type AskSpec = { title: string; body?: string; to?: Where | { admins: true }; buttons?: Button[]; review?: Review; key?: string }
 
 export type Answer = { choice: string; label: string; text?: string; by: { id: string; name: string }; at: number }
 export type Status = 'open' | 'answered' | 'withdrawn'
@@ -48,7 +53,8 @@ export type CardRef = { channel: string; message: string }
 
 /** The office bot, as far as programs asking people go (ManagerBot; a fake in tests). */
 export interface OfficeChat {
-  postCard(to: Where, card: Card): Promise<CardRef>
+  /** picture: a PNG shown on the card until it is redrawn (it was answered, or withdrawn). */
+  postCard(to: Where, card: Card, picture?: Uint8Array): Promise<CardRef>
   editCard(ref: CardRef, card: Card): Promise<void>
   /** Sends an admin a DM; long text is split. The ids of the messages sent. */
   dm(user: string, text: string, replyTo?: string): Promise<string[]>
@@ -73,6 +79,8 @@ export type PeopleOptions = {
   log?: (line: string) => void
   /** For a DM's attachments; a fake in tests. */
   fetcher?: typeof fetch
+  /** An answer to one of the office's own cards (askAdmins), by the name it was asked under. */
+  onAnswer?: (program: string, spec: AskSpec, question: Question) => void
   /** The office has no bot set up: nothing can be asked, and programs are told so. */
   noBot?: boolean
 }
@@ -98,7 +106,7 @@ class Refused extends Error {
   }
 }
 
-type Row = { id: string; program: string; key: string | null; spec: string; status: Status; answer: string | null; ref: string | null; created: number; note: string | null }
+type Row = { id: string; program: string; key: string | null; spec: string; status: Status; answer: string | null; ref: string | null; created: number; note: string | null; picture: Uint8Array | null }
 
 const answers = (b: Button): b is { id: string; label: string; style?: ButtonStyle } => 'id' in b
 
@@ -110,7 +118,7 @@ export function checkSpec(spec: AskSpec, admins: string[]): AskSpec {
   if (!Array.isArray(buttons)) throw new Refused('buttons is a list')
   for (const b of buttons) {
     if (typeof b?.label !== 'string' || !b.label.trim() || b.label.length > 80) throw new Refused('each button needs a label of at most 80 characters')
-    if ('url' in b ? !/^https?:\/\//.test(String(b.url)) : !CHOICE.test(String((b as { id?: string }).id))) {
+    if ('url' in b ? !/^https?:\/\//.test(String(b.url)) : 'desktop' in b || !CHOICE.test(String((b as { id?: string }).id))) {
       throw new Refused('a button has an id ([A-Za-z0-9_.-], at most 40) or an http(s) url')
     }
   }
@@ -158,6 +166,8 @@ export class People {
       CREATE TABLE IF NOT EXISTS posts (program TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
         PRIMARY KEY (program, key));
     `)
+    // a card's picture is kept only until the card is posted
+    if (!(this.db.query('PRAGMA table_info(asks)').all() as { name: string }[]).some(c => c.name === 'picture')) this.db.exec('ALTER TABLE asks ADD COLUMN picture BLOB')
     this.db.query('DELETE FROM events WHERE at < ?').run(Date.now() - KEEP_EVENTS_MS)
     this.db.query('DELETE FROM posts WHERE at < ?').run(Date.now() - KEEP_EVENTS_MS)
   }
@@ -213,14 +223,28 @@ export class People {
       if (held) return Response.json(view(held))
     }
     if (!spec.to && !this.options.opsChannel && this.options.admins.length === 0) throw new Refused('nowhere to post: no admins and no ops channel')
+    return Response.json(await this.add(program, spec), { status: 201 })
+  }
+
+  /**
+   * One of the office's own cards, to every admin: asked under a name no program has, and one at a
+   * time under each name (the one still open is withdrawn).
+   */
+  async askAdmins(program: string, spec: AskSpec, picture?: Uint8Array): Promise<Question> {
+    if (this.options.noBot || this.options.admins.length === 0) throw new Error('this office has no bot, or no admins, to ask')
+    for (const row of this.db.query("SELECT * FROM asks WHERE program = ? AND status = 'open'").all(program) as Row[]) await this.withdraw(row, 'asked again')
+    return this.add(program, { ...spec, to: { admins: true } }, picture)
+  }
+
+  private async add(program: string, spec: AskSpec, picture?: Uint8Array): Promise<Question> {
     const id = `ask-${[...randomBytes(10)].map(b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('')}`
     this.db
-      .query("INSERT INTO asks (id, program, key, spec, status, created) VALUES (?, ?, ?, ?, 'open', ?)")
-      .run(id, program, spec.key ?? null, JSON.stringify(spec), Date.now())
+      .query("INSERT INTO asks (id, program, key, spec, status, created, picture) VALUES (?, ?, ?, ?, 'open', ?, ?)")
+      .run(id, program, spec.key ?? null, JSON.stringify(spec), Date.now(), picture ?? null)
     const row = this.row(id, program)
     this.log(`people: ${program} asks ${id}: ${spec.title.slice(0, 80)}`)
     await this.post(row)
-    return Response.json(view(this.row(id, program)), { status: 201 })
+    return view(this.row(id, program))
   }
 
   /** Posts a card that has no message yet; without the bot it waits for attach(). */
@@ -228,9 +252,14 @@ export class People {
     if (!this.chat || this.posting.has(row.id)) return
     this.posting.add(row.id)
     try {
+      const chat = this.chat
       const spec = JSON.parse(row.spec) as AskSpec
-      const ref = await this.chat.postCard(this.where(spec), card(row))
-      this.db.query('UPDATE asks SET ref = ? WHERE id = ?').run(JSON.stringify(ref), row.id)
+      // an admin whose DMs are closed doesn't keep it from the others
+      const posted = await Promise.allSettled(this.where(spec).map(to => chat.postCard(to, card(row), row.picture ?? undefined)))
+      for (const p of posted) if (p.status === 'rejected') this.log(`people: could not post ${row.id}: ${p.reason}`)
+      const refs = posted.flatMap(p => (p.status === 'fulfilled' ? [p.value] : []))
+      if (!refs.length) return
+      this.db.query('UPDATE asks SET ref = ?, picture = NULL WHERE id = ?').run(JSON.stringify(refs), row.id)
     } catch (e) {
       this.log(`people: could not post ${row.id}: ${e}`)
     } finally {
@@ -238,9 +267,10 @@ export class People {
     }
   }
 
-  private where(spec: AskSpec): Where {
-    if (spec.to) return spec.to
-    return this.options.opsChannel ? { channel: this.options.opsChannel } : { user: this.options.admins[0]! }
+  private where(spec: AskSpec): Where[] {
+    if (spec.to && 'admins' in spec.to) return this.options.admins.map(user => ({ user }))
+    if (spec.to) return [spec.to]
+    return [this.options.opsChannel ? { channel: this.options.opsChannel } : { user: this.options.admins[0]! }]
   }
 
   private async withdraw(row: Row, note: string): Promise<Question> {
@@ -355,7 +385,8 @@ export class People {
     const changed = this.db.query("UPDATE asks SET status = 'answered', answer = ? WHERE id = ? AND status = 'open'").run(JSON.stringify(answer), id).changes
     if (!changed) return this.press(id, choice, by, text)
     const now = this.row(id)
-    this.event(row.program, 'answer', { ask: view(now) })
+    if (spec.to && 'admins' in spec.to) this.options.onAnswer?.(row.program, spec, view(now))
+    else this.event(row.program, 'answer', { ask: view(now) })
     this.log(`people: ${by.name} answered ${id} (${row.program}): ${choice}`)
     this.wake(id)
     await this.redraw(now)
@@ -387,10 +418,13 @@ export class People {
 
   private async redraw(row: Row): Promise<void> {
     if (!this.chat || !row.ref) return
-    try {
-      await this.chat.editCard(JSON.parse(row.ref) as CardRef, card(row))
-    } catch (e) {
-      this.log(`people: could not redraw ${row.id}: ${e}`)
+    // one message, or one per admin; a card posted by an earlier version is not in a list
+    for (const ref of [JSON.parse(row.ref) as CardRef | CardRef[]].flat()) {
+      try {
+        await this.chat.editCard(ref, card(row))
+      } catch (e) {
+        this.log(`people: could not redraw ${row.id}: ${e}`)
+      }
     }
   }
 
@@ -440,7 +474,7 @@ function card(row: Row): Card {
   const answer = row.answer ? (JSON.parse(row.answer) as Answer) : null
   const outcome =
     row.status === 'answered' && answer
-      ? `**${answer.label}**, by ${answer.by.name} <t:${Math.floor(answer.at / 1000)}:R>${answer.text !== undefined && answer.text !== spec.review?.text ? ' (edited)' : ''}`
+      ? `**${answer.label}**, by ${answer.by.name} <t:${Math.floor(answer.at / 1000)}:R>${answer.text !== undefined && spec.review?.text && answer.text !== spec.review.text ? ' (edited)' : ''}${answer.text !== undefined && spec.review?.text === '' ? `: ${answer.text}` : ''}`
       : row.status === 'withdrawn'
         ? `Withdrawn${row.note ? `: ${row.note}` : ''}`
         : undefined

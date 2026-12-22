@@ -31,6 +31,7 @@ import { Store } from '@wstack/common/store.ts'
 import { callTool, instructions, toolList } from './tools.ts'
 import type { Web } from './web.ts'
 import { noLog, type Attrs, type OfficeLog } from './office-log.ts'
+import type { Desktops } from './desktops.ts'
 import type { Notification, PermissionRequest, SessionState, Transport, Upload } from '@wstack/common/types.ts'
 
 /** What the post office hands to an agent's session. */
@@ -75,6 +76,8 @@ export type PostOfficeOptions = {
   web?: Web
   /** People's own computers, where agents may run commands (computers.ts). */
   computers?: Computers
+  /** The agents' desktops (desktops.ts): the cards about them. Without it, agents don't get those tools. */
+  desktops?: Desktops
   /** Blind research runs (blind-jobs.ts), for the agents with them on (their ids). */
   blind?: { jobs: BlindJobs; agents: string[] }
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
@@ -155,6 +158,7 @@ export class Mailbox {
     manager?: ManagerService,
     private readonly web: Web | null = null,
     private readonly logs: OfficeLog = noLog,
+    private readonly desktops: Desktops | null = null,
   ) {
     mkdirSync(config.stateDir, { recursive: true, mode: 0o700 })
     this.store = new Store(join(config.stateDir, 'record.sqlite'))
@@ -214,8 +218,8 @@ export class Mailbox {
     const hello = () => ({
       agent: this.id,
       bot: this.transport.me(),
-      tools: toolList(config, this.manager !== null, this.web !== null),
-      instructions: instructions(config, this.manager !== null, this.web !== null) + LOCAL_NOTE + (this.computers?.any() ? COMPUTERS_NOTE : ''),
+      tools: toolList(config, this.manager !== null, this.web !== null, this.desktops?.of(this.id) ?? null),
+      instructions: instructions(config, this.manager !== null, this.web !== null, this.desktops?.of(this.id) ?? null) + LOCAL_NOTE + (this.computers?.any() ? COMPUTERS_NOTE : ''),
     })
     link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) => {
       const at = Date.now()
@@ -223,6 +227,7 @@ export class Mailbox {
         uploads: files,
         inbox: join(config.stateDir, 'inbox'),
         ...(this.web ? { web: { read: (url, opts) => this.web!.read(this.id, url, opts), usage: () => this.web!.usage(this.id) } } : {}),
+        ...(this.desktops?.of(this.id) ? { desktop: { ask: (kind, text, picture) => this.desktops!.ask(this.id, kind, text, picture) } } : {}),
       })
       const said = result.isError ? result.content.map(c => ('text' in c ? c.text : '')).join('\n') : undefined
       const arg = (key: string) => (typeof args?.[key] === 'string' ? args[key] : undefined)
@@ -380,7 +385,7 @@ export class PostOffice {
       const mailboxLog = (line: string) => log(line, spec.id)
       const discord = options.transportFor(config)
       const transport = options.lines ? new Mux(discord, options.lines.transportFor(spec.id)) : discord
-      const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager, options.web ?? null, options.logs)
+      const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager, options.web ?? null, options.logs, options.desktops ?? null)
       if (options.logs) options.logs.follow(spec.id, mailbox.store)
       else mailbox.store.keepUnsent(false)
       if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs

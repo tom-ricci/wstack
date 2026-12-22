@@ -46,6 +46,7 @@
           program-image = b.images.program;
           proxy-image = b.images.proxy;
           backup-image = b.images.backup;
+          desktop-image = b.images.desktop;
           default = b.wstack;
         }
       );

@@ -355,9 +355,9 @@ volumeMounts: []
 #   idleNudge, volumes, volumeMounts, ports
 agents: []
 
-# How the agents sit on the machine: their devices, docker, network, the ports they serve and what
-# they may use. Each agent can have its own `devices`, `docker`, `network` and `resources`, which
-# win over these key by key, and its own `ports`:
+# How the agents sit on the machine: their devices, docker, desktop, network, the ports they serve
+# and what they may use. Each agent can have its own `devices`, `docker`, `desktop`, `network` and
+# `resources`, which win over these key by key, and its own `ports`:
 #   - { id: ada, ..., devices: { gpu: true }, docker: true, network: { lan: true },
 #       resources: { memory: 16Gi }, ports: [{ port: 25565, from: [100.64.0.0/10] }] }
 
@@ -387,6 +387,27 @@ devicePlugins:
 # the pod's own, so root in it is nobody on the node. The agent finds it by DOCKER_HOST
 docker: false
 dockerImage: docker.io/library/docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b
+# a desktop of the agent's own, beside it in its pod: a real Chromium on a screen nobody has to look
+# at, for sites that need a browser or a login, and any other program with a window. It drives them
+# with agent-browser, agent-desktop and screen-relay from its shell. The browser's profile is in the
+# agent's home, so logins last. An agent's own is { enabled, resolution, resources }, or just true
+desktop:
+  enabled: false
+  # wstack-desktop (big: a browser and fonts)
+  image: ""
+  # the screen's size
+  resolution: 1280x720
+  # caps for each desktop, e.g. { cpu: "2", memory: 3Gi }. None by default, like the agents'
+  resources: {}
+  # where they listen, on the pod's localhost: screen-relay, and Chromium's DevTools
+  port: 8792
+  browserPort: 9333
+  # where an admin opens a desktop, to watch it, sign it in to a site or take over, with {id} for the
+  # agent's id: https://desktop-{id}.example.com. /wstack desktop <agent>, or a card from the agent,
+  # gives them a link that works once. How each name gets to the Service desktop-<id> on `port`
+  # is yours to arrange (a tunnel, an ingress), and put a login of your own in front if you can.
+  # Empty: nobody gets in, and an agent signs in to nothing
+  publicUrl: ""
 # who the agents can reach, besides the post office and the internet:
 #   coworkers: the other agents with coworkers on, on any port (and they them)
 #   lan: private addresses (10/8, 172.16/12, 192.168/16): the LAN, and the cluster itself.

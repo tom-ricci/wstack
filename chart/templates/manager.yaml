@@ -47,6 +47,9 @@
   "concurrency" ($web.concurrency | default 2)
   "blockedHosts" ($web.blockedHosts | default list)) -}}
 {{- end -}}
+{{- $desktops := list -}}
+{{- range .Values.agents }}{{ if (include "wstack.host" (dict "root" $ "agent" .) | fromJson).desktop }}{{ $desktops = append $desktops .id }}{{ end }}{{ end -}}
+{{- if $desktops }}{{ $_ := set $config.postOffice "desktops" (dict "agents" $desktops "open" (not (empty (.Values.desktop | default dict).publicUrl))) }}{{ end -}}
 {{- $blindAgents := list -}}
 {{- $blindImages := dict -}}
 {{- range .Values.agents -}}

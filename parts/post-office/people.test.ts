@@ -84,12 +84,37 @@ describe('a program asks the admins, through the office bot', () => {
     expect(people.review(data.id)).toBeNull()
   })
 
+  test("the office's own card waits for the bot with its picture, and an admin who can't be reached doesn't keep it from the others", async () => {
+    const answers: string[] = []
+    const { chat, people, make } = office({ admins: ['1', '2'], onAnswer: (program, _spec, q) => void answers.push(`${program} ${q.answer!.choice}`) }, false)
+    const asked = await people.askAdmins('desktop:ada', { title: 'Post it?', buttons: [{ id: 'approve', label: 'Approve' }] }, new Uint8Array([1, 2]))
+    // the manager restarts before the bot is up
+    const again = make()
+    const post = chat.postCard.bind(chat)
+    chat.postCard = async (to, card, picture) => {
+      if ('user' in to && to.user === '1') throw new Error('Cannot send messages to this user')
+      return post(to, card, picture)
+    }
+    again.attach(chat)
+    await Bun.sleep(20)
+    expect(chat.last('dm-2')).toBe('**Post it?**\n[Approve]')
+    expect(chat.pictures).toEqual([new Uint8Array([1, 2])])
+    expect(await again.press(asked.id, 'approve', { id: '2', name: 'Kim' })).toBeNull()
+    expect(answers).toEqual(['desktop:ada approve'])
+    // no program hears of it, or can look at it
+    const events = await again.fetch(new Request('http://manager/events?after=0&timeout=0', { headers: { authorization: 'Bearer airlock-token' } }))
+    expect(((await events!.json()) as { events: unknown[] }).events).toEqual([])
+  })
+
   test("what is wrong with a card is said; a program sees only its own; a token is needed", async () => {
     const { call } = office()
     expect((await call('POST', '/ask', { title: '' })).data.error).toContain('title')
     expect((await call('POST', '/ask', { title: 'x', buttons: [] })).data.error).toContain('a button to answer it with')
     expect((await call('POST', '/ask', { title: 'x', buttons: [{ id: 'a b', label: 'A' }] })).data.error).toContain('id')
     expect((await call('POST', '/ask', { title: 'x', buttons: [{ id: 'a', label: 'A' }], to: { user: '2' } })).data.error).toContain('to is')
+    // the office's own cards only: every admin's DMs, and a way into a desktop
+    expect((await call('POST', '/ask', { title: 'x', buttons: [{ id: 'a', label: 'A' }], to: { admins: true } })).data.error).toContain('to is')
+    expect((await call('POST', '/ask', { title: 'x', buttons: [{ id: 'a', label: 'A' }, { label: 'Open', desktop: 'ada' }] })).status).toBe(400)
     const six = Array.from({ length: 6 }, (_, i) => ({ id: `b${i}`, label: `B${i}` }))
     expect((await call('POST', '/ask', { title: 'x', buttons: six })).status).toBe(400)
     const { data } = await call<Question>('POST', '/ask', { title: 'x', buttons: [{ id: 'a', label: 'A' }] })

@@ -297,6 +297,7 @@ check the transcript of the room against a golden file.
 | `agent.ts` | A mailbox's side of the manager: the router, passing, previews, deploys' orders |
 | `discord.ts` | The Discord transport (discord.js) |
 | `bot.ts`, `people.ts` | The office bot, and programs asking people through it |
+| `desktops.ts` | An agent's cards about its desktop: a login or a decision, and an OK before it posts |
 | `server-layout.ts` | How the office bot compares the chart with a server and applies the changes |
 | `senders.ts` | Link and program tokens, and who they name |
 | `announce.ts`, `admin-call.ts` | Patch notes, and one call to the admin socket |
