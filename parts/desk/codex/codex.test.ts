@@ -11,7 +11,7 @@ import type { SessionEvent, StartOptions } from '../harness.ts'
 import { SessionHost } from '../session-host.ts'
 import { answerRequest, codexHarness, codexUsage, threadPermissions } from './codex.ts'
 import { spawnAppServer } from './rpc.ts'
-import type { Rpc } from './rpc.ts'
+import type { Rpc, Transport } from './rpc.ts'
 import { fakeResponses, type Step, userTexts } from './fake-responses.ts'
 
 const CODEX = process.env.CODEX_BIN
@@ -101,7 +101,7 @@ type Run = {
   turnEnd(n?: number, ms?: number): Promise<void>
 }
 
-function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean; subagents?: number; subagentDepth?: number; remoteControl?: boolean } } = {}): Run {
+function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean; subagents?: number; subagentDepth?: number; remoteControl?: boolean; transport?: () => Transport } } = {}): Run {
   const facts = new Map<string, string>()
   const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, () => {})
   const events: SessionEvent[] = []
@@ -396,6 +396,22 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     expect(sent).toContain('deploys wait for Sam')
     expect(sent).toContain(join(home, 'memory'))
   }, 30_000)
+  test('a turn with nothing new goes on from what the thread holds', async () => {
+    // what the desk does when a new login cut a turn off
+    const o = office([{ text: 'one' }, { text: 'two' }])
+    const r = run(o)
+    r.host.send('the message')
+    await r.turnEnd()
+    const rpc = r.session.raw as Rpc
+    const [threadId] = (await rpc.request<{ data: string[] }>('thread/loaded/list', {})).data
+    await rpc.request('config/read', {})
+    await rpc.request('turn/start', { threadId, input: [] })
+    await r.turnEnd(2)
+    expect(r.events.filter(e => e.type === 'turn-end')).toEqual([{ type: 'turn-end', ok: true }, { type: 'turn-end', ok: true }])
+    expect(o.fake.requests).toHaveLength(2)
+    expect(userTexts(o.fake.requests[1]!).filter(t => t.includes('the message'))).toHaveLength(1)
+  }, 30_000)
+
   test('a login made by `codex login` reaches the thread already running', async () => {
     const o = office([{ text: 'one' }, { text: 'two' }], { login: true })
     const r = run(o)
@@ -410,7 +426,81 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     await r.turnEnd(2)
     expect(r.events.filter(e => e.type === 'turn-end').at(-1)).toMatchObject({ ok: true })
     expect(o.fake.auth.at(-1)).toBe('Bearer sk-test')
+    // also when Codex dropped its network policy under the turn, and the desk started it again
+    expect(userTexts(o.fake.requests.at(-1)!).filter(t => t.includes('after the login'))).toHaveLength(1)
   }, 60_000)
+})
+
+// Codex fails such a turn only now and then (codex.ts, LOGIN_CHANGED), so an app-server that says it did
+describe('a turn that a new login cut off', () => {
+  /** An app-server that ends the first turns with these errors, and the ones after them well. */
+  function cutOff(errors: string[]) {
+    const asked: { method: string; params: any }[] = []
+    const out: string[] = []
+    let wake = () => {}
+    let open = true
+    let turns = 0
+    const say = (m: object) => {
+      out.push(JSON.stringify(m))
+      wake()
+    }
+    const transport: Transport = {
+      write(line) {
+        const m = JSON.parse(line)
+        if (m.id === undefined) return
+        asked.push(m)
+        const id = `turn-${++turns}`
+        if (m.method !== 'turn/start') {
+          turns--
+          return say({ id: m.id, result: m.method === 'thread/start' ? { thread: { id: 't' } } : {} })
+        }
+        say({ id: m.id, result: { turn: { id } } })
+        say({ method: 'turn/started', params: { turn: { id } } })
+        const message = errors.shift()
+        say({ method: 'turn/completed', params: { turn: message ? { id, status: 'failed', error: { message, codexErrorInfo: 'other' } } : { id, status: 'completed' } } })
+      },
+      lines: (async function* () {
+        while (open || out.length) {
+          if (out.length) yield out.shift()!
+          else await new Promise<void>(r => (wake = r))
+        }
+      })(),
+      close() {
+        open = false
+        wake()
+      },
+    }
+    return { transport, asked }
+  }
+  const gone = 'Fatal error: application network policy is unavailable'
+  async function sent(errors: string[]) {
+    const o = office([])
+    const server = cutOff(errors)
+    const r = run(o, { codex: { transport: () => server.transport } })
+    r.host.send('hi')
+    await r.turnEnd(1, 5000)
+    return { ends: r.events.filter(e => e.type === 'turn-end'), asked: server.asked.filter(a => /^turn|^config\/read/.test(a.method)).map(a => [a.method, a.params.input?.length]) }
+  }
+
+  test('starts again once Codex has read its configuration, without the message a second time', async () => {
+    for (const error of [gone, 'Fatal error: application network permission was revoked']) {
+      const { ends, asked } = await sent([error])
+      expect(ends).toEqual([{ type: 'turn-end', ok: true }])
+      expect(asked).toEqual([['turn/start', 1], ['config/read', undefined], ['turn/start', 0]])
+    }
+  })
+
+  test('only once: the second time it is an error like any other', async () => {
+    const { ends, asked } = await sent([gone, gone])
+    expect(ends).toEqual([{ type: 'turn-end', ok: false, error: `failed: ${gone} (other)` }])
+    expect(asked).toHaveLength(3)
+  })
+
+  test('another error ends the turn', async () => {
+    const { ends, asked } = await sent(['no'])
+    expect(ends).toMatchObject([{ ok: false }])
+    expect(asked).toHaveLength(1)
+  })
 })
 
 describe.skipIf(!CODEX || !REAL)('the Codex harness, with the real model', () => {

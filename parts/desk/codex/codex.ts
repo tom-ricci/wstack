@@ -147,6 +147,13 @@ class EventQueue {
   }
 }
 
+/**
+ * How a turn fails when Codex takes up a new login in the middle of it (wstack login, while the
+ * thread runs): Codex drops the rules on which hosts it may reach, which belong to the account, and
+ * has none until it next reads its configuration, which the turn itself doesn't do.
+ */
+const LOGIN_CHANGED = /application network (policy is unavailable|permission was revoked)/
+
 export function codexHarness(options: CodexOptions = {}): Harness {
   const dir = () => options.stateDir ?? stateDir()
   return {
@@ -178,6 +185,8 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
   let tokens: TokenUsage | null = null
   let limits: RateLimits | null = null
   let limited = false
+  /** The last turn was started again after LOGIN_CHANGED. */
+  let restarted = false
   /** Remote Control's last status, when it is on (see pairDevice). */
   let remote: RemoteStatus | null = null
   /** Called once the thread is ready. */
@@ -236,6 +245,13 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         if (active === turn.id) active = null
         const info = turn.error?.codexErrorInfo
         const error = turn.error ? `${turn.status}: ${turn.error.message}${typeof info === 'string' ? ` (${info})` : ''}` : turn.status
+        if (!active && !restarted && LOGIN_CHANGED.test(turn.error?.message ?? '')) {
+          restarted = true
+          log(`turn ended: ${error}; the login changed under it, so it starts again`)
+          void again(error)
+          break
+        }
+        restarted = false
         emit({ type: 'turn-end', ok: turn.status === 'completed', ...(turn.status === 'completed' ? {} : { error }), ...(info === 'usageLimitExceeded' ? { limit: true } : {}) })
         log(`turn ended: ${turn.status}`)
         // what waited for this turn to end starts the next
@@ -281,6 +297,22 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
       waiting.push(m)
       // no turn to wait for: try again in a moment
       if (!active) setTimeout(() => !active && waiting.length && void send(waiting.shift()!), 2000)
+    }
+  }
+
+  /** Goes on with what a turn left undone: what it was given is in the thread already. */
+  async function again(error: string): Promise<void> {
+    // Codex makes its policy again whenever it reads its configuration
+    await rpc.request('config/read', {}).catch(e => o.log(`codex: config/read: ${e}`))
+    // a message that came meanwhile started a turn, or starts it now
+    if (active) return
+    if (waiting.length) return send(waiting.shift()!)
+    try {
+      const r = await rpc.request<{ turn: { id: string } }>('turn/start', { threadId, input: [] })
+      active ??= r.turn.id
+    } catch (e) {
+      log(`could not start the turn again (${e instanceof Error ? e.message : e})`)
+      emit({ type: 'turn-end', ok: false, error })
     }
   }
 
