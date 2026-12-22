@@ -122,7 +122,9 @@ conversations.
 
 **Loops.** The router tells the agents when it sees them talking in circles (`loop` on the
 message). The backstop: after 100 agent messages in a row in one chat with no person speaking,
-nothing from agents wakes anyone there, mentions included, until a person speaks.
+nothing from agents wakes anyone there, mentions included, until a person speaks or the chat has
+been quiet for an hour (`timing.agentRunGapMs`). A mention it held back comes in the next digest,
+which says that it names the agent.
 
 ## Routing
 

@@ -11,6 +11,7 @@
     "staggerMs": 8000,
     "nudgeAfterMs": 300000,
     "maxAgentRun": 40,
+    "agentRunGapMs": 3600000,
     "catchUpLimit": 300,
     "contextLimit": 15,
     "digestMs": 180000,

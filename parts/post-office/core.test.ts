@@ -206,6 +206,56 @@ describe('delivery', () => {
     expect(a.got[a.got.length - 1]!.meta.addressed).toBe('you')
     expect(a.got[a.got.length - 1]!.content).toContain('one last thing')
   })
+
+  test('agents who work together now and then never add up to a run: a quiet hour ends it', async () => {
+    const w = world(['agentA', 'agentB'])
+    await w.start()
+    const a = w.agents.agentA!
+    // far more than the backstop allows in one run, a few at a time over days, and no person
+    for (let i = 0; i < DEFAULT_TIMING.maxAgentRun / 2; i++) {
+      w.clock.advance(DEFAULT_TIMING.agentRunGapMs)
+      for (const text of ['warming the cache', 'cache warm', 'done here']) {
+        w.clock.advance(1000)
+        w.server.post('agentB', GENERAL, text)
+        await w.settle()
+      }
+    }
+    w.clock.advance(1000)
+    w.server.post('agentB', GENERAL, '<@agentA> two scenes to stage')
+    await w.settle()
+    expect(a.got.find(n => n.meta.kind !== 'digest' && n.content.includes('two scenes to stage'))?.meta).toMatchObject({ addressed: 'you' })
+  })
+
+  test('past the backstop, a digest says which messages name the agent, and a quiet hour lets mentions through again', async () => {
+    const w = world(['agentA', 'agentB'])
+    await w.start()
+    const a = w.agents.agentA!
+    for (let i = 0; i < DEFAULT_TIMING.maxAgentRun; i++) {
+      w.clock.advance(100)
+      w.server.post('agentB', GENERAL, `step ${i}`)
+    }
+    w.clock.advance(100)
+    w.server.post('agentB', GENERAL, '<@agentA> two scenes to stage')
+    const held = w.server.messages[w.server.messages.length - 1]!.id
+    await w.settle()
+    expect(a.got).toHaveLength(0)
+    w.clock.advance(DEFAULT_TIMING.digestMs + 60_000)
+    await w.tick()
+    expect(a.got).toHaveLength(1)
+    expect(a.got[0]!.meta.kind).toBe('digest')
+    expect(a.got[0]!.content).toContain(`One message names you (id ${held})`)
+    expect(a.got[0]!.content).not.toContain('None of it was addressed to you')
+
+    // just short of the hour it still holds
+    w.clock.advance(DEFAULT_TIMING.agentRunGapMs - DEFAULT_TIMING.digestMs - 60_000 - 1000)
+    w.server.post('agentB', GENERAL, '<@agentA> are you there?')
+    await w.settle()
+    expect(a.got.filter(n => n.meta.kind !== 'digest')).toHaveLength(0)
+    w.clock.advance(DEFAULT_TIMING.agentRunGapMs)
+    w.server.post('agentB', GENERAL, '<@agentA> and now?')
+    await w.settle()
+    expect(a.got.find(n => n.meta.kind !== 'digest' && n.content.includes('and now?'))?.meta).toMatchObject({ addressed: 'you' })
+  })
 })
 
 describe('webhooks', () => {

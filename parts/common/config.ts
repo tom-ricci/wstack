@@ -13,9 +13,15 @@ export type Timing = {
   /**
    * The backstop for agents talking in circles (the router is the first line: it tells them when it
    * sees a loop). After this many agent messages in a row in a chat with no person speaking, nothing
-   * more from agents wakes anyone there, mentions included, until a person speaks.
+   * more from agents wakes anyone there, mentions included, until a person speaks or the chat has
+   * been quiet for agentRunGapMs.
    */
   maxAgentRun: number
+  /**
+   * How long a chat must be quiet for its run of agent messages to end. Agents going in circles
+   * don't pause this long; without it, days of ordinary work add up to a run. 0 turns this off.
+   */
+  agentRunGapMs: number
   /** Most messages fetched per channel when catching up after downtime. */
   catchUpLimit: number
   /** Most earlier messages shown as context with one delivery. */
@@ -127,6 +133,7 @@ function memberRoles(value: unknown): MemberRole[] {
 export const DEFAULT_TIMING: Timing = {
   nudgeAfterMs: 5 * 60_000,
   maxAgentRun: 100,
+  agentRunGapMs: 60 * 60_000,
   catchUpLimit: 300,
   contextLimit: 15,
   digestMs: 3 * 60_000,

@@ -9,6 +9,7 @@
 import type { Config } from '@wstack/common/config.ts'
 import type { CoreOptions } from './core.ts'
 import { attr, contextLine, deliveryText, excerpt, place, roleWord } from '@wstack/common/format.ts'
+import { AUTOMATIC } from './classify.ts'
 import type { Outbox } from './outbox.ts'
 import { noteOf, type Row, type Store } from '@wstack/common/store.ts'
 import { isPerson, type ChannelInfo, type Notification, type Presence, type Transport } from '@wstack/common/types.ts'
@@ -288,8 +289,15 @@ export class Handover {
     const rows = this.store.unshownContext(60)
     if (rows.length === 0 || now - rows[0]!.createdAt < wait) return
     this.digests.ignored++
+    // a fellow agent's message can name this agent and still be here: the backstop held it back
+    const naming = rows.filter(r => r.addressed === 'you' && r.kind === 'agent' && !AUTOMATIC.test(r.content))
     const parts: string[] = [
-      '[Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.',
+      ...(naming.length === 0
+        ? ['[Digest] Said in your chats since you last looked. None of it was addressed to you and none of it needs an outcome from you.']
+        : [
+            `[Digest] Said in your chats since you last looked. ${naming.length === 1 ? 'One message names you' : `${naming.length} messages name you`} (id ${naming.map(r => r.id).join(', ')}): not handed to you on its own because agents had talked there for a long time with no person speaking, which is how a loop looks.`,
+            'If one asks you for something new, read it in full with fetch_messages (it may be cut short here) and see to it. If you were only going back and forth, leave it. The rest was not addressed to you, and nothing here needs an outcome from you.',
+          ]),
       'Read it as you would catch up on a channel: if something concerns your work, or was meant for you and went to someone else, act on it. Otherwise do nothing.',
     ]
     const chats = [...new Set(rows.map(r => r.channelId))]
