@@ -204,9 +204,9 @@ export function remoteAsk(config: RouterConfig, fetcher: typeof fetch = fetch): 
       signal: AbortSignal.timeout(30_000),
     })
     if (!response.ok) throw new Error(`the router service answered ${response.status}`)
-    const answer = (await response.json()) as { wake?: unknown; reason?: unknown; reading?: unknown }
+    const answer = (await response.json()) as { wake?: unknown; reason?: unknown; reading?: unknown; loop?: unknown }
     // parsed again where it is used, against the agents this side knows
-    return { text: JSON.stringify({ wake: answer.wake, reason: answer.reason, reading: answer.reading }) }
+    return { text: JSON.stringify({ wake: answer.wake, reason: answer.reason, reading: answer.reading, loop: answer.loop }) }
   }
 }
 

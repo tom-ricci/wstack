@@ -109,6 +109,16 @@ describe('the router service', () => {
     expect(decision.wake).toEqual(['agentB'])
   })
 
+  test('all of its answer reaches the agents: whom to wake, why, what the message asks, and its note on a loop', async () => {
+    const said = { wake: ['agentB'], reason: 'on it', reading: 'Sam asks for the logo', loop: 'Ada and Bo keep thanking each other' }
+    const config: RouterConfig = { port: 0, model: 'test', decide: 'http://router.test', agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }] }
+    const service = (async (_url: string, init: RequestInit) =>
+      Response.json(await decide({ port: 0, model: 'test' }, JSON.parse(String(init.body)), async () => JSON.stringify(said)))) as unknown as typeof fetch
+    const router = createRouter(config, remoteAsk(config, service), 0)
+    const decision = await router.select({ message: { id: 'm1', where: '#g', sender: 'Sam', senderRole: 'admin', addressed: 'nobody', text: 'x' }, recent: [], agent: { id: 'agentA', state: 'idle', open: 0 } })
+    expect(decision).toMatchObject({ ...said, by: 'model' })
+  })
+
   test('when it cannot be reached, everyone is woken, as without a router', async () => {
     const config: RouterConfig = { port: 0, model: 'test', decide: 'http://router.test', agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }] }
     const router = createRouter(config, remoteAsk(config, (async () => new Response('no', { status: 502 })) as unknown as typeof fetch), 0)
