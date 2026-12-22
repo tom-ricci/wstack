@@ -43,3 +43,10 @@ export function claudeEvents(m: unknown): SessionEvent[] {
   }
   return []
 }
+
+/** The ids of the tool calls in a message of the model's. */
+export function toolCalls(m: unknown): string[] {
+  const message = m as { type?: string; message?: { id?: string; content?: unknown } }
+  if (message.type !== 'assistant' || !message.message?.id || !Array.isArray(message.message.content)) return []
+  return (message.message.content as { type?: string; id?: string }[]).flatMap(c => (c.type === 'tool_use' && c.id ? [c.id] : []))
+}

@@ -217,6 +217,12 @@ it.
   every mode a ChatGPT app's tool that writes (Codex) asks the admins, and the desk takes
   permission prompts, so the session has every tool an interactive one has: a plan to approve
   goes to the admins as a card, and AskUserQuestion is turned back to be asked on Discord.
+- **A flagged step goes back to the agent first** (`permissionRetries`, 5). Most of what a check
+  flags is a harmless step inside a command too long to judge, so the desk answers it: not run, do
+  it again as one plain command, without what made it unsafe. After that many tries in a row the
+  next one is a card for the admins. Calls made together are one try, each subagent has its own
+  count, and it starts over once an admin answers, the turn ends or ten minutes pass. `ask` mode,
+  plans and Codex's tools set to ask first skip this: they want a person.
 - **Remote Control** (`agents[].remoteControl`): the desk turns on the session's own Remote
   Control bridge, so the agent's session can be watched and used from claude.ai/code and the
   apps, under its name. It needs a full login ([setup.md](setup.md#the-claude-login)). A Codex

@@ -187,6 +187,13 @@ describe.skipIf(!helm)('the agents', () => {
     expect(env(docs, 'bo').WSTACK_PERMISSIONS).toBe('ask')
   })
 
+  test("permissionRetries: 5, the office's, the agent's own over it, 0 among them", () => {
+    expect(env(render(office), 'ada').WSTACK_PERMISSION_RETRIES).toBe('5')
+    const docs = render({ ...office, permissionRetries: 2, agents: [office.agents[0], { ...office.agents[1], permissionRetries: 0 }] })
+    expect(env(docs, 'ada').WSTACK_PERMISSION_RETRIES).toBe('2')
+    expect(env(docs, 'bo').WSTACK_PERMISSION_RETRIES).toBe('0')
+  })
+
   test("subagents: the office's, each key the agent's own over it, in its harness's terms", () => {
     const off = env(render(office), 'ada')
     expect(off.CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS).toBeUndefined()

@@ -293,6 +293,10 @@ fast: false
 #   ask     every action asks the admins first
 # In every mode a ChatGPT app's tool that writes (Codex) asks the admins first
 permissions: bypass
+# how often a step the harness flags goes back to the agent, told to do it again more simply and
+# safely, before the admins get a card. 0 asks them at once. Not for `ask`, a plan to approve, or a
+# Codex tool set to ask first: those go straight to the admins. An agent's own wins
+permissionRetries: 5
 # the subagents an agent's session may run (its harness's own, not blind runs); unset, each harness
 # keeps its default (Claude Code: 20 at once, depth 3). An agent's own subagents wins, key by key:
 #   concurrent  how many at once, besides the agent itself
@@ -340,8 +344,8 @@ volumeMounts: []
 #   policy        its own policy, in place of the office's
 #   instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
 #   harness       claude or codex, over the office's
-#   model, effort, fast, permissions, subagents, git.email, github.login, env, image: its own, over
-#                 the office's
+#   model, effort, fast, permissions, permissionRetries, subagents, git.email, github.login, env,
+#   image         its own, over the office's
 #                 (model and effort for its harness)
 #   skills, mcpServers  its own, by name over the office's (false: not this one)
 #   secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:

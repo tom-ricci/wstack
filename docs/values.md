@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`skills`](#skills) · [`mcpServers`](#mcpservers) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`desktop`](#desktop) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`permissionRetries`](#permissionretries) · [`subagents`](#subagents) · [`skills`](#skills) · [`mcpServers`](#mcpservers) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`desktop`](#desktop) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -408,6 +408,12 @@ In every mode a ChatGPT app's tool that writes (Codex) asks the admins first
 
 Type: "bypass" \| "auto" \| "ask". Default: `bypass`.
 
+## permissionRetries
+
+how often a step the harness flags goes back to the agent, told to do it again more simply and safely, before the admins get a card. 0 asks them at once. Not for `ask`, a plan to approve, or a Codex tool set to ask first: those go straight to the admins. An agent's own wins
+
+Type: integer. Default: `5`.
+
 ## subagents
 
 the subagents an agent's session may run (its harness's own, not blind runs); unset, each harness keeps its default (Claude Code: 20 at once, depth 3). An agent's own subagents wins, key by key:
@@ -502,8 +508,8 @@ notes         more for its managed CLAUDE.md, after the policy
 policy        its own policy, in place of the office's
 instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
 harness       claude or codex, over the office's
-model, effort, fast, permissions, subagents, git.email, github.login, env, image: its own, over
-              the office's
+model, effort, fast, permissions, permissionRetries, subagents, git.email, github.login, env,
+image         its own, over the office's
               (model and effort for its harness)
 skills, mcpServers  its own, by name over the office's (false: not this one)
 secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
@@ -535,6 +541,7 @@ Each entry needs `id`.
 | `agents[].effort` | string |  | this agent's effort level, over the office's for its harness |
 | `agents[].fast` | boolean |  | fast mode for this agent, over the office's |
 | `agents[].permissions` | "bypass" \| "auto" \| "ask" |  | what checks this agent's actions, over the office's |
+| `agents[].permissionRetries` | integer |  | how often a flagged step goes back to this agent before the admins are asked, over the office's |
 | `agents[].subagents` | object |  | its own subagent limits, key by key over the office's |
 | `agents[].subagents.concurrent` | integer |  | how many subagents at once, besides the agent itself |
 | `agents[].subagents.depth` | integer |  | how deep subagents may nest: 1, they can't start their own |

@@ -105,6 +105,9 @@ mode over the office's.
 {{- /* the permission mode: the agent's own over the office's (an env WSTACK_PERMISSIONS of the agent's still wins over the office's) */}}
 {{- with $values.permissions }}{{ $_ := set $office "WSTACK_PERMISSIONS" . }}{{ end }}
 {{- with $agent.permissions }}{{ $_ := set $own "WSTACK_PERMISSIONS" . }}{{ end }}
+{{- /* how often a flagged step goes back to the agent first; 0 is a value too */}}
+{{- if not (kindIs "invalid" $values.permissionRetries) }}{{ $_ := set $office "WSTACK_PERMISSION_RETRIES" (toString $values.permissionRetries) }}{{ end }}
+{{- if not (kindIs "invalid" $agent.permissionRetries) }}{{ $_ := set $own "WSTACK_PERMISSION_RETRIES" (toString $agent.permissionRetries) }}{{ end }}
 {{- /* subagents: each key the agent's own over the office's, in its harness's terms */}}
 {{- $concurrentKey := ternary "WSTACK_CODEX_SUBAGENTS" "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS" (eq $harness "codex") }}
 {{- $depthKey := ternary "WSTACK_CODEX_SUBAGENT_DEPTH" "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH" (eq $harness "codex") }}

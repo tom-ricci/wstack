@@ -33,6 +33,7 @@ import { type Harness, type HarnessSession, permissionsOf } from './harness.ts'
 import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
+import { PermissionTries, retriesOf } from './permission-tries.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { childrenOf, ended, KEPT_RUNNING, RESTART } from './restart.ts'
 import { channelTag, SessionHost } from './session-host.ts'
@@ -103,6 +104,8 @@ const side: Side = linkedSide(config, store, log, {
 })
 const host = new SessionHost(side.facts, log)
 host.asker = request => side.askPermission(request)
+// ask mode wants a person for every step, however simple
+if (permissionsOf(process.env.WSTACK_PERMISSIONS) !== 'ask') host.tries = new PermissionTries(retriesOf(process.env.WSTACK_PERMISSION_RETRIES))
 host.onRead = messageId => side.markRead(messageId)
 
 // Remote Control, as an interactive session has with --remote-control: the CLI inside the session
@@ -300,7 +303,7 @@ session = harness.start({
   resume: resume || (!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd()))),
   permissions: permissionsOf(process.env.WSTACK_PERMISSIONS),
   handoffs: handoff !== null,
-  canUseTool: (toolName, input, signal, why) => host.canUseTool(toolName, input, signal, why),
+  canUseTool: (toolName, input, signal, ask) => host.canUseTool(toolName, input, signal, ask),
   onStop: (alreadyBlocked, crons) => {
     host.rememberCrons(crons)
     return side.stopGate(alreadyBlocked).catch(e => {
