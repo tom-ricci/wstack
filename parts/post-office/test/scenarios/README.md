@@ -46,7 +46,7 @@ agent's own tool call. `@Name` in a text is a real mention.
 Steps: `post`, `wait`, `call` (any tool the agent has, as in `agent.ts`), `react`, `edit`,
 `delete`, `wake`, `state` (what the session host records the session doing: `working`
 or `idle`), `stop` / `start` / `restart` (the harness goes down and comes back with its store),
-`ask` (a permission prompt) and `note` (a line for the reader). `test/kit.ts` has the details.
+`ask` (a permission prompt), `answer` (someone presses its button, maybe with a note) and `note` (a line for the reader). `test/kit.ts` has the details.
 
 Time starts at 09:00 UTC on 2026-01-05 and moves only with `wait`, so a transcript is the same
 on every run.

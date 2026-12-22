@@ -1,0 +1,13 @@
+about: What an admin writes with their answer to a permission prompt reaches the agent as a message of its own; without a note there is none, and nobody else's press counts.
+agents: [Ada]
+people: { Sam: admin, Robin: member }
+dms: [Sam]
+steps:
+  - ask: { agent: Ada, id: abcde, tool: Bash, description: "Run: rm -rf build", input: "rm -rf build" }
+  - answer: { by: Robin, agent: Ada, id: abcde, allow: true, note: "go ahead" }
+  - wait: 1
+  - answer: { by: Sam, agent: Ada, id: abcde, allow: false, note: "Move it to build.old instead." }
+  - wait: 1
+  - ask: { agent: Ada, id: fghij, tool: Bash, description: "Run: mv build build.old", input: "mv build build.old" }
+  - answer: { by: Sam, agent: Ada, id: fghij, allow: true }
+  - wait: 1

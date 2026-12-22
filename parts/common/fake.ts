@@ -62,6 +62,11 @@ export class FakeServer {
     return info
   }
 
+  /** A person answers a permission prompt with its buttons, maybe with a note: the bot that asked hears it. */
+  answerPermission(botId: string, requestId: string, allow: boolean, by: string, note?: string): void {
+    this.listeners.get(botId)?.onPermissionAnswer(requestId, allow, by, note, this.users.get(by)?.name)
+  }
+
   listen(userId: string, handlers: TransportHandlers | null): void {
     if (handlers) this.listeners.set(userId, handlers)
     else this.listeners.delete(userId)
