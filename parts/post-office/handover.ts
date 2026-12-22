@@ -18,6 +18,14 @@ import type { SessionWatch } from './watch.ts'
 
 /** How often the presence shown in the member list may change. */
 const PRESENCE_EVERY_MS = 20_000
+/**
+ * How long a message's files may hold up what else there is to hand over while they are read, so
+ * that "see this" and the question right after it come in their order. A long voice memo takes
+ * minutes: past this the others go first, and it comes when it is ready.
+ */
+const FILES_HOLD_MS = 10_000
+/** How often a person whose voice memo is still being transcribed is shown that something is going on. */
+const TYPING_EVERY_MS = 8000
 /** A reminder is repeated this many times at most, each after twice the wait of the one before. */
 const MAX_NUDGES = 3
 /** With plain history, how far back already-seen messages are shown with a delivery. */
@@ -38,6 +46,13 @@ export class Handover {
   private report: CoreOptions['report'] | null
   /** Whether a message the router gave this agent may be passed on. */
   private passing: boolean
+  /** Whether a message is still at the router, its files being read there. */
+  private atRouter: (id: string) => boolean
+  /** Has a tick made: something is ready to be handed over. */
+  private again: () => void
+  private filesHoldMs: number
+  /** The files being read, or read, of messages not handed over yet. */
+  private files = new Map<string, { done: boolean; text: string | null; ready: Promise<void>; held: boolean; typedAt: number }>()
   private presence: { value: string; at: number } = { value: '', at: 0 }
   /** How many digests in a row the agent has done nothing with, and when the agent last acted before the latest. */
   private digests = { ignored: 0, actedAt: 0 }
@@ -56,6 +71,9 @@ export class Handover {
     previewer: CoreOptions['previewer'] | null
     report: CoreOptions['report'] | null
     passing: boolean
+    atRouter: (id: string) => boolean
+    again: () => void
+    filesHoldMs?: number
   }) {
     this.config = parts.config
     this.store = parts.store
@@ -70,6 +88,9 @@ export class Handover {
     this.previewer = parts.previewer
     this.report = parts.report
     this.passing = parts.passing
+    this.atRouter = parts.atRouter
+    this.again = parts.again
+    this.filesHoldMs = parts.filesHoldMs ?? FILES_HOLD_MS
   }
 
   private get selfId(): string {
@@ -90,10 +111,27 @@ export class Handover {
    * current.
    */
   async round(now: number): Promise<void> {
-    for (const row of this.store.due(now)) {
+    // one that was shown or deleted meanwhile needs its files no more
+    for (const id of this.files.keys()) if (this.store.get(id)?.state !== 'queued') this.files.delete(id)
+    // the router has not said yet whom these are for: a long memo is transcribed first
+    const due = this.store.due(now).filter(row => !this.atRouter(row.id))
+    for (const row of due) this.readFiles(row, now)
+    for (const row of due) {
+      const files = this.files.get(row.id)
+      if (files && !files.done && !files.held) {
+        files.held = true
+        await Promise.race([files.ready, Bun.sleep(this.filesHoldMs)])
+      }
       // shown meanwhile as context of another delivery
       const current = this.store.get(row.id)
       if (!current || current.state !== 'queued') continue
+      if (files && !files.done) {
+        if (isPerson(row.kind) && now - files.typedAt >= TYPING_EVERY_MS) {
+          files.typedAt = now
+          void this.transport.typing(row.channelId).catch(() => {})
+        }
+        continue
+      }
       await this.deliver(current)
     }
     await this.reportFailure(now)
@@ -101,6 +139,24 @@ export class Handover {
     this.remind(now)
     this.digest(now)
     await this.showPresence(now)
+  }
+
+  /**
+   * Has a message's files read (previews), if the router did not: every message with files gets
+   * them, everywhere. It goes on beside the ticks, and has one made when it is done.
+   */
+  private readFiles(row: Row, now: number): void {
+    if (!this.previewer || this.files.has(row.id) || noteOf(row).previews) return
+    const attachments = JSON.parse(row.attachments) as Parameters<NonNullable<CoreOptions['previewer']>>[0]
+    if (attachments.length === 0) return
+    const files = { done: false, text: null as string | null, ready: Promise.resolve(), held: false, typedAt: now }
+    files.ready = this.previewer(attachments)
+      .catch(() => null)
+      .then(text => {
+        Object.assign(files, { done: true, text })
+        if (files.held) this.again()
+      })
+    this.files.set(row.id, files)
   }
 
   metaOf(row: Row, channel: ChannelInfo | null): Record<string, string> {
@@ -172,12 +228,14 @@ export class Handover {
     const previews = note.previews
     let files = previews ? `\n\n[What the router was shown of the files on ${row.authorName}'s message]\n${previews}` : ''
     // a message the router did not read gets the same previews of its files (every message, everywhere)
-    if (!previews && this.previewer) {
-      const attachments = JSON.parse(row.attachments) as Parameters<NonNullable<CoreOptions['previewer']>>[0]
-      if (attachments.length > 0) {
-        const made = await this.previewer(attachments).catch(() => null)
-        if (made) files = `\n\n[A preview of the files on ${row.authorName}'s message; download_attachment has the files themselves]\n${made}`
-      }
+    const made = this.files.get(row.id)?.text
+    this.files.delete(row.id)
+    if (!previews && made) files = `\n\n[A preview of the files on ${row.authorName}'s message; download_attachment has the files themselves]\n${made}`
+    // one said around it is still being transcribed: its words are not in the text above
+    const reading = (r: Row) => this.files.get(r.id)?.done === false
+    for (const r of [...before, ...after].filter(reading)) {
+      const names = (JSON.parse(r.attachments) as { name: string }[]).map(a => a.name).join(', ')
+      files += `\n\n[${r.authorName}'s message ${r.id} (${names}) is still being transcribed. It comes to you, with its words, as soon as that is done: no need to fetch it]`
     }
     this.emit({ content: deliveryText(row, before, after, channel, this.selfId, this.channelName) + files, meta })
     const now = this.now()
@@ -185,7 +243,7 @@ export class Handover {
     // the note was for this hand-over; that the message may be passed on outlasts it
     this.store.setNote(row.id, note.given ? { given: true } : {})
     this.store.setFact('last_delivery', JSON.stringify({ chatId: row.channelId, messageId: row.id, at: now }))
-    for (const r of after) if (r.state === 'queued') this.store.setState(r.id, 'context')
+    for (const r of after) if (r.state === 'queued' && !reading(r)) this.store.setState(r.id, 'context')
     this.store.markShown([...before, ...after].map(r => r.id))
     this.watch.active()
 

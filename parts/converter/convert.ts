@@ -68,6 +68,8 @@ async function run(argv: string[], until: number, gone?: AbortSignal): Promise<{
  */
 const PIECE_SECONDS = 600
 const PIECE_MS = 20 * 60_000
+/** Several times what a file of talk can hold at the size Discord and FILE_LIMITS let through: only so a made-up one (days of silence take no room) can't fill the disk. */
+const MOST_SECONDS = 8 * 3600
 
 class Unavailable extends Error {}
 
@@ -116,14 +118,13 @@ export function cpus(max = '/sys/fs/cgroup/cpu.max'): number {
 
 /** What whisper hears in a voice memo, piece by piece, to its end. */
 async function transcribe(config: ConvertConfig, input: string, dir: string, gone?: AbortSignal): Promise<{ text: string; heard: number; pieces: number; why?: string }> {
-  // flac: a long memo takes little room on the disk, and a long silence next to none
   const split = await run(
-    [config.ffmpeg ?? 'ffmpeg', '-nostdin', '-loglevel', 'error', '-i', input, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'flac', '-f', 'segment', '-segment_time', String(PIECE_SECONDS), join(dir, 'piece%05d.flac')],
+    [config.ffmpeg ?? 'ffmpeg', '-nostdin', '-loglevel', 'error', '-t', String(MOST_SECONDS), '-i', input, '-vn', '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 'segment', '-segment_time', String(PIECE_SECONDS), join(dir, 'piece%05d.wav')],
     Date.now() + PIECE_MS,
     gone,
   )
   if (split.code !== 0) throw failed('reading the audio', split)
-  const pieces = readdirSync(dir).filter(f => /^piece\d+\.flac$/.test(f)).sort()
+  const pieces = readdirSync(dir).filter(f => /^piece\d+\.wav$/.test(f)).sort()
   const said: string[] = []
   for (const piece of pieces) {
     const heard = await run([config.whisper ?? 'whisper-cli', '-m', config.whisperModel!, '-f', join(dir, piece), '-nt', '-np', '-t', String(cpus())], Date.now() + PIECE_MS, gone)

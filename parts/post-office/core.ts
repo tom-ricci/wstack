@@ -66,6 +66,8 @@ export type CoreOptions = {
   /** Tells the manager, if there is one, what has happened to this session. */
   report?: (event: 'failed', error?: string) => void
   /** Previews of a message's files, for one the router did not read (it names this agent, a DM). */
+  /** How long a message's files being read may hold up the messages after it; for the tests. */
+  filesHoldMs?: number
   previewer?: (attachments: { id?: string; name: string; type: string; size: number; url?: string }[]) => Promise<string | null>
   /** Has the manager look at a long exchange among agents (router/loops.ts); its word comes to loopSeen. */
   loops?: (request: LoopRequest) => void
@@ -107,6 +109,12 @@ export class Core {
    */
   private held: Array<{ msg: Msg; edit?: true } | { deleted: [string, string] }> | null = null
   private ticking: Promise<void> = Promise.resolve()
+  /**
+   * Messages with files the router is being asked about. It has the files read first, and a long
+   * voice memo takes minutes: until it has answered, or failed to, they are nobody's yet, however
+   * long their wait for it (ROUTER_WAIT_MS) has been over.
+   */
+  private atRouter = new Set<string>()
   /** Permission prompts still waiting, by request id, with the tool each is for. */
   private pendingPermissions = new Map<string, string>()
   /** The names of the people and agents this agent knows, by id. */
@@ -133,6 +141,9 @@ export class Core {
       previewer: options.previewer ?? null,
       report: options.report ?? null,
       passing: Boolean(options.passer),
+      atRouter: id => this.atRouter.has(id),
+      again: () => void this.tick(),
+      filesHoldMs: options.filesHoldMs,
     })
     this.actions = new Actions({
       config, store, transport, watch, outbox, channelOf, now, log,
@@ -376,7 +387,12 @@ export class Core {
     const { dueAt, routed } = first
     this.record(msg, state, dueAt, missed, channel)
     if ((kind === 'agent' || kind === 'cli') && !options.contextOnly) this.lookForLoop(msg, channel)
-    if (routed) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
+    if (routed) {
+      if (msg.attachments.length > 0) this.atRouter.add(msg.id)
+      void this.route(msg, channel, kind, addressed)
+        .catch(e => this.log(`router: ${e}`))
+        .finally(() => this.atRouter.delete(msg.id))
+    }
     if (kind === 'self' && !this.outbox.sentHere(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
       const target = msg.replyToId ? this.store.get(msg.replyToId) : null
@@ -449,6 +465,8 @@ export class Core {
       agent: { id: this.selfId, state: session.state === 'working' ? 'working' : 'idle', open: this.openForPeople().length, work },
     })
     if (!answer) return
+    // decided: what is handed over from here on no longer waits for it
+    this.atRouter.delete(msg.id)
     const { wake: picked, reading, attachments: previews, loop } = answer
     const row = this.store.get(msg.id)
     if (!row) return
@@ -484,7 +502,7 @@ export class Core {
     // when the others passed, nobody told the sender)
     const shownOnly = row.state === 'context' && row.shown === 1 && row.deliveredAt === null
     if (shownOnly && picked.includes(this.selfId) && row.addressed !== 'someone_else') {
-      await handOver({ given: true })
+      await handOver({ given: true, ...(previews ? { previews } : {}) })
       return
     }
     if (row.state !== 'queued') return

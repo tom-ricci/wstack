@@ -1,10 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { rmSync, writeFileSync } from 'fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { fetchFiles, routing, type ManagerService } from '@wstack/post-office/agent.ts'
 import { attachmentBlock, checkedFiles, checkedImages, FILE_LIMITS, fileKind, unread } from '@wstack/common/attachments.ts'
-import { convert, convertFile } from '@wstack/converter/convert.ts'
+import { answer, convert, convertFile, cpus } from '@wstack/converter/convert.ts'
 import { decide, judgeLoop, readAnswer } from './decide.ts'
 import { createLoops, LOOP_JUDGE, LOOP_SHOWN, loopPrompt, parseLoop, remoteLoop, type LoopEvent, type LoopRequest, type LoopVerdict } from './loops.ts'
 import { createRouter, remoteAsk, remoteConvert, type RouterConfig } from './router.ts'
@@ -213,6 +213,87 @@ describe('the converter', () => {
     } finally {
       server.stop(true)
       rmSync(socket, { force: true })
+    }
+  })
+
+  // stand-ins for the programs: ffmpeg leaves three pieces, and whisper says which one it was given
+  const programs = (whisper: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'memo-'))
+    const script = (name: string, body: string) => {
+      writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+      return join(dir, name)
+    }
+    return {
+      dir,
+      config: {
+        whisperModel: 'm',
+        ffprobe: script('ffprobe', 'echo 1500.2'),
+        ffmpeg: script('ffmpeg', 'for a; do last=$a; done; d=$(dirname "$last"); touch $d/piece00000.wav $d/piece00001.wav $d/piece00002.wav'),
+        whisper: script('whisper', whisper),
+      },
+    }
+  }
+  const memo = { index: 0, name: 'voice-message.ogg', type: 'audio/ogg', data: 'aGk=' }
+
+  test('a voice memo is transcribed whole, past the time the other files have', async () => {
+    const { dir, config } = programs('basename "$4" .wav; head -c 5000 /dev/zero | tr "\\0" x')
+    try {
+      const [text, heard] = await convert(config, [{ ...memo, index: 1 }, { index: 0, name: 'a.txt', type: 'text/plain', data: 'aGk=' }], Date.now() - FILE_LIMITS.messageMs)
+      expect(text).toEqual({ index: 0, error: "the time for this message's files ran out" })
+      expect(heard).toMatchObject({ index: 1, seconds: 1500 })
+      expect(heard!.text).toMatch(/^piece00000 x{5000} piece00001 x{5000} piece00002 x{5000}$/)
+      // the agent has every word; the router what fits in its budget
+      const listed = [{ name: 'a.txt', type: 'text/plain', size: 2 }, { name: 'voice-message.ogg', type: 'audio/ogg', size: 2 }]
+      expect(attachmentBlock(listed, [text!, heard!], true).text).toContain(heard!.text!)
+      expect(attachmentBlock(listed, [text!, heard!]).text).toContain(`…truncated, ${heard!.text!.length} chars total`)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('a voice memo that fails part of the way has what was heard by then, and says so', async () => {
+    const { dir, config } = programs('case "$4" in *00001*) exit 1;; esac; echo some words')
+    try {
+      expect(await convert(config, [memo])).toEqual([{ index: 0, seconds: 1500, text: 'some words', chars: 10, note: 'transcribed the first 10:00 only; then speech-to-text failed' }])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('says it is still at work, for as long as it takes; one gone silent is given up on, and one nobody waits for stops', async () => {
+    let gone = false
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      idleTimeout: 1,
+      fetch: () => answer(async () => (await Bun.sleep(2500), [{ index: 0, text: 'done' }]), 50),
+    })
+    const silent = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => answer(left => new Promise(resolve => left.addEventListener('abort', () => ((gone = true), resolve([])))), 60_000),
+    })
+    try {
+      // past the server's idle limit, and past the time it may be silent
+      expect(await remoteConvert(server.url.href, fetch, 1000)([memo])).toEqual([{ index: 0, text: 'done' }])
+      await expect(remoteConvert(silent.url.href, fetch, 200)([memo])).rejects.toThrow('the converter went silent')
+      await Bun.sleep(100)
+      expect(gone).toBe(true)
+    } finally {
+      server.stop(true)
+      silent.stop(true)
+    }
+  })
+
+  test("whisper gets as many threads as the container may use cpus, not the machine's count", () => {
+    const file = join(tmpdir(), `cpu-max-${process.pid}`)
+    try {
+      writeFileSync(file, '100000 100000\n')
+      expect(cpus(file)).toBe(1)
+      writeFileSync(file, 'max 100000\n')
+      expect(cpus(file)).toBe(cpus('/nonexistent'))
+    } finally {
+      rmSync(file, { force: true })
     }
   })
 

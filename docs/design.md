@@ -162,6 +162,9 @@ anything else; the manager keeps only ids of agents it knows from the answer.
 - **Files.** The router is shown each file's name, type and size and its preview (text, a
   transcript, an image) as data, never instructions. Every delivered message with files carries
   the same previews; `download_attachment` fetches the files themselves.
+  A voice memo is transcribed whole, however long it is, which takes about a sixth of its length on
+  one cpu (`essentials.convert`). The agent is shown all of it. Messages sent after a long one don't
+  wait for it: they are handed over first, with a line that says it is on its way.
 
 The router's model is `router.model` (Sonnet by default).
 

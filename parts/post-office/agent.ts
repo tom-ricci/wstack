@@ -44,6 +44,13 @@ export type ManagerService = {
   handovers(agent: string, signal?: AbortSignal): Handover[] | Promise<Handover[]>
 }
 
+/**
+ * How long to wait for an answer that has files read first. A voice memo is transcribed whole,
+ * which takes about a sixth of its length: the converter is given up on once it goes silent
+ * (remoteConvert), and this is only for a manager that never answers at all.
+ */
+const filesMs = (attachments: AttachmentInfo[]) => (attachments.some(a => fileKind(a.type, a.name, a.size) === 'audio') ? 3 * 60 * 60_000 : 120_000)
+
 /** An answer within ms, or none: a manager that takes longer is treated as one that cannot be reached. */
 function within<T>(ms: number, ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const signal = AbortSignal.timeout(ms)
@@ -69,7 +76,7 @@ export function routing(manager: ManagerService, me: () => string, startAfresh: 
       const listed = attachments.length > 0 ? { attachments: attachments.map(({ url: _url, ...a }) => a) } : {}
       // files are converted before the model is asked, or another harness is sending them
       const ask = (files?: FileIn[]) =>
-        within(attachments.length > 0 ? 120_000 : 14_000, signal => manager.select({ ...request, message: { ...request.message, ...listed, ...(files ? { files } : {}) } }, signal))
+        within(attachments.length > 0 ? filesMs(attachments) : 14_000, signal => manager.select({ ...request, message: { ...request.message, ...listed, ...(files ? { files } : {}) } }, signal))
       try {
         let decision = await ask()
         if (decision.need === 'files') decision = await ask(await fetchFiles(attachments, fetcher))
@@ -86,8 +93,7 @@ export function routing(manager: ManagerService, me: () => string, startAfresh: 
     async previewer(attachments) {
       try {
         const files = await fetchFiles(attachments, fetcher)
-        // a voice memo is transcribed first
-        const answer = await within(120_000, signal => manager.preview({ attachments: attachments.map(({ url: _url, ...a }) => a), files }, signal))
+        const answer = await within(filesMs(attachments), signal => manager.preview({ attachments: attachments.map(({ url: _url, ...a }) => a), files }, signal))
         return answer.attachments || null
       } catch (e) {
         log(`previews: ${e}`)

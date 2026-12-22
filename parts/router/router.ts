@@ -17,7 +17,7 @@
  */
 
 import { appendFileSync } from 'fs'
-import { attachmentBlock, FILE_LIMITS, unread, type AttachmentInfo, type FileIn, type ImageIn, type Preview } from '@wstack/common/attachments.ts'
+import { attachmentBlock, FILE_LIMITS, SILENT_MS, unread, type AttachmentInfo, type FileIn, type ImageIn, type Preview } from '@wstack/common/attachments.ts'
 import { localAsk } from './decide.ts'
 import { convert as convertHere } from '@wstack/converter/convert.ts'
 
@@ -221,21 +221,44 @@ export function remoteAsk(config: RouterConfig, fetcher: typeof fetch = fetch): 
   }
 }
 
-/** Asks the converter (convert.ts), at a unix socket (a path) or an http address. */
-export function remoteConvert(address: string, fetcher: typeof fetch = fetch): Convert {
+/**
+ * Asks the converter (convert.ts), at a unix socket (a path) or an http address. A long voice memo
+ * takes it minutes. It sends a space now and then while it works, so it is given up on when it has
+ * been silent for silentMs, and not by how long it takes.
+ */
+export function remoteConvert(address: string, fetcher: typeof fetch = fetch, silentMs = SILENT_MS): Convert {
   const socket = address.startsWith('/')
   return async files => {
-    const response = await fetcher(socket ? 'http://converter/convert' : new URL('/convert', address).href, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ files }),
-      // the converter's own deadline for a message, and a little
-      signal: AbortSignal.timeout(FILE_LIMITS.messageMs + 5000),
-      ...(socket ? { unix: address } : {}),
-    } as RequestInit)
-    if (!response.ok) throw new Error(`the converter answered ${response.status}`)
-    const previews = (await response.json()) as Preview[]
-    return Array.isArray(previews) ? previews : []
+    const silent = new AbortController()
+    let timer: Timer | undefined
+    const heard = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => silent.abort(new Error('the converter went silent')), silentMs)
+    }
+    heard()
+    try {
+      const response = await fetcher(socket ? 'http://converter/convert' : new URL('/convert', address).href, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ files }),
+        signal: silent.signal,
+        // bun's own limit of five minutes for a whole request
+        timeout: false,
+        ...(socket ? { unix: address } : {}),
+      } as RequestInit)
+      if (!response.ok) throw new Error(`the converter answered ${response.status}`)
+      const text = new TextDecoder()
+      let said = ''
+      for await (const piece of response.body!) {
+        heard()
+        said += text.decode(piece, { stream: true })
+      }
+      const previews = JSON.parse(said) as Preview[] | { error?: unknown }
+      if (!Array.isArray(previews)) throw new Error(`the converter failed: ${String(previews?.error).slice(0, 150)}`)
+      return previews
+    } finally {
+      clearTimeout(timer)
+    }
   }
 }
 
