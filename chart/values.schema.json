@@ -11,6 +11,54 @@
         "depth": { "type": "integer", "minimum": 1, "description": "how deep subagents may nest: 1, they can't start their own" }
       }
     },
+    "skills": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9]([-a-z0-9]{0,62}[a-z0-9])?$" },
+      "additionalProperties": {
+        "anyOf": [
+          { "const": false, "description": "not this one of the office's" },
+          {
+            "type": "object",
+            "required": ["repo", "commit"],
+            "additionalProperties": false,
+            "properties": {
+              "repo": { "type": "string", "pattern": "^([-._A-Za-z0-9]+/[-._A-Za-z0-9]+|https://[^ ]+)$", "description": "the repository: owner/name on GitHub, or an https address" },
+              "commit": { "type": "string", "pattern": "^[0-9a-f]{40}$", "description": "the whole commit it is taken from" },
+              "path": { "type": "string", "pattern": "^[A-Za-z0-9_][^ ]*$", "not": { "pattern": "(^|/)\\.\\.(/|$)" }, "description": "the skill's folder in it, with its SKILL.md (the repository's root otherwise)" }
+            }
+          }
+        ]
+      }
+    },
+    "mcpServers": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z0-9]([-a-z0-9]{0,30}[a-z0-9])?$" },
+      "additionalProperties": {
+        "anyOf": [
+          { "const": false, "description": "not this one of the office's" },
+          {
+            "type": "object",
+            "required": ["url"],
+            "additionalProperties": false,
+            "properties": {
+              "url": { "type": "string", "pattern": "^https?://", "description": "where the server is" },
+              "type": { "enum": ["http", "sse"], "description": "how it is spoken to (http; sse only for Claude agents)" },
+              "headers": { "type": "object", "additionalProperties": { "type": "string" }, "description": "headers for every request, e.g. Authorization" }
+            }
+          },
+          {
+            "type": "object",
+            "required": ["command"],
+            "additionalProperties": false,
+            "properties": {
+              "command": { "type": "string", "description": "a program of the agent's image (or npx, uvx)" },
+              "args": { "type": "array", "items": { "type": "string" } },
+              "env": { "type": "object", "additionalProperties": { "type": "string" } }
+            }
+          }
+        ]
+      }
+    },
     "permissionName": {
       "enum": [
         "CreateInstantInvite", "KickMembers", "BanMembers", "Administrator", "ManageChannels",
@@ -137,6 +185,8 @@
     "fast": { "type": "boolean", "description": "fast mode for every agent (Claude Code's --fast-mode on, Codex's service_tier fast); an agent's own wins" },
     "permissions": { "enum": ["bypass", "auto", "ask"], "description": "what checks every agent's actions: nothing, the harness's own reviewer (asking the admins when it can't decide), or the admins every time; an agent's own wins" },
     "subagents": { "$ref": "#/definitions/subagents", "description": "the subagents an agent's session may run: how many at once, how deep; unset, its harness's default. An agent's own wins, key by key" },
+    "skills": { "$ref": "#/definitions/skills", "description": "skills every agent gets, by name, each a folder of a git repository at a commit; an agent's own win, and false leaves one out" },
+    "mcpServers": { "$ref": "#/definitions/mcpServers", "description": "MCP servers every agent gets, by name; an agent's own win, and false leaves one out. ${secret:<file>} in a header, an argument or an env is that file of the agent's secrets" },
     "codex": {
       "type": "object",
       "additionalProperties": false,
@@ -409,6 +459,8 @@
           "fast": { "type": "boolean", "description": "fast mode for this agent, over the office's" },
           "permissions": { "enum": ["bypass", "auto", "ask"], "description": "what checks this agent's actions, over the office's" },
           "subagents": { "$ref": "#/definitions/subagents", "description": "its own subagent limits, key by key over the office's" },
+          "skills": { "$ref": "#/definitions/skills", "description": "its own skills, over the office's by name; false leaves out one of the office's" },
+          "mcpServers": { "$ref": "#/definitions/mcpServers", "description": "its own MCP servers, over the office's by name; false leaves out one of the office's" },
           "git": {
             "type": "object",
             "properties": { "email": { "type": "string" } },

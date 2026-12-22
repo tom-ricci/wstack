@@ -18,6 +18,7 @@
 
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import type { ExtraServer } from '../extras.ts'
 import type { Harness, HarnessSession, Permissions, SessionEvent, StartOptions } from '../harness.ts'
 import type { UserMessage } from '../session-host.ts'
 import type { Usage } from '../usage.ts'
@@ -91,6 +92,19 @@ export function threadPermissions(mode: Permissions): { approvalPolicy?: string;
     sandbox: 'workspace-write',
     config: { 'sandbox_workspace_write.writable_roots': [process.env.HOME ?? '/home/claude', '/shared'], 'sandbox_workspace_write.network_access': false },
   }
+}
+
+/**
+ * The chart's MCP servers as a thread's config. Codex asks about an MCP tool that writes even with no
+ * sandbox, so with bypass, where nothing asks, their tools are approved ahead.
+ */
+export function codexServers(servers: Record<string, ExtraServer>, mode: Permissions): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(servers).map(([name, s]) => [
+      `mcp_servers.${name}`,
+      { ...('url' in s ? { url: s.url, ...(s.headers ? { http_headers: s.headers } : {}) } : s), ...(mode === 'bypass' ? { default_tools_approval_mode: 'approve' } : {}) },
+    ]),
+  )
 }
 
 /** The plan's windows as usage.ts knows them: the shorter one is the five-hour window, the longer the week. */
@@ -302,6 +316,7 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         // the thread's config sets these too (checked against the real app-server in codex.test.ts)
         ...(options.subagents ? { 'agents.max_concurrent_threads_per_session': options.subagents } : {}),
         ...(options.subagentDepth ? { 'agents.max_depth': options.subagentDepth } : {}),
+        ...codexServers(o.mcpServers ?? {}, o.permissions),
       },
     }
     const saved = savedThread(options.stateDir)

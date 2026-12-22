@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`skills`](#skills) · [`mcpServers`](#mcpservers) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -421,6 +421,27 @@ Type: object. Default: `{}`.
 | `subagents.concurrent` | integer |  | how many subagents at once, besides the agent itself |
 | `subagents.depth` | integer |  | how deep subagents may nest: 1, they can't start their own |
 
+## skills
+
+skills every agent gets, by name: a folder with a SKILL.md, of a git repository, at a commit (all 40 characters, so what an agent runs changes only here). An agent's own skills win by name, and false leaves out one of the office's. They are put in place at every start, over an edited copy, and removed once they are no longer listed; a skill an agent installed itself stays. E.g.
+
+```yaml
+grilling: { repo: owner/skills, commit: 0123456789abcdef0123456789abcdef01234567, path: skills/grilling }
+```
+
+Type: map of any. Default: `{}`.
+
+## mcpServers
+
+MCP servers every agent gets besides the office's tools, by name: one at a url, or a command the agent runs. An agent's own win by name, and false leaves out one of the office's. ${secret:&lt;file>} is that file of the agent's secrets (agents[].secrets); an agent without it goes without the server. E.g.
+
+```yaml
+linear: { url: https://mcp.linear.app/mcp, headers: { Authorization: "Bearer ${secret:linear}" } }
+files: { command: npx, args: [-y, "some-mcp-server@1.2.3"], env: { TOKEN: "${secret:files}" } }
+```
+
+Type: map of any. Default: `{}`.
+
 ## git
 
 the agents' git author is their displayName, with this email (the GitHub account's noreply address, say; &lt;id>@wstack.invalid without one). Every commit and tag is signed with a key the agent makes on its first start (~/.ssh/signing_ed25519.pub: add it to the account as a signing key). An agent's own git.email wins
@@ -481,6 +502,7 @@ harness       claude or codex, over the office's
 model, effort, fast, permissions, subagents, git.email, github.login, env, image: its own, over
               the office's
               (model and effort for its harness)
+skills, mcpServers  its own, by name over the office's (false: not this one)
 secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
               { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
 remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude;
@@ -513,6 +535,8 @@ Each entry needs `id`.
 | `agents[].subagents` | object |  | its own subagent limits, key by key over the office's |
 | `agents[].subagents.concurrent` | integer |  | how many subagents at once, besides the agent itself |
 | `agents[].subagents.depth` | integer |  | how deep subagents may nest: 1, they can't start their own |
+| `agents[].skills` | map of any |  | its own skills, over the office's by name; false leaves out one of the office's |
+| `agents[].mcpServers` | map of any |  | its own MCP servers, over the office's by name; false leaves out one of the office's |
 | `agents[].git` | object |  | this agent's git email, over the office's |
 | `agents[].git.email` | string |  |  |
 | `agents[].github` | object |  | the GitHub account this agent's token belongs to, over the office's |

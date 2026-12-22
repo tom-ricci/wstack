@@ -6,6 +6,7 @@
  * every harness.
  */
 
+import type { ExtraServer } from './extras.ts'
 import type { UserMessage, PermissionResult } from './session-host.ts'
 import type { Usage } from './usage.ts'
 
@@ -46,6 +47,8 @@ export type StartOptions = {
   /** The session's input, for as long as it runs. */
   input: AsyncIterable<UserMessage>
   tools: Tools
+  /** More MCP servers, by name: the chart's, with their secrets filled in (extras.ts). */
+  mcpServers?: Record<string, ExtraServer>
   /** Continue the conversation the folder has (true), or start a new one. */
   resume: boolean
   /**

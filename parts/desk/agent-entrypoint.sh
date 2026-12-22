@@ -19,6 +19,7 @@
 #   WSTACK_GIT_EMAIL       its git email
 #   WSTACK_GITHUB_LOGIN    optional: the GitHub account its token belongs to
 #   WSTACK_REMOTE_CONTROL  optional: its Remote Control name
+#   WSTACK_EXTRAS          optional: path to the skills and MCP servers the chart gives it (extras.ts)
 # and, when the chart mounts them, the GitHub token in /run/wstack/github/token.
 set -eu
 
@@ -126,10 +127,17 @@ fi
 # install, not cp: the image's copy is read-only (it is in the nix store), and cp would give the
 # home's copy its mode, so the next start couldn't write over it
 # (Claude Code reads skills from ~/.claude/skills, Codex from ~/.agents/skills)
+skills="$HOME/.claude/skills"
+[ "$harness" = codex ] && skills="$HOME/.agents/skills"
 if [ -f "$etc/skills/find-skills/SKILL.md" ]; then
-  skills="$HOME/.claude/skills"
-  [ "$harness" = codex ] && skills="$HOME/.agents/skills"
   install -D -m 0644 "$etc/skills/find-skills/SKILL.md" "$skills/find-skills/SKILL.md"
+fi
+
+# the chart's skills, over the ones the image has; one that can't be fetched stops nothing. It runs
+# without any too, to take out what the chart no longer lists
+if [ -n "${WSTACK_EXTRAS:-}" ] || [ -f "$state/skills.json" ]; then
+  mkdir -p "$skills"
+  bun "$here/extras.ts" "$skills" || echo "skills: could not put the chart's in place"
 fi
 
 # a refused request ends the turn with an error instead of opening a dialog nobody would answer

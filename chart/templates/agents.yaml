@@ -9,6 +9,7 @@ automountServiceAccountToken: false
 {{- range $agent := .Values.agents }}
 {{- $config := include "wstack.harness" (dict "root" $ "agent" $agent) | fromJson -}}
 {{- $_ := set $config "postOffice" (printf "ws://manager.%s.svc:8765/link" $ns) }}
+{{- $extras := include "wstack.extras" (dict "root" $ "agent" $agent) | fromJson }}
 {{- $introduction := include "wstack.introduction" (dict "root" $ "agent" $agent) }}
 ---
 apiVersion: v1
@@ -18,6 +19,10 @@ metadata:
   namespace: {{ $ns }}
 data:
   config.json: {{ toPrettyJson $config | quote }}
+  {{- with $extras }}
+  # the skills and MCP servers the chart gives it (parts/desk/extras.ts); secrets stay as names
+  extras.json: {{ toPrettyJson . | quote }}
+  {{- end }}
   {{- with $agent.instructions }}
   # the agent's own CLAUDE.md in ~/desk
   CLAUDE.md: {{ . | quote }}
@@ -47,7 +52,7 @@ spec:
         {{- include "wstack.hostLabels" (dict "root" $ "agent" $agent) | nindent 8 }}
       annotations:
         # a changed config or CLAUDE.md restarts the agent
-        checksum/config: {{ printf "%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") $introduction | sha256sum }}
+        checksum/config: {{ printf "%s%s%s%s" (toPrettyJson $config) ($agent.instructions | default "") $introduction (ternary (toPrettyJson $extras) "" (gt (len $extras) 0)) | sha256sum }}
     spec:
       serviceAccountName: agent
       automountServiceAccountToken: false
@@ -73,6 +78,10 @@ spec:
             {{- if $agent.instructions }}
             - name: AGENT_INSTRUCTIONS
               value: /config/CLAUDE.md
+            {{- end }}
+            {{- if $extras }}
+            - name: WSTACK_EXTRAS
+              value: /config/extras.json
             {{- end }}
             - name: IS_SANDBOX
               value: "1"
