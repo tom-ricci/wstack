@@ -101,6 +101,8 @@ const manager: ManagerService = {
   preview: request => router.preview(request),
   pass: request => counted(router.pass(request)),
   handovers: agent => router.handovers(agent),
+  // no case runs long enough for a loop check (timing.loopCheckEvery)
+  loop: async () => {},
   report: async report => {
     console.log(`  ${names([report.agent])[0]}'s turn failed: ${report.error ?? 'no reason given'}`)
     return {}
