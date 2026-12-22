@@ -76,6 +76,8 @@ export class Handoff {
   private readonly idleTokens: number
   private tokens = 0
   private turnEndedAt: number | null = null
+  /** A turn is being stopped to ask for a handoff. */
+  private interrupting = false
   /** The pod is shutting down: once the note is written, stop instead of restarting. */
   private draining = false
 
@@ -112,7 +114,7 @@ export class Handoff {
 
   /** A handoff is asked for, or under way: the turn ending now may be the one that writes it. */
   get pending(): boolean {
-    return this.phase !== 'running'
+    return this.phase !== 'running' || this.interrupting
   }
 
   /** The file a request's note goes to. */
@@ -219,7 +221,12 @@ export class Handoff {
     const ratio = tokens / window
     if (busy && ratio >= this.hard) {
       this.actions.log(`handoff: past the second mark mid-turn (${tokens} of ${window} tokens); interrupting for a handoff`)
-      await this.actions.interrupt()
+      this.interrupting = true
+      try {
+        await this.actions.interrupt()
+      } finally {
+        this.interrupting = false
+      }
       this.ask('Your context is getting long, so your turn was stopped')
     } else if (!busy && ratio >= this.soft) {
       this.actions.log(`handoff: past the first mark (${tokens} of ${window} tokens); asking for a handoff`)

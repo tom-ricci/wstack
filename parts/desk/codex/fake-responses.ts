@@ -4,12 +4,16 @@
  * the tools Codex offered), and every request is kept for the test to look at.
  */
 
-export type Step = { text: string; delayMs?: number } | { tool: string; args: Record<string, unknown>; delayMs?: number }
+/** tokens: how long the conversation is said to be by then. */
+export type Step = ({ text: string } | { tool: string; args: Record<string, unknown> }) & { delayMs?: number; tokens?: number }
+
+/** What the fake answers with, in order; a step can depend on the request it answers. */
+export type Script<R> = (Step | ((request: R) => Step))[]
 
 type Request = { input?: unknown[]; tools?: { name?: string; type?: string; tools?: { name?: string }[] }[] }
 
 /** requireAuth: a request without an Authorization header is refused (401), as OpenAI's is. */
-export function fakeResponses(script: Step[], options: { requireAuth?: boolean } = {}) {
+export function fakeResponses(script: Script<Request>, options: { requireAuth?: boolean } = {}) {
   const requests: Request[] = []
   /** Each request's Authorization header, refused ones too. */
   const auth: (string | null)[] = []
@@ -26,7 +30,8 @@ export function fakeResponses(script: Step[], options: { requireAuth?: boolean }
       const body = (await req.json()) as Request
       requests.push(body)
       n++
-      const step = script.shift() ?? { text: `done ${n}` }
+      const next = script.shift() ?? { text: `done ${n}` }
+      const step = typeof next === 'function' ? next(body) : next
       if (step.delayMs) await Bun.sleep(step.delayMs)
       const id = `resp_${n}`
       let item: Record<string, unknown>
@@ -37,7 +42,8 @@ export function fakeResponses(script: Step[], options: { requireAuth?: boolean }
       } else {
         item = { type: 'message', role: 'assistant', id: `msg_${n}`, status: 'completed', content: [{ type: 'output_text', text: step.text, annotations: [] }] }
       }
-      const usage = { input_tokens: 1000 * n, input_tokens_details: { cached_tokens: 0 }, output_tokens: 10, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: 1000 * n + 10 }
+      const input = step.tokens ?? 1000 * n
+      const usage = { input_tokens: input, input_tokens_details: { cached_tokens: 0 }, output_tokens: 10, output_tokens_details: { reasoning_tokens: 0 }, total_tokens: input + 10 }
       const stream =
         sse('response.created', { response: { id } }) +
         sse('response.output_item.done', { output_index: 0, item }) +

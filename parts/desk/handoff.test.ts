@@ -84,6 +84,14 @@ describe('handoffs, with compaction as the safety net', () => {
     expect(events).toHaveLength(2)
   })
 
+  test('the turn it stops ends while a handoff is pending, not as a turn that is done', async () => {
+    let during: boolean | null = null
+    const h: Handoff = new Handoff({ stateDir: mkdtempSync(join(tmpdir(), 'handoff-')) }, { send: () => {}, interrupt: async () => void (during = h.pending), restart: () => {}, log: () => {} })
+    expect(h.pending).toBe(false)
+    await h.onUsage(910_000, WINDOW, true)
+    expect([during, h.pending]).toEqual([true, true])
+  })
+
   test('after a compaction: asked for if nothing was written, checked if it was, and each request has its own id', async () => {
     const { h, events, write, tick, asked } = setup()
     h.onCompacted() // no request open: ask

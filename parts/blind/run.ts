@@ -228,6 +228,7 @@ async function session(): Promise<void> {
   const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, log)
   const tools = ((await (await gateway('/blind/tools')).json()) as { tools: unknown[] }).tools
   let current: HarnessSession | null = null
+  let restarting = false
 
   const handoff = new Handoff(
     { stateDir },
@@ -236,8 +237,10 @@ async function session(): Promise<void> {
       interrupt: () => host.interrupt(current),
       restart: reason => {
         log(`restarting: ${reason}`)
+        restarting = true
+        // closing it usually ends its events, and the process with them (below)
         current?.close()
-        setTimeout(() => process.exit(RESTART), 1000)
+        setTimeout(() => process.exit(RESTART), 10_000)
       },
       log,
     },
@@ -322,7 +325,7 @@ async function session(): Promise<void> {
     }
   }
   log('the session ended')
-  process.exit(0)
+  process.exit(restarting ? RESTART : 0)
 }
 
 if (import.meta.main) {
