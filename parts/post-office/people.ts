@@ -11,6 +11,11 @@
  *   manager config's `dms` on a program), each in its own stream of events, and a program answers
  *   in the DM.
  *
+ * - A post: a program with a channel of its own (the manager config's `channel` on a program) posts
+ *   its messages there, for the router to give to whichever agent fits. The mailboxes take what the
+ *   office bot posts in that channel for the program's message (classify.ts), and nothing else of
+ *   the bot's.
+ *
  * Everything is kept in SQLite beside the mailboxes, so a restart of the manager loses no card or
  * answer, and a card's buttons still work after one. A program signs in with its program token
  * (senders.ts), and sees only its own cards and events. The API is in README.md, "Programs asking
@@ -48,6 +53,8 @@ export interface OfficeChat {
   /** Sends an admin a DM; long text is split. The ids of the messages sent. */
   dm(user: string, text: string, replyTo?: string): Promise<string[]>
   typing(user: string): Promise<void>
+  /** Posts one message in a channel, the whole text as a file with it when it is too long. The message's id. */
+  say(channel: string, text: string, key: string): Promise<string>
 }
 
 export type PeopleOptions = {
@@ -59,6 +66,8 @@ export type PeopleOptions = {
   opsChannel?: string
   /** The programs that take what admins DM the office bot. */
   dmPrograms?: string[]
+  /** The programs that post in a channel of their own, and which. */
+  channels?: Record<string, string>
   /** The program a request's bearer token belongs to (PostOffice.program). */
   program: (request: Request) => string | null
   log?: (line: string) => void
@@ -146,8 +155,11 @@ export class People {
       CREATE UNIQUE INDEX IF NOT EXISTS asks_key ON asks (program, key) WHERE key IS NOT NULL;
       CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY AUTOINCREMENT, program TEXT NOT NULL, type TEXT NOT NULL,
         data TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS posts (program TEXT NOT NULL, key TEXT NOT NULL, message TEXT NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY (program, key));
     `)
     this.db.query('DELETE FROM events WHERE at < ?').run(Date.now() - KEEP_EVENTS_MS)
+    this.db.query('DELETE FROM posts WHERE at < ?').run(Date.now() - KEEP_EVENTS_MS)
   }
 
   /** The office bot is up (or gone): cards that could not be posted yet are posted now. */
@@ -163,7 +175,7 @@ export class People {
   async fetch(request: Request): Promise<Response | null> {
     const url = new URL(request.url)
     const path = url.pathname
-    if (!/^\/(ask|events|dm)(\/|$)/.test(path)) return null
+    if (!/^\/(ask|events|dm|post)(\/|$)/.test(path)) return null
     const program = this.options.program(request)
     if (!program) return Response.json({ error: 'a valid program token is needed' }, { status: 401 })
     try {
@@ -178,6 +190,7 @@ export class People {
       }
       if (m === 'GET' && path === '/events') return Response.json(await this.events(program, url.searchParams.get('after'), seconds(url)))
       if (m === 'POST' && path === '/dm') return Response.json(await this.dmOut(await body(request)))
+      if (m === 'POST' && path === '/post') return Response.json(await this.postOut(program, await body(request)))
       if (m === 'POST' && path === '/dm/typing') {
         await this.chatOr503().typing(this.admin((await body(request)).user))
         return Response.json({ ok: true })
@@ -269,6 +282,25 @@ export class People {
     if (typeof b.text !== 'string' || !b.text.trim()) throw new Refused('nothing to say')
     if (b.text.length > 16_000) throw new Refused('at most 16000 characters')
     return { messages: await this.chatOr503().dm(user, b.text, b.replyTo) }
+  }
+
+  /**
+   * A program's message in its channel. The same key posts once: a program that did not hear back
+   * asks again with it, and gets the message already there.
+   */
+  private async postOut(program: string, b: { text?: string; key?: string }): Promise<{ message: string }> {
+    const channel = this.options.channels?.[program]
+    if (!channel) throw new Refused('this program has no channel to post in', 403)
+    if (typeof b.text !== 'string' || !b.text.trim()) throw new Refused('nothing to say')
+    if (b.text.length > 16_000) throw new Refused('at most 16000 characters')
+    if (typeof b.key !== 'string' || !b.key || b.key.length > 200) throw new Refused('key is text of at most 200 characters')
+    const held = () => this.db.query('SELECT message FROM posts WHERE program = ? AND key = ?').get(program, b.key!) as { message: string } | null
+    const before = held()
+    if (before) return before
+    const message = await this.chatOr503().say(channel, b.text, `${program}:${b.key}`)
+    this.db.query('INSERT OR IGNORE INTO posts (program, key, message, at) VALUES (?, ?, ?, ?)').run(program, b.key, message, Date.now())
+    this.log(`people: ${program} posted ${message}`)
+    return held() ?? { message }
   }
 
   /** An admin to DM: the one named (it has to be an admin), else the first. */

@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { ManagerBot, type commands } from './bot.ts'
-import { botIdOfToken, createManager, DeskAway, fillBotIds, kubernetesRunner, type ManagedAgent, type ManagerConfig, type Runner } from './manager.ts'
+import { botIdOfToken, createManager, DeskAway, fillBotIds, kubernetesRunner, postsOf, type ManagedAgent, type ManagerConfig, type Runner } from './manager.ts'
 
 const agents: ManagedAgent[] = [
   { id: '101', name: 'Ada', mailbox: 'ada', pod: 'agent-ada-0', statefulSet: 'agent-ada' },
@@ -207,4 +207,12 @@ describe('bot ids from tokens', () => {
     expect(mailboxes[0]!.config.agents).toEqual(['104234567890123456'])
     expect(mailboxes[1]!.config.agents).toEqual(['101234567890123456'])
   })
+})
+
+test("the programs with a channel, as the mailboxes know them: by the office bot's id, from its token", () => {
+  const config = { postOffice: { dir: '/x', mailboxes: [], programs: [{ name: 'airlock', tokenFile: '/a', channel: '800' }, { name: 'schedule', tokenFile: '/s' }] } }
+  const token = `${Buffer.from('123456789012345678').toString('base64')}.x.y`
+  expect(postsOf(config, token)).toEqual([{ author: '123456789012345678', program: 'airlock', channel: '800' }])
+  // no office bot: nobody posts for a program
+  expect(postsOf(config, '')).toEqual([])
 })

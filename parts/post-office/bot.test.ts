@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { brandingForm, brandingModal, buttons, cardMessage, commandServers, commands, form, press, respond, submit, type BotDeps, type Ops } from './bot.ts'
+import { brandingForm, brandingModal, buttons, cardMessage, commandServers, commands, form, press, programMessage, respond, submit, type BotDeps, type Ops } from './bot.ts'
 import { createManager, DeskAway, type ManagedAgent, type Runner } from './manager.ts'
 
 function fakeOps() {
@@ -293,4 +293,14 @@ describe('where /wstack is registered', () => {
     expect(await commandServers([], ['gone', 'dm', 'news'], failing, l => logged.push(l))).toEqual(['s2'])
     expect(logged).toEqual(['could not find the server of channel gone: Error: Unknown Channel'])
   })
+})
+
+test("a program's post is one message; one too long is cut short, with the whole of it in a file", () => {
+  expect(programMessage('short')).toEqual({ content: 'short' })
+  const long = 'x'.repeat(5000)
+  const m = programMessage(long)
+  expect(m.content.length).toBe(2000)
+  expect(m.content).toEndWith('the whole message is in the attached file, message.md)')
+  expect(m.files).toHaveLength(1)
+  expect(m.files![0]!.attachment.toString()).toBe(long)
 })

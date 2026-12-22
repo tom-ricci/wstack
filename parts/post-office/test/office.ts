@@ -48,6 +48,10 @@ export class FakeOfficeChat implements OfficeChat {
     this.typing_.push(user)
   }
 
+  async say(channel: string, text: string): Promise<string> {
+    return this.server.post(this.botId, channel, text).id
+  }
+
   /** What the office bot said last in a channel. */
   last(channel: string): string | undefined {
     return this.server.messages.filter(m => m.channelId === channel && m.authorId === this.botId).at(-1)?.content

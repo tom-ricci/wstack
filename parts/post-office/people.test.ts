@@ -119,6 +119,19 @@ describe('a program asks the admins, through the office bot', () => {
     expect(await after.press(data.id, 'ok', ADMIN)).toBeNull()
   })
 
+  test('a program posts in its own channel, once per key; one without a channel cannot', async () => {
+    const { chat, server, call } = office({ channels: { airlock: '600' } })
+    server.addChannel({ id: '600', kind: 'text', name: 'github' })
+    const first = await call<{ message: string }>('POST', '/post', { text: 'Fix the typo.', key: 'a-1' })
+    expect(first.status).toBe(200)
+    expect(chat.last('600')).toBe('Fix the typo.')
+    expect((await call<{ message: string }>('POST', '/post', { text: 'Fix the typo.', key: 'a-1' })).data).toEqual(first.data)
+    expect(server.messages.filter(m => m.channelId === '600')).toHaveLength(1)
+    expect((await call('POST', '/post', { text: 'x' })).status).toBe(400)
+    expect((await call('POST', '/post', { text: 'x', key: 'k' }, 'watcher-token')).status).toBe(403)
+    expect((await office({ channels: { airlock: '600' } }, false).call('POST', '/post', { text: 'x', key: 'k' })).status).toBe(503)
+  })
+
   test('a program withdraws a card it no longer needs', async () => {
     const { chat, people, call } = office()
     const { data } = await call<Question>('POST', '/ask', { title: 'x', buttons: [{ id: 'a', label: 'A' }] })

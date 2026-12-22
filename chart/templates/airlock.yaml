@@ -3,20 +3,23 @@
 {{- if $al.enabled }}
 {{- $agent := dict -}}
 {{- range .Values.agents }}{{ if eq .id $al.agent }}{{ $agent = . }}{{ end }}{{ end -}}
-{{- if not $agent }}{{ fail (printf "programs.airlock.agent: there is no agent %q" ($al.agent | default "")) }}{{ end -}}
+{{- if and $al.agent $al.channel }}{{ fail "programs.airlock: agent and channel are both set: its work goes to one agent, or to a channel for the router to give out" }}{{ end -}}
+{{- if not (or $al.agent $al.channel) }}{{ fail "programs.airlock: set channel (the router gives its work to whichever agent fits) or agent (it all goes to one)" }}{{ end -}}
+{{- if and $al.agent (not $agent) }}{{ fail (printf "programs.airlock.agent: there is no agent %q" $al.agent) }}{{ end -}}
+{{- if $al.channel }}{{ range list "opsChannel" "announcements" }}{{ if eq (get ($.Values.bot | default dict) . | default "") $al.channel }}{{ fail (printf "programs.airlock.channel is bot.%s too: airlock needs a channel of its own, since all the office bot posts there is taken for airlock's work" .) }}{{ end }}{{ end }}{{ end -}}
 {{- if not (.Values.bot | default dict).enabled }}{{ fail "programs.airlock needs the office bot (bot.enabled): its cards and the admins' chat go through it" }}{{ end -}}
 {{- if not .Values.admins }}{{ fail "programs.airlock needs admins: only they can decide on its cards" }}{{ end -}}
 {{- $gh := $al.github | default dict -}}
 {{- if not $gh.login }}{{ fail "programs.airlock.github.login is not set" }}{{ end -}}
-{{- $agentName := $agent.displayName | default $agent.name | default $agent.id -}}
+{{- $agentName := $agent.displayName | default $agent.name | default $agent.id | default "the agents" -}}
 {{- $config := dict
-  "agent" $agent.id
   "agentName" $agentName
   "dataDir" "/data"
   "intake" (printf "http://airlock-intake.%s.svc:8767" $ns)
   "admins" .Values.admins
   "github" (dict "login" $gh.login "owners" ($gh.owners | default list) "repos" ($gh.repos | default list))
 -}}
+{{- if $al.channel }}{{ $_ := set $config "channel" $al.channel }}{{ else }}{{ $_ := set $config "agent" $agent.id }}{{ end -}}
 {{- $intake := dict
   "port" 8767
   "host" "0.0.0.0"
@@ -24,7 +27,7 @@
   "agentName" $agentName
   "dir" "/data"
 -}}
-# airlock (programs/airlock): GitHub notifications for the agent it serves, through a card an admin
+# airlock (programs/airlock): GitHub notifications for the agents it serves, through a card an admin
 # approves. Its pod holds the GitHub token and its program token; its intake holds the Claude login
 apiVersion: v1
 kind: ConfigMap

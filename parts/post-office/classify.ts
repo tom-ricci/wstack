@@ -38,7 +38,13 @@ export class Classifier {
     return this.transport.me().id
   }
 
-  kindOf(authorId: string, webhook = false): SenderKind {
+  /** The program that posted this, through the office bot in the channel set for it. Null: none did. */
+  programOf(authorId: string, channelId: string): string | null {
+    return this.config.programPosts?.find(p => p.author === authorId && p.channel === channelId)?.program ?? null
+  }
+
+  /** channelId: where they said it, which decides for a program's posts alone. */
+  kindOf(authorId: string, webhook = false, channelId?: string): SenderKind {
     if (authorId === this.selfId) return 'self'
     if (this.config.agents.includes(authorId)) return 'agent'
     // the post office gives a caller on a line an id of this shape, and no one else (lines.ts)
@@ -50,6 +56,8 @@ export class Classifier {
     // a webhook in a channel listened in was made there by someone who runs the server: what it
     // posts counts as a member's message, and can wake an agent
     if (webhook) return 'member'
+    // so does what a program posts through the office bot, in its own channel
+    if (channelId !== undefined && this.programOf(authorId, channelId)) return 'member'
     return 'stranger'
   }
 
@@ -133,7 +141,7 @@ export class Classifier {
   /** Whether a missed message would be handed to the session on its own, not just kept as context. */
   wouldDeliver(msg: Msg, channel: ChannelInfo | null): boolean {
     if (msg.system) return false
-    const kind = this.kindOf(msg.authorId, msg.webhook)
+    const kind = this.kindOf(msg.authorId, msg.webhook, msg.channelId)
     const addressed = this.addressedOf(msg, channel)
     if (isPerson(kind)) return addressed !== 'someone_else'
     if (kind === 'cli') return channel?.kind === 'line'

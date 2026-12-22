@@ -215,10 +215,11 @@
         },
         "airlock": {
           "type": "object",
-          "description": "GitHub notifications for one agent, through cards an admin approves (programs/airlock). Needs bot.enabled and admins",
+          "description": "GitHub notifications for the agents, through cards an admin approves (programs/airlock). Needs bot.enabled and admins",
           "properties": {
             "enabled": { "type": "boolean", "description": "run airlock and its intake" },
-            "agent": { "type": "string", "description": "the id of the agent approved work goes to" },
+            "channel": { "type": "string", "pattern": "^([0-9]+)?$", "description": "the channel work is posted in, for the router to give to an agent" },
+            "agent": { "type": "string", "description": "or the id of the one agent all work goes to" },
             "github": {
               "type": "object",
               "properties": {

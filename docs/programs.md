@@ -132,6 +132,10 @@ if (now.answer?.choice === 'deploy') { /* ... */ }
 answers with `POST /dm`, replying to `dm.message`. A program keeps the last `cursor` it got from
 `/events` and passes it as `after`; events are kept fourteen days.
 
+**Posts.** `POST /post` with `{ text, key }` posts a message in the program's own channel (`channel`
+in its entry), and the router gives it to whichever agent fits, as it does a person's. `POST /say`
+is for a program that knows which agent it wants.
+
 [The post office's README](../parts/post-office/README.md#programs-asking-people) has the whole API, with every detail.
 airlock is a complete program that uses all of it: [programs/airlock](../programs/airlock/).
 

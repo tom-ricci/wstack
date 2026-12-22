@@ -2,8 +2,8 @@
 
 ## Goal
 
-airlock lets outside events (GitHub notifications today, other sources later) become work for one
-agent of the office, without untrusted text ever being able to cause an action on its own. A
+airlock lets outside events (GitHub notifications today, other sources later) become work for the
+agents of the office, without untrusted text ever being able to cause an action on its own. A
 stranger's request can still get done, but only after an admin approves it on a card, and no
 agent or model can take that step.
 
@@ -32,6 +32,13 @@ agent or model can take that step.
                                                                   hash-checked approval ──► POST /say ──► agent
 ```
 
+Where the picture says `POST /say` ──► agent, an office with `programs.airlock.channel` has `POST
+/post` ──► airlock's channel ──► the router ──► whichever agent fits. The office bot does the
+posting, and the post office alone holds its token. A mailbox takes a message for airlock's only
+when the office bot wrote it in that channel, and says so with `program="airlock"`, which no text
+can set: a person or another bot writing there is what they always are. The router only picks who
+reads it. It never writes, and a wrong pick costs a `pass`.
+
 airlock is a program of the office, in two pods the chart makes (`chart/templates/airlock.yaml`):
 
 - `airlock` (`src/airlock.ts`) holds the GitHub account's token, its own program token for the
@@ -45,7 +52,8 @@ airlock is a program of the office, in two pods the chart makes (`chart/template
   services' rule, `anthropic-only`, which selects the label `wstack/egress: anthropic`).
 
 Neither pod mounts any agent's home, and no agent can reach either of them. The agent hears from
-airlock only through the post office, as a local message from "airlock". The post office names
+airlock only through the post office: as a local message from "airlock", or as a post in its
+channel. For a local message the post office names
 the sender from the program token, and only airlock's pod and the manager hold that token.
 
 ### 1. Source adapters (deterministic code)
