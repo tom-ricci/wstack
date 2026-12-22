@@ -183,8 +183,16 @@ export const READING = `
 
 If the new message only makes sense together with what came just before it (for example "Everyone" or "all of you" after a request, "and the other one?", "sorry, I meant X"), add "reading": one sentence saying what the sender is asking for, as a person in the room would understand it. Otherwise leave "reading" out. Answer then with: {"wake": [...], "reason": "...", "reading": "..."}`
 
-/** The model's answer. */
-export type Answer = { text: string }
+/** What a question to the model used, for the office's logs. */
+export type Used = { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; costUsd: number; apiMs: number }
+
+/** The model's answer, and what it used, when that is known. */
+export type Answer = { text: string; used?: Used }
+
+/** What the router tells the office's logs: a decision, or a message passed on. */
+export type RouterEvent =
+  | { decision: Decision; request: SelectRequest; used?: Used }
+  | { pass: PassRequest; next: string | null; ms: number; used?: Used }
 
 /** Asks the model, here or at the router service, with the images that go with the message. */
 export type Ask = (text: string, images?: ImageIn[]) => Promise<string | Answer>
@@ -203,10 +211,13 @@ export function remoteAsk(config: RouterConfig, fetcher: typeof fetch = fetch): 
       body: JSON.stringify({ prompt: text, ids: config.agents.map(a => a.id), images: images ?? [] }),
       signal: AbortSignal.timeout(30_000),
     })
-    if (!response.ok) throw new Error(`the router service answered ${response.status}`)
-    const answer = (await response.json()) as { wake?: unknown; reason?: unknown; reading?: unknown }
+    if (!response.ok) {
+      const { error } = ((await response.json().catch(() => null)) ?? {}) as { error?: unknown }
+      throw new Error(`the router service answered ${response.status}${error ? `: ${String(error).slice(0, 150)}` : ''}`)
+    }
+    const answer = (await response.json()) as { wake?: unknown; reason?: unknown; reading?: unknown; used?: Used }
     // parsed again where it is used, against the agents this side knows
-    return { text: JSON.stringify({ wake: answer.wake, reason: answer.reason, reading: answer.reading }) }
+    return { text: JSON.stringify({ wake: answer.wake, reason: answer.reason, reading: answer.reading }), ...(answer.used ? { used: answer.used } : {}) }
   }
 }
 
@@ -239,6 +250,8 @@ export function createRouter(
   gatherMs = 300,
   convert: Convert = config.convert ? remoteConvert(config.convert) : files => convertHere({}, files),
   filesWaitMs = 30_000,
+  /** Told of every decision and pass (the office's logs). */
+  tell: (event: RouterEvent) => void = () => {},
 ) {
   const decisions = new Map<string, Promise<Decision>>()
   /**
@@ -260,6 +273,8 @@ export function createRouter(
 
   async function decide(request: SelectRequest): Promise<Decision> {
     const started = Date.now()
+    let used: Used | undefined
+    const decided = (decision: Decision) => (tell({ decision, request, ...(used ? { used } : {}) }), decision)
     const attachments = request.message.attachments ?? []
     let files = ''
     let images: ImageIn[] = []
@@ -277,13 +292,14 @@ export function createRouter(
     const shown = forAgents ? { attachments: forAgents } : {}
     try {
       const answer = answerOf(await ask(prompt(config, request, states, files), images))
+      used = answer.used
       const parsed = parse(config, answer.text)
       if (!parsed) throw new Error('the answer was not the JSON asked for')
       const holders = request.message.holders ?? []
       let wake = parsed.wake.filter(id => !holders.includes(id))
       // a person is never left with nobody; one who named an agent has that one
       if (wake.length === 0 && request.message.senderRole !== 'agent' && holders.length === 0) wake = [config.agents[0]!.id]
-      return { wake, reason: parsed.reason, ...(parsed.reading ? { reading: parsed.reading } : {}), ...(parsed.loop ? { loop: parsed.loop } : {}), ...shown, ms: Date.now() - started, by: 'model' }
+      return decided({ wake, reason: parsed.reason, ...(parsed.reading ? { reading: parsed.reading } : {}), ...(parsed.loop ? { loop: parsed.loop } : {}), ...shown, ms: Date.now() - started, by: 'model' })
     } catch (e) {
       // no decision is worse than a blunt one: everyone gets it, as without a router. a message
       // that names an agent already has the one it was for, and one from an agent that names no
@@ -291,7 +307,7 @@ export function createRouter(
       const m = request.message
       const nobodyNew = (m.holders?.length ?? 0) > 0 || (m.senderRole === 'agent' && m.addressed !== 'everyone')
       const wake = nobodyNew ? [] : config.agents.map(a => a.id)
-      return { wake, reason: `fallback: ${e}`.slice(0, 200), ...shown, ms: Date.now() - started, by: 'fallback' }
+      return decided({ wake, reason: `fallback: ${e}`.slice(0, 200), ...shown, ms: Date.now() - started, by: 'fallback' })
     }
   }
 
@@ -374,6 +390,8 @@ export function createRouter(
      * left, `next` is null.
      */
     async pass(request: PassRequest): Promise<{ next: string | null; reasons: string[]; stillHeld?: boolean }> {
+      const started = Date.now()
+      let used: Used | undefined
       const name = (id: string) => config.agents.find(a => a.id === id)?.name ?? id
       let entry = passes.get(request.message)
       if (!entry) {
@@ -398,12 +416,14 @@ export function createRouter(
       if (!next && candidates.length > 1 && original) {
         try {
           const answer = answerOf(await ask(passPrompt(prompt(config, original.request, states, original.files), entry.reasons, candidates)))
+          used = answer.used
           const parsed = parse(config, answer.text)
           next = candidates.find(a => parsed?.wake.includes(a.id))
         } catch {}
       }
       if (!next && candidates.length > 0) next = candidates[0]
       log({ message: request.message, pass: name(request.agent), reason: request.reason, suggest: request.suggest ?? null, next: next?.name ?? null })
+      tell({ pass: request, next: next?.id ?? null, ms: Date.now() - started, ...(used ? { used } : {}) })
       if (!next) {
         // nobody left to give it to. the sender is told once, by the last agent to let go of it:
         // while another agent still has it, that one may yet answer

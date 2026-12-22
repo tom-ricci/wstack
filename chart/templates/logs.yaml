@@ -7,6 +7,7 @@
 {{- range $logs.readers }}{{ if not (has . $ids) }}{{ fail (printf "logs.readers: there is no agent %s" .) }}{{ end }}{{ end -}}
 # the office's logs (parts/logs): what every agent's session writes down, kept in ClickHouse. The
 # agents reach only the collector, each with a token of its own, and it alone writes to the store.
+# The manager sends what the office itself does, with a token that only it has.
 # The agents in logs.readers may also ask the store, as a user that can only read.
 # The tokens and the store's two passwords are made here, and kept across upgrades
 apiVersion: v1
@@ -19,6 +20,7 @@ data:
   # not an agent's id: ids have no dot
   store.collector: {{ get $old "store.collector" | default (randAlphaNum 40 | b64enc) }}
   store.reader: {{ get $old "store.reader" | default (randAlphaNum 40 | b64enc) }}
+  office.manager: {{ get $old "office.manager" | default (randAlphaNum 40 | b64enc) }}
   {{- range $ids }}
   {{ . }}: {{ get $old . | default (randAlphaNum 40 | b64enc) }}
   {{- end }}
@@ -208,6 +210,8 @@ spec:
               valueFrom: { secretKeyRef: { name: logs, key: store.collector } }
             - name: WSTACK_LOGS_TOKENS
               value: /secrets/agents
+            - name: WSTACK_LOGS_OFFICE_TOKEN
+              valueFrom: { secretKeyRef: { name: logs, key: office.manager } }
             - name: HOME
               value: /tmp
           ports:
@@ -255,7 +259,7 @@ spec:
   ports:
     - port: 8770
 ---
-# the collector: the agents reach it, and it reaches the store
+# the collector: the agents and the manager reach it, and it reaches the store
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -271,6 +275,9 @@ spec:
         - podSelector:
             matchLabels:
               wstack/role: agent
+        - podSelector:
+            matchLabels:
+              wstack/role: manager
       ports:
         - port: 8770
   egress:
@@ -325,6 +332,25 @@ spec:
   podSelector:
     matchLabels:
       wstack/role: agent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: logs
+      ports:
+        - port: 8770
+---
+# the manager's
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: manager-logs
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: manager
   policyTypes: [Egress]
   egress:
     - to:

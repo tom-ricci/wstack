@@ -329,7 +329,7 @@ Type: object.
 
 ## logs
 
-the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, in a ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails and why, which programs agents reach for and don't have. What an agent's home already holds goes in on the first start. They hold everything the agents see and say, private conversations and any secret one printed among it (well-known kinds of credentials are taken out, which isn't all of them), so nobody reads them but whoever runs the cluster and the agents in readers
+the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, and what the office itself does (messages, the router's decisions), in a ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails and why, which programs agents reach for and don't have, how long a message waits. What the agents' homes and the post office's record already hold goes in on the first start. They hold everything the agents see and say, private conversations and any secret one printed among it (well-known kinds of credentials are taken out, which isn't all of them), so nobody reads them but whoever runs the cluster and the agents in readers
 
 Type: object.
 

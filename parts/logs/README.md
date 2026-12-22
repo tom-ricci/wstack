@@ -1,12 +1,14 @@
 # Logs
 
-What every agent's session writes down, kept in one place to ask about later: which model is
-fastest, where the tokens go, what fails and why, which programs agents reach for and don't have.
+What every agent's session writes down and what the office itself does, kept in one place to ask
+about later: which model is fastest, where the tokens go, what fails and why, which programs agents
+reach for and don't have, how long a message waits, and whom the router woke for it and why.
 Off by default: `logs.enabled` in the chart.
 
 ```
 desk (each agent's pod) ── transcripts ──▶ collector ──▶ ClickHouse ◀── wstack-logs (logs.readers)
 session ────────────────── telemetry ────▶
+manager ── messages, events ─────────────▶
 ```
 
 - **The desk** ([ship-logs.ts](../desk/ship-logs.ts)) follows the transcripts the harness writes
@@ -15,8 +17,15 @@ session ────────────────── telemetry ──�
   never waits for it.
 - **The session's telemetry** (Claude Code's, OpenTelemetry) adds what transcripts don't hold:
   each request's duration, time to first token and cost, errors, and retries.
-- **The collector** ([logs.ts](logs.ts)) knows each agent by a token of its own, takes out what
-  isn't worth keeping (below), and writes rows ([rows.ts](rows.ts)).
+- **The manager** ([office-log.ts](../post-office/office-log.ts)) sends what no transcript holds:
+  every message as each mailbox has it and what became of it, the router's decisions and what they
+  cost, when an agent took what it was handed, tool calls, permission prompts, sessions, links, and
+  each line the post office writes. The first start sends every mailbox's whole record. Messages are
+  kept until they are sent. Events wait in memory, so a manager that is killed loses the last couple
+  of seconds of them, or whatever has waited since the collector went away.
+- **The collector** ([logs.ts](logs.ts)) knows each agent, and the manager, by a token of its own,
+  takes out what isn't worth keeping (below), and writes rows ([rows.ts](rows.ts),
+  [office-rows.ts](office-rows.ts)).
 - **The store** ([schema.ts](schema.ts)) is ClickHouse, on a volume of its own. Ten busy agents
   make about 5 GB a year.
 
@@ -35,9 +44,15 @@ the tables and their columns.
 | `turns` | prompt: who asked, steps, tools used, failures |
 | `missing_programs` | program a command didn't find. `asked_for` is 0 when the output only mentions it |
 | `nix_packages` | package a command asked nixpkgs for |
+| `answers` | message an agent was handed: who sent it and where, `waited_ms` until it was handed over, `answered_ms` until it was settled, and the outcome |
+| `decisions` | message the router was asked about: whom it `woke`, who was `named` already, its reason, `ms`, tokens and `cost_usd` |
 
-The tables under them are `raw`, `blocks`, `tool_calls`, `tool_starts`, `tool_results`, `prompts`
-and `events`; read those with `FINAL`, which leaves one of each row.
+The tables under them are `raw`, `blocks`, `tool_calls`, `tool_starts`, `tool_results`, `prompts`,
+`events` and `messages`; read those with `FINAL`, which leaves one of each row. `messages` has one
+row per message and mailbox, so a message in a channel is there once for each agent in it. What the
+office did is in `events` with `source = 'office'`, by `name`: `decision`, `pass`, `handed_over`,
+`read`, `tool`, `permission_asked`, `permission_answered`, `session`, `link`, `manager`, `line`,
+`started` and `events_lost`.
 
 ```sql
 -- speed and cost by model, this week
@@ -52,6 +67,14 @@ FROM missing_programs WHERE asked_for GROUP BY program ORDER BY times DESC;
 -- how often each tool fails, and how long it takes
 SELECT name, count() AS calls, round(avg(failed), 3) AS failed, quantile(0.95)(duration_ms) AS p95_ms
 FROM tools GROUP BY name ORDER BY calls DESC;
+
+-- how long people wait for each agent, in seconds
+SELECT agent, count() AS messages, round(quantile(0.5)(waited_ms) / 1000, 1) AS handed_over, round(quantile(0.5)(answered_ms) / 1000) AS settled
+FROM answers WHERE sender_kind IN ('admin', 'member') AND NOT missed GROUP BY agent ORDER BY messages DESC;
+
+-- what the router costs, and how long it takes
+SELECT toDate(ts) AS day, count() AS decisions, round(quantile(0.5)(ms)) AS ms, round(sum(cost_usd), 2) AS usd
+FROM decisions WHERE decided GROUP BY day ORDER BY day DESC;
 ```
 
 ## What is left out
@@ -60,6 +83,10 @@ Files sent as base64, the signatures of thinking blocks, who is signed in, and w
 credential of a well-known kind (GitHub, Anthropic, OpenAI, Slack, AWS and Discord tokens, private
 keys). That is a net, not a promise: treat the logs as holding whatever the agents saw. An agent
 is told its transcripts are kept.
+
+Of a message from a stranger, or one that was deleted, only that it was there is kept, without its
+text or files. One deleted later loses its text here as well, once the store has merged the two rows.
+Files are kept by name. DMs, and lines with agents outside the office, are kept like any chat.
 
 Codex's transcripts are kept whole in `raw`, and make no other rows yet. When what the rows are
 made of changes (`DERIVED` in [rows.ts](rows.ts)), the collector makes them again from `raw`.

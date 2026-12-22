@@ -5,7 +5,7 @@ import { join } from 'path'
 import { fetchFiles, routing, type ManagerService } from '@wstack/post-office/agent.ts'
 import { attachmentBlock, checkedFiles, checkedImages, FILE_LIMITS, fileKind, unread } from '@wstack/common/attachments.ts'
 import { convert, convertFile } from '@wstack/converter/convert.ts'
-import { decide } from './decide.ts'
+import { decide, readAnswer } from './decide.ts'
 import { createRouter, remoteAsk, remoteConvert, type RouterConfig } from './router.ts'
 
 const b64 = (bytes: number) => Buffer.alloc(bytes).toString('base64')
@@ -79,6 +79,17 @@ describe('what the router is shown of them', () => {
 })
 
 describe('the router service', () => {
+  test('says what a decision used, and why there was none', async () => {
+    const line = (o: object) => JSON.stringify(o) + '\n'
+    const usage = { input_tokens: 9, output_tokens: 8, cache_read_input_tokens: 7, cache_creation_input_tokens: 6 }
+    const answer = readAnswer('sonnet', line({ type: 'system' }) + line({ type: 'result', result: '{"wake": ["agentA"]}', total_cost_usd: 0.02, duration_api_ms: 900, usage }))
+    const used = { model: 'sonnet', input: 9, output: 8, cacheRead: 7, cacheWrite: 6, costUsd: 0.02, apiMs: 900 }
+    expect(answer).toEqual({ text: '{"wake": ["agentA"]}', used })
+    expect(await decide({ port: 0, model: 'sonnet' }, { prompt: 'who?', ids: ['agentA'] }, async () => answer)).toMatchObject({ wake: ['agentA'], used })
+    expect(() => readAnswer('sonnet', line({ type: 'result', is_error: true, result: 'Credit balance is too low' }))).toThrow('the model gave no result: Credit balance is too low')
+    expect(() => readAnswer('sonnet', '', 'claude: not signed in\n')).toThrow('the model gave no result: claude: not signed in')
+  })
+
   test('answers with ids it was given only, and gives the model the images that pass', async () => {
     let given = 0
     const answer = await decide({ port: 0, model: 'test' }, { prompt: 'who?', ids: ['agentA', 'agentB'], images: [{ type: 'image/png', data: 'AAAA' }, { type: 'text/html', data: 'AAAA' }] }, async (_m, _s, _t, images) => {

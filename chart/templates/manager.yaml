@@ -188,6 +188,13 @@ spec:
               value: /config/manager.json
             - name: HOME
               value: /tmp
+            {{- if (.Values.logs | default dict).enabled }}
+            # what the office itself does goes to its logs (logs.yaml)
+            - name: WSTACK_LOGS_URL
+              value: http://logs.{{ $ns }}.svc:8770
+            - name: WSTACK_LOGS_TOKEN
+              valueFrom: { secretKeyRef: { name: logs, key: office.manager } }
+            {{- end }}
           # manager-admin holds WSTACK_ADMIN_SECRET, without which nobody can order a stop or restart.
           # the manager holds no model login: the router service does (router.yaml)
           envFrom:

@@ -28,8 +28,9 @@ const roles = (from: any[]) => from.map(f => f.podSelector.matchLabels)
 describe.skipIf(!helm)('logs', () => {
   test('off by default: no store, and no agent sends anything', () => {
     const docs = render({})
-    expect(docs.filter(d => /^(agents-(read-)?logs|logs)/.test(d.metadata.name))).toEqual([])
+    expect(docs.filter(d => /^(agents-(read-)?logs|manager-logs|logs)/.test(d.metadata.name))).toEqual([])
     expect(Object.keys(env(find(docs, 'StatefulSet', 'agent-ada'))).filter(k => k.includes('LOGS'))).toEqual([])
+    expect(Object.keys(env(find(docs, 'Deployment', 'manager'))).filter(k => k.includes('LOGS'))).toEqual([])
   })
 
   const docs = helm ? render({ logs: { enabled: true, readers: ['ada'] } }) : []
@@ -43,8 +44,8 @@ describe.skipIf(!helm)('logs', () => {
     expect(bo.WSTACK_LOGS_STORE).toBeUndefined()
     expect(bo.WSTACK_LOGS_STORE_PASSWORD).toBeUndefined()
     const secret = find(docs, 'Secret', 'logs').data!
-    expect(Object.keys(secret).sort()).toEqual(['ada', 'bo', 'store.collector', 'store.reader'])
-    expect(new Set(Object.values(secret)).size).toBe(4)
+    expect(Object.keys(secret).sort()).toEqual(['ada', 'bo', 'office.manager', 'store.collector', 'store.reader'])
+    expect(new Set(Object.values(secret)).size).toBe(5)
   })
 
   test('the collector is given the agents’ tokens and not the reader’s password', () => {
@@ -53,11 +54,22 @@ describe.skipIf(!helm)('logs', () => {
     expect(JSON.stringify(collector)).not.toContain('store.reader')
   })
 
+  test('the manager says what the office did, with a token no agent has', () => {
+    const token = { name: 'logs', key: 'office.manager' }
+    const manager = env(find(docs, 'Deployment', 'manager'))
+    expect([manager.WSTACK_LOGS_URL, manager.WSTACK_LOGS_TOKEN]).toEqual(['http://logs.crew.svc:8770', token])
+    expect(env(find(docs, 'Deployment', 'logs')).WSTACK_LOGS_OFFICE_TOKEN).toEqual(token)
+    for (const id of ['ada', 'bo']) expect(JSON.stringify(find(docs, 'StatefulSet', `agent-${id}`))).not.toContain('office.manager')
+    const way = find(docs, 'NetworkPolicy', 'manager-logs').spec
+    expect(way.podSelector.matchLabels).toEqual({ 'wstack/role': 'manager' })
+    expect(roles(way.egress[0].to)).toEqual([{ 'wstack/role': 'logs' }])
+  })
+
   test('who reaches what', () => {
     const store = find(docs, 'NetworkPolicy', 'logs-store').spec
     expect(roles(store.ingress[0].from)).toEqual([{ 'wstack/role': 'logs' }, { 'wstack/role': 'agent', 'wstack/reads-logs': 'true' }])
     expect(store.egress).toEqual([])
-    expect(roles(find(docs, 'NetworkPolicy', 'logs').spec.ingress[0].from)).toEqual([{ 'wstack/role': 'agent' }])
+    expect(roles(find(docs, 'NetworkPolicy', 'logs').spec.ingress[0].from)).toEqual([{ 'wstack/role': 'agent' }, { 'wstack/role': 'manager' }])
     const label = (id: string) => find(docs, 'StatefulSet', `agent-${id}`).spec.template.metadata.labels['wstack/reads-logs']
     expect([label('ada'), label('bo')]).toEqual(['true', undefined])
   })

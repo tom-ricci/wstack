@@ -146,8 +146,9 @@ the office too, since without it the backups can't be read.
 ## Logs
 
 With `logs.enabled`, the office keeps what every agent's session writes down (what it was sent,
-said, ran and got back, with tokens, speed, cost and errors) in a ClickHouse of its own. What is
-already in the agents' homes goes in on the first start. The agents in `logs.readers` ask it with
+said, ran and got back, with tokens, speed, cost and errors) in a ClickHouse of its own, and what
+the office itself does: each message and what became of it, and the router's decisions. What is
+already in the agents' homes and the post office's record goes in on the first start. The agents in `logs.readers` ask it with
 `wstack-logs`, and so can you:
 
 ```sh
