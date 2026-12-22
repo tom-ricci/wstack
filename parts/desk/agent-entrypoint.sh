@@ -1,10 +1,13 @@
 #!/bin/sh
 # Runs one agent: sets up its home for the day (git, gh, skills, its own start scripts), then the
 # desk hosts its session (parts/desk/host.ts): Claude Code through the Agent SDK, or Codex through
-# its app-server with WSTACK_HARNESS=codex. The container
-# lives as long as the host does, so the host exiting restarts the agent under the container's
-# restart policy. That is also how an agent gets a fresh conversation: the host leaves a marker
-# and exits, and the next start sees the marker.
+# its app-server with WSTACK_HARNESS=codex.
+#
+# This script stays the container's first process, with the host under it. After a handoff the host
+# exits with 75 (RESTART in parts/desk/restart.ts) and is started again here, so the container and
+# whatever the agent has running in it stay. Any other exit ends the container, which starts again
+# under its restart policy; a fresh conversation an admin asks for comes that way, by a marker the
+# host leaves for its next start.
 #
 # Expects (the chart sets them):
 #   WSTACK_CONFIG          path to this agent's wstack config (a mounted file)
@@ -151,4 +154,25 @@ start_own() {
 }
 
 start_own
-exec bun /opt/wstack/parts/desk/host.ts
+
+# The host, again after each handoff. Kubernetes' SIGTERM comes to this process, and the host has to
+# get it to have the agent's handoff written. (^C at a terminal reaches the host by itself.) Being
+# the first process, the shell also reaps whatever ends without a parent.
+host=
+stopping=
+trap 'stopping=1; [ -z "$host" ] || kill -TERM "$host" 2>/dev/null || :' TERM
+trap 'stopping=1' INT
+while :; do
+  bun /opt/wstack/parts/desk/host.ts &
+  host=$!
+  # a signal that came just before the line above went to nobody
+  [ -z "$stopping" ] || kill -TERM "$host" 2>/dev/null || :
+  # a signal ends the wait, not the host: wait on
+  while :; do
+    code=0
+    wait "$host" || code=$?
+    kill -0 "$host" 2>/dev/null || break
+  done
+  if [ "$code" -ne 75 ] || [ -n "$stopping" ]; then exit "$code"; fi
+  export WSTACK_KEPT_RUNNING=1
+done

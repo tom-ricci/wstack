@@ -17,6 +17,9 @@
  * way a handoff does: nothing new is handed over (the post office keeps it for the next pod), the
  * turn running finishes, the agent writes its handoff, and the process exits. The pod's grace
  * period, WSTACK_SHUTDOWN_SECONDS, bounds it all.
+ *
+ * A handoff ends this process with RESTART, and the entrypoint starts it again in the same container
+ * (restart.ts).
  */
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -30,6 +33,7 @@ import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
 import { enableRemoteControl } from './remote-control.ts'
+import { childrenOf, ended, KEPT_RUNNING, RESTART } from './restart.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { LogShipper, logsConfig } from './ship-logs.ts'
 import { storedUsage, UsageWatch } from './usage.ts'
@@ -54,6 +58,8 @@ const store = new Store(join(config.stateDir, 'record.sqlite'))
 let session: HarnessSession | null = null
 /** The pod is shutting down (SIGTERM): nothing new is handed to the session. */
 let stopping = false
+/** A handoff is written: this process is ending, for the next session. */
+let restarting = false
 /** The pod's grace period after SIGTERM, which the handoff has to fit in (the chart sets it). */
 const SHUTDOWN_MS = Number(process.env.WSTACK_SHUTDOWN_SECONDS || 1260) * 1000
 
@@ -64,10 +70,10 @@ function startAfresh(reason: string): void {
   setTimeout(() => process.exit(0), 4000)
 }
 
-/** Hands a delivery to the session, unless the pod is shutting down (it then waits for the next). */
+/** Hands a delivery to the session, unless this process is ending (it then waits for the next). */
 function deliver(notification: Parameters<SessionHost['deliver']>[0]): boolean {
-  if (stopping) {
-    log(`shutting down: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
+  if (stopping || restarting) {
+    log(`${stopping ? 'shutting down' : 'restarting'}: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
     return false
   }
   const uuid = host.deliver(notification)
@@ -77,7 +83,7 @@ function deliver(notification: Parameters<SessionHost['deliver']>[0]): boolean {
 
 /** A program's message, as a local one. */
 function say(from: string, text: string): string | null {
-  if (stopping) return null
+  if (stopping || restarting) return null
   return host.send(channelTag('local', { from }, text), `local ${from}`.trim())
 }
 
@@ -115,7 +121,7 @@ Bun.serve({
   async fetch(request) {
     const url = new URL(request.url)
     if (request.method === 'POST' && url.pathname === '/say') {
-      if (stopping) return Response.json({ error: 'shutting down: the session ends, and starts again in the next pod' }, { status: 409 })
+      if (stopping || restarting) return Response.json({ error: stopping ? 'shutting down: the session ends, and starts again in the next pod' : 'restarting after a handoff: try again in a minute' }, { status: 409 })
       const body = (await request.json().catch(() => ({}))) as { text?: string; from?: string }
       if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
       return Response.json({ uuid: say(body.from ?? 'local', body.text) })
@@ -165,7 +171,8 @@ const handoff = config.features.handoff
         restart: reason => {
           log(`restarting: ${reason}`)
           markPlannedExit(config.stateDir)
-          setTimeout(() => process.exit(0), 2000)
+          restarting = true
+          void next()
         },
         stop: written => void end(written ? 'the handoff is written' : 'the handoff was not written in time'),
         log,
@@ -191,6 +198,25 @@ async function shutdown(signal: string): Promise<void> {
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))
 process.on('SIGINT', () => void shutdown('SIGINT'))
+
+/**
+ * Ends the session and this process, for the next session to start in this container. The link goes
+ * first, so the post office keeps what comes from now on. The container no longer ends what is left
+ * of the session, so it is waited for.
+ */
+async function next(): Promise<void> {
+  // whatever hangs, the next session starts
+  setTimeout(() => process.exit(RESTART), 20_000)
+  const running = childrenOf(process.pid)
+  await side.stop().catch(() => {})
+  // without a note in time a turn may still be running: stopped first, its command ends with it
+  if (session) await Promise.race([host.interrupt(session).catch(e => log(`restart: interrupt failed: ${e}`)), Bun.sleep(3000)])
+  session?.close()
+  await ended(running, 10_000)
+  // after the session, so the last lines of its transcript are sent too
+  await shipper?.stop()
+  process.exit(RESTART)
+}
 
 /** Ends the session and this process, for the shutdown. */
 async function end(why: string): Promise<void> {
@@ -293,7 +319,8 @@ log('ready')
 if (resume) handoff!.askAfterResume()
 else {
   const handed = handoff?.startNotice()
-  if (handed) host.send(channelTag('local', { from: 'wstack' }, handed), 'local handoff')
+  const kept = process.env.WSTACK_KEPT_RUNNING ? `\n\n${KEPT_RUNNING}` : ''
+  if (handed) host.send(channelTag('local', { from: 'wstack' }, handed + kept), 'local handoff')
 }
 // the timers the agent had before this restart, which do not survive one headless. after any
 // restart, a requested fresh start too: its first Stop hook would otherwise overwrite the list
@@ -332,12 +359,12 @@ try {
     }
   }
 } catch (e) {
-  // closing the session for a shutdown ends it this way too
-  if (!stopping) throw e
+  // closing the session for a shutdown, or for the next one, ends it this way too
+  if (!stopping && !restarting) throw e
 }
 
-// a shutdown's end() exits; otherwise the session ended by itself
-if (!stopping) {
+// a shutdown's end() exits, and so does next(); otherwise the session ended by itself
+if (!stopping && !restarting) {
   log('the session ended')
   await Promise.all([side.stop(), shipper?.stop()])
   process.exit(0)
