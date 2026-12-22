@@ -7,6 +7,7 @@ import type { Config, Features } from '@wstack/common/config.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
 import { linkedSide, type Side } from '@wstack/desk/linked.ts'
 import { Web } from './web.ts'
+import { OfficeLogSender, type OfficeEvent, type OfficeMessage } from './office-log.ts'
 import { PostOffice } from './postoffice.ts'
 import { Store } from '@wstack/common/store.ts'
 import type { Notification, SendOptions } from '@wstack/common/types.ts'
@@ -37,7 +38,7 @@ class FilesTransport extends FakeTransport {
   }
 }
 
-async function world(options: { awayAfterMs?: number; manager?: ManagerService; features?: Partial<Features>; patchNotes?: { n: number; text: string }[]; web?: Web } = {}) {
+async function world(options: { awayAfterMs?: number; manager?: ManagerService; features?: Partial<Features>; patchNotes?: { n: number; text: string }[]; web?: Web; logs?: OfficeLogSender } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'po-'))
   const server = new FakeServer()
   server.addUser(ADMIN, 'Sam')
@@ -56,6 +57,7 @@ async function world(options: { awayAfterMs?: number; manager?: ManagerService; 
       manager: options.manager,
       patchNotes: options.patchNotes,
       web: options.web,
+      logs: options.logs,
     })
     const http = Bun.serve({
       port,
@@ -152,6 +154,45 @@ describe('the post office', () => {
     const result = await side.call('reply', { chat_id: dm.id, text: 'hi Sam' })
     expect(result.isError).toBeUndefined()
     expect(w.server.messages.at(-1)).toMatchObject({ authorId: 'botA', content: 'hi Sam' })
+  })
+
+  test('with logs on: a message, its hand-over, the tool that answered it, and the session are all noted', async () => {
+    const events: OfficeEvent[] = []
+    const messages: OfficeMessage[] = []
+    const logs = new OfficeLogSender({
+      url: 'http://logs', token: 't', log: () => {},
+      fetch: (async (_url: string, init: RequestInit) => {
+        const body = JSON.parse(String(init.body)) as { events?: OfficeEvent[]; messages?: OfficeMessage[] }
+        return (events.push(...(body.events ?? [])), messages.push(...(body.messages ?? [])), Response.json({}))
+      }) as unknown as typeof fetch,
+    })
+    const w = await world({ logs })
+    const { side } = w.agent()
+    await side.start()
+    await until(() => w.mailbox.link.connected)
+    const dm = w.server.addChannel({ id: `dm-${ADMIN}-botA`, kind: 'dm', name: 'Sam', dmUserId: ADMIN })
+    const id = w.server.post(ADMIN, dm.id, 'hello there').id
+    await until(() => w.got.length === 1)
+    await side.call('reply', { chat_id: dm.id, text: 'hi Sam', reply_to: id })
+    await side.call('reply', { chat_id: 'nowhere', text: 'hi' })
+    w.office.tell('ada', 'idle-nudge', 'wake up')
+    await until(() => w.said.length === 1)
+    await Bun.sleep(50)
+    await logs.once()
+    expect(messages.filter(m => m.id === id).at(-1)).toMatchObject({ agent: 'ada', chatKind: 'dm', text: 'hello there', outcome: 'replied' })
+    expect(messages.find(m => m.text === 'hi Sam')).toMatchObject({ agent: 'ada', senderKind: 'self', chatId: dm.id })
+    const of = (name: string) => events.filter(e => e.name === name).map(e => ({ agent: e.agent, ...e.attrs }))
+    expect(of('handed_over')).toEqual([
+      expect.objectContaining({ agent: 'ada', kind: 'message', message_id: id, linked: 'true', taken_ms: expect.any(String) }),
+      expect.objectContaining({ kind: 'local', from: 'idle-nudge', taken_ms: expect.any(String) }),
+    ])
+    expect(of('tool')).toEqual([
+      expect.objectContaining({ tool: 'reply', failed: 'false', message_id: id }),
+      expect.objectContaining({ tool: 'reply', failed: 'true', error: expect.stringContaining('reply failed') }),
+    ])
+    expect(of('link')[0] as object).toEqual({ agent: 'ada', up: 'true' })
+    // what a program told the agent is in the agent's transcript, not here
+    expect(JSON.stringify(events)).not.toContain('wake up')
   })
 
   test("a reply's files are read on the agent's side and arrive whole; the agent's secrets are refused there", async () => {

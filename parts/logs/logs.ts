@@ -6,12 +6,14 @@
  *
  *   POST /lines     pieces of transcripts, from each agent's desk (parts/desk/ship-logs.ts)
  *   POST /v1/logs   the harness's own telemetry (OpenTelemetry, OTLP over HTTP as JSON)
+ *   POST /office    what the office itself did, from the manager (parts/post-office/office-log.ts)
  *   GET  /          200 once the store is ready
  *
  * Each agent has a token of its own, and that token alone says whose lines they are: an agent can't
- * write as another. Nothing is read back here; the store has a user that can only read, for the
- * agents the chart names (logs.readers). A piece is answered only once it is in the store, and the
- * desk sends it again until then. The same lines twice make the same rows (rows.ts).
+ * write as another. The office's token is the manager's, and only it can say what the office did.
+ * Nothing is read back here; the store has a user that can only read, for the agents the chart names
+ * (logs.readers). A piece is answered only once it is in the store, and its sender sends it again
+ * until then. The same lines twice make the same rows (rows.ts).
  *
  *   WSTACK_LOGS_STORE=http://logs-store:8123 WSTACK_LOGS_STORE_PASSWORD=... WSTACK_LOGS_TOKENS=/secrets/agents
  */
@@ -21,6 +23,7 @@ import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
 import { Clickhouse } from './clickhouse.ts'
 import { addLine, DERIVED, emptyRows, type Rows, telemetryRows } from './rows.ts'
+import { officeRows } from './office-rows.ts'
 import { SCHEMA } from './schema.ts'
 
 /** A piece of a transcript: whole lines, from `offset` bytes into the file. */
@@ -49,6 +52,8 @@ export class Collector {
     /** Each agent's token. */
     private readonly tokens: Map<string, string>,
     private readonly log: (line: string) => void,
+    /** The manager's token, for what the office itself did. */
+    private readonly officeToken = '',
   ) {}
 
   /** Makes the tables, waiting for the store to be up. */
@@ -66,33 +71,38 @@ export class Collector {
     this.log('ready')
   }
 
+  /** Whether a request carries this token. */
+  private has(request: Request, token: string): boolean {
+    const given = Buffer.from(/^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '')
+    const wanted = Buffer.from(token)
+    return wanted.length > 0 && wanted.length === given.length && timingSafeEqual(wanted, given)
+  }
+
   /** The agent a request's token belongs to. */
   private agentOf(request: Request): string | null {
-    const given = Buffer.from(/^Bearer (.+)$/i.exec(request.headers.get('authorization') ?? '')?.[1] ?? '')
     let agent: string | null = null
-    for (const [id, token] of this.tokens) {
-      const wanted = Buffer.from(token)
-      if (wanted.length === given.length && timingSafeEqual(wanted, given)) agent = id
-    }
+    for (const [id, token] of this.tokens) if (this.has(request, token)) agent = id
     return agent
   }
 
   /** Puts rows in the store. If any of it fails, the piece is sent again, and the same rows with it. */
-  private async keep(rows: Partial<Rows>): Promise<void> {
+  private async keep(rows: Partial<Rows> & { messages?: object[] }): Promise<void> {
     await Promise.all(Object.entries(rows).map(([table, list]) => this.store.insert(`wstack.${table}`, list ?? [])))
   }
 
   fetch = async (request: Request): Promise<Response> => {
     const path = new URL(request.url).pathname
     if (request.method === 'GET' && path === '/') return new Response(this.ready ? 'wstack logs' : 'waiting for the store', { status: this.ready ? 200 : 503 })
-    if (request.method !== 'POST' || (path !== '/lines' && path !== '/v1/logs')) return new Response('not found', { status: 404 })
-    const agent = this.agentOf(request)
+    if (request.method !== 'POST' || !['/lines', '/v1/logs', '/office'].includes(path)) return new Response('not found', { status: 404 })
+    const agent = path !== '/office' ? this.agentOf(request) : this.has(request, this.officeToken) ? 'the office' : null
     if (!agent) return Response.json({ error: 'no such token' }, { status: 401 })
     if (!this.ready) return Response.json({ error: 'the store is not ready' }, { status: 503 })
     const body: unknown = await request.json().catch(() => null)
     if (path === '/lines' && !isPiece(body)) return Response.json({ error: 'not a piece of a transcript' }, { status: 400 })
+    const office = path === '/office' ? officeRows(body) : null
+    if (path === '/office' && !office) return Response.json({ error: 'not what the office did' }, { status: 400 })
     try {
-      await this.keep(path === '/lines' ? pieceRows(agent, body as Piece) : { events: telemetryRows(agent, body) })
+      await this.keep(office ?? (path === '/lines' ? pieceRows(agent, body as Piece) : { events: telemetryRows(agent, body) }))
       return Response.json({})
     } catch (e) {
       this.log(`${agent}: not kept: ${e}`)
@@ -135,13 +145,13 @@ export class Collector {
 
 if (import.meta.main) {
   const log = (line: string) => console.error(`wstack logs: ${line}`)
-  const { WSTACK_LOGS_STORE: url, WSTACK_LOGS_STORE_PASSWORD: password, WSTACK_LOGS_TOKENS: dir } = process.env
+  const { WSTACK_LOGS_STORE: url, WSTACK_LOGS_STORE_PASSWORD: password, WSTACK_LOGS_TOKENS: dir, WSTACK_LOGS_OFFICE_TOKEN: office } = process.env
   if (!url || !password || !dir) {
     log('needs WSTACK_LOGS_STORE, WSTACK_LOGS_STORE_PASSWORD and WSTACK_LOGS_TOKENS')
     process.exit(1)
   }
   const tokens = new Map(readdirSync(dir).filter(f => !f.startsWith('.')).map(id => [id, readFileSync(join(dir, id), 'utf8').trim()] as const))
-  const collector = new Collector(new Clickhouse({ url, user: 'collector', password }), tokens, log)
+  const collector = new Collector(new Clickhouse({ url, user: 'collector', password }), tokens, log, office)
   const port = Number(process.env.WSTACK_LOGS_PORT || 8770)
   Bun.serve({ port, hostname: '0.0.0.0', maxRequestBodySize: 256 * 1024 * 1024, idleTimeout: 255, fetch: collector.fetch })
   log(`listening on ${port} for ${tokens.size} agents`)

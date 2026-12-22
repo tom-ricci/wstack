@@ -7,17 +7,22 @@
  *   blocks         each part of a response: text, thinking or a tool call
  *   tool_calls     what a tool was called with    tool_results  what came back
  *   prompts        everything put in front of an agent, and who said it
- *   events         what the harness's telemetry and the transcript say happened: api_request,
- *                  api_error, compactions, hooks
+ *   messages       every message on Discord and the lines, once per agent whose mailbox has it, and
+ *                  what became of it there
+ *   events         what happened, by source: api_request, api_error, compactions and hooks from the
+ *                  harness's telemetry and the transcript; from the office (post-office/office-log.ts)
+ *                  decision, pass, handed_over, read, tool, permission_asked, session, link, line...
  * and to ask questions of:
  *   responses      one row per model response: tokens, speed, cost, thinking
  *   tools          one row per tool call, with its result and how long it took
  *   missing_programs, nix_packages   what agents reached for and didn't have
  *   turns          one row per prompt: steps, tools, failures, how long
+ *   answers        one row per message an agent was handed: how long it waited, and for its outcome
+ *   decisions      one row per message the router was asked about: whom it woke, why, what it cost
  */
 
-const table = (name: string, columns: string, key: string) =>
-  `CREATE TABLE IF NOT EXISTS wstack.${name} (${columns}, written DateTime DEFAULT now()) ENGINE = ReplacingMergeTree(written) ORDER BY (${key})`
+const table = (name: string, columns: string, key: string, written = 'written DateTime DEFAULT now()') =>
+  `CREATE TABLE IF NOT EXISTS wstack.${name} (${columns}, ${written}) ENGINE = ReplacingMergeTree(written) ORDER BY (${key})`
 
 const low = 'LowCardinality(String)'
 const ts = "ts DateTime64(3, 'UTC')"
@@ -55,6 +60,15 @@ export const SCHEMA: string[] = [
     'agent, uuid',
   ),
   table('events', `agent ${low}, session String, ${ts}, source ${low}, name ${low}, id String, attrs Map(${low}, String)`, 'agent, source, name, id'),
+  // a message changes several times in a second, so this one's written is in ms
+  table(
+    'messages',
+    `agent ${low}, message_id String, ${ts}, chat_id String, chat ${low}, chat_kind ${low}, parent ${low}, sender_id String, sender ${low}, sender_kind ${low}, addressed ${low}, text String CODEC(ZSTD(3)),
+     reply_to String, files Array(String), edited Nullable(DateTime64(3, 'UTC')), state ${low}, handed_over Nullable(DateTime64(3, 'UTC')), outcome ${low}, settled Nullable(DateTime64(3, 'UTC')),
+     missed UInt8, reminders UInt16, shown UInt8, deleted UInt8`,
+    'message_id, agent',
+    "written DateTime64(3, 'UTC') DEFAULT now64(3)",
+  ),
 
   // usage is the whole response's on each of its blocks, so it is taken once (max), not added up.
   // A speed only when the output took long enough to time
@@ -97,4 +111,14 @@ export const SCHEMA: string[] = [
      FROM wstack.prompts FINAL WHERE hidden = 0 AND prompt_id != '' GROUP BY agent, prompt_id) AS p
    LEFT JOIN (SELECT agent, prompt_id, uniqExact(message_id) AS steps, count() AS tools, sum(failed) AS failed, max(ts) AS ended, groupUniqArray(name) AS used
      FROM wstack.tools WHERE prompt_id != '' GROUP BY agent, prompt_id) AS t ON t.agent = p.agent AND t.prompt_id = p.prompt_id`,
+  `CREATE OR REPLACE VIEW wstack.answers AS
+   SELECT agent, message_id, ts, chat, chat_kind, sender, sender_kind, addressed, outcome, dateDiff('millisecond', ts, handed_over) AS waited_ms, dateDiff('millisecond', ts, settled) AS answered_ms,
+     missed, reminders, text
+   FROM wstack.messages FINAL WHERE handed_over IS NOT NULL AND sender_kind != 'self'`,
+  `CREATE OR REPLACE VIEW wstack.decisions AS
+   SELECT ts, attrs['message_id'] AS message_id, attrs['by'] = 'model' AS decided, arrayFilter(a -> a != '', splitByChar(' ', attrs['woke'])) AS woke,
+     arrayFilter(a -> a != '', splitByChar(' ', attrs['named'])) AS named, attrs['reason'] AS reason, attrs['reading'] AS reading, attrs['loop'] AS loop, toUInt32OrZero(attrs['ms']) AS ms,
+     attrs['model'] AS model, toUInt64OrZero(attrs['input_tokens']) AS input_tokens, toUInt64OrZero(attrs['output_tokens']) AS output_tokens, toUInt64OrZero(attrs['cache_read_tokens']) AS cache_read_tokens,
+     toFloat64OrZero(attrs['cost_usd']) AS cost_usd
+   FROM wstack.events FINAL WHERE source = 'office' AND name = 'decision'`,
 ]

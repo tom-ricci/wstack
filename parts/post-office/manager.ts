@@ -32,6 +32,7 @@ import { PostOffice } from './postoffice.ts'
 import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
 import { Lines } from './lines.ts'
+import { noLog, noteRouter, OfficeLogSender, officeLogConfig, type Attrs, type OfficeLog } from './office-log.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from '@wstack/router/router.ts'
 
 /** A code for pairing a device with an agent's Remote Control, or why there is none (see pairing in createManager). */
@@ -240,8 +241,10 @@ export function createManager(
   runner: Runner = selfRunner,
   log: (entry: Record<string, unknown>) => void = () => {},
   hooks: ManagerHooks = {},
+  logs: OfficeLog = noLog,
 ) {
-  const router = createRouter(config)
+  const mailboxOf = (bot: string) => config.agents.find(a => a.id === bot)?.mailbox ?? bot
+  const router = createRouter(config, undefined, undefined, undefined, undefined, noteRouter(logs, mailboxOf))
   const freshStarts = new Map<string, number[]>()
   const last = new Map<string, Report & { at: number }>()
   const restarting = new Set<string>()
@@ -515,6 +518,9 @@ if (import.meta.main) {
   }
   const config = { port: 8765, model: 'sonnet', ...(JSON.parse(readFileSync(path, 'utf8')) as Partial<ManagerConfig>) } as ManagerConfig
   const logFile = config.log?.replace(/decisions\.jsonl$/, 'manager.jsonl')
+  // the office's own part of its logs, when the chart has them on
+  const logsAt = officeLogConfig()
+  const logs = logsAt ? new OfficeLogSender({ ...logsAt, log: line => console.error(`wstack ${line}`) }) : null
   const runner = config.runner === 'kubernetes' ? kubernetesRunner(config.namespace ?? 'default') : selfRunner
   // the orders that stop and restart agents are only taken with this secret. agents never have it
   const adminSecret = process.env.WSTACK_ADMIN_SECRET
@@ -542,6 +548,9 @@ if (import.meta.main) {
       const line = JSON.stringify({ at: new Date().toISOString(), ...entry })
       console.error(`wstack manager: ${line}`)
       if (logFile) appendFileSync(logFile, line + '\n')
+      const { agent, action, event, ...said } = entry
+      const id = config.agents.find(a => a.name === agent)?.mailbox ?? ''
+      logs?.note('manager', id, { action: String(action ?? event ?? 'error'), ...(said as Attrs) })
     },
     {
       // behind the post office, an agent is told to start afresh over its link
@@ -569,6 +578,7 @@ if (import.meta.main) {
         return office!.tell(mailbox.id, from, text)
       },
     },
+    logs ?? noLog,
   )
   /**
    * The orders only an admin gives: stopping and starting agents, and what the wstack CLI
@@ -613,7 +623,12 @@ if (import.meta.main) {
     return null
   }
   const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|remote-control|signing-keys|lines)(\/|$)/
-  const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
+  /** A line of the post office's, and to its logs, with the agent it is about, if any. */
+  const officeLine = (line: string, agent = '') => {
+    console.error(`wstack post office: ${agent && `${agent}: `}${line}`)
+    logs?.note('line', agent, { line })
+  }
+  const officeLog = (line: string) => officeLine(line)
   if (config.postOffice) mkdirSync(config.postOffice.dir, { recursive: true })
   const setups =
     config.botSetup && config.postOffice
@@ -624,14 +639,14 @@ if (import.meta.main) {
           ...(config.botSetup.server ? { server: config.botSetup.server } : {}),
           ...(config.botSetup.role ? { role: config.botSetup.role } : {}),
           ...(config.botSetup.permissions ? { permissions: config.botSetup.permissions } : {}),
-          log: line => console.error(`wstack bot setup: ${line}`),
+          log: line => officeLine(`bot setup: ${line}`),
         })
       : null
   const mailboxOfToken = new Map(mailboxes.map(m => [m.config.token, m.id]))
   // lines with agents outside the office (lines.ts): the front door program opens and writes on them
   const lines =
     config.postOffice && mailboxes.length > 0
-      ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => console.error(`wstack lines: ${line}`) })
+      ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => officeLine(`lines: ${line}`) })
       : null
   office = config.postOffice
     ? new PostOffice({
@@ -641,7 +656,8 @@ if (import.meta.main) {
         },
         ...(lines ? { lines } : {}),
         dir: config.postOffice.dir,
-        log: officeLog,
+        log: officeLine,
+        ...(logs ? { logs } : {}),
         patchNotes: config.postOffice.patchNotes,
         ...(config.postOffice.web
           ? { web: new Web({ ...config.postOffice.web, db: join(config.postOffice.dir, 'web.sqlite'), log: officeLog }) }
@@ -660,7 +676,7 @@ if (import.meta.main) {
             servers: c.servers,
             channels: c.channels,
             intents: c.intents,
-            log: line => officeLog(line),
+            log: line => officeLine(line, mailboxOfToken.get(c.token)),
             onServerJoin: server => {
               const id = mailboxOfToken.get(c.token)
               if (id) void setups?.joined(id, server).catch(e => officeLog(`${id}: after joining ${server}: ${e}`))
@@ -732,6 +748,8 @@ if (import.meta.main) {
     chmodSync(config.adminSocket, 0o600)
   }
   console.error(`wstack manager: listening on ${config.host ?? '127.0.0.1'}:${config.port}, ${config.agents.length} agents`)
+  logs?.note('started', '', { version: config.version, agents: config.agents.map(a => a.mailbox ?? a.id) })
+  logs?.start()
   // before the mailboxes connect: the intents they connect with have to be on
   if (setups) await setups.configureAll()
   if (office) {
@@ -754,7 +772,7 @@ if (import.meta.main) {
           })
         : manager,
       people: people ?? undefined,
-      log: line => console.error(`wstack bot: ${line}`),
+      log: line => officeLine(`bot: ${line}`),
     })
     await bot.start().catch(e => {
       console.error(`wstack bot: could not start: ${e}`)

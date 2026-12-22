@@ -50,7 +50,7 @@ cluster (k3s has one); without one they do nothing.
 | Part | Holds | Reaches | Reached by |
 | --- | --- | --- | --- |
 | **agent** (`agent-<id>-0`) | its link token, the office's Claude token (or its own full login, for Remote Control), its GitHub token, its `secrets-<id>` files, its signing key, its home and `/shared` | the manager's link port, DNS, the internet except private ranges; with `network.lan`, private ranges too; with `network.coworkers`, the other coworkers on any port. 100.64/10 (meshes) stays reachable | coworkers (with `network.coworkers`), and the `from` ranges of its `ports` |
-| **manager** (post office, office bot) | every agent's bot token and link token, the programs' tokens, the office bot's token, every mailbox's record and the lines. No Claude login | the router, the converter, DNS, HTTPS anywhere (Discord, and the Kubernetes API) | agents and programs on 8765 |
+| **manager** (post office, office bot) | every agent's bot token and link token, the programs' tokens, the office bot's token, every mailbox's record and the lines, and with `logs.enabled` its token for the logs. No Claude login | the router, the converter, the logs' collector on 8770, DNS, HTTPS anywhere (Discord, and the Kubernetes API) | agents and programs on 8765 |
 | **front door** | the callers' keys (hashes) and its program token. No bot token, no Claude login | the manager's 8765, DNS | on 8780: `frontDoor.from` (and k3s's ServiceLB pods), or anywhere in the cluster without it |
 | **converter** | nothing of its own: the files it is handed | nothing at all (not even DNS) | only the manager, on 8767 |
 | **router** | the Claude token | the egress proxy and DNS | only the manager |
@@ -58,8 +58,8 @@ cluster (k3s has one); without one they do nothing.
 | **programs** (idle nudge, schedule) | their program token | the manager's port and DNS | nothing |
 | **airlock** | the watched account's GitHub token, its program token, its database | the manager, its intake, HTTPS on the internet | nothing |
 | **airlock's intake** | the Claude token, its one conversation | the egress proxy and DNS | only airlock |
-| **logs** (the collector) | a token per agent, to know whose lines it is sent; the store's writing password | the store on 8123, DNS | the agents, on 8770 |
-| **logs' store** (ClickHouse) | every agent's transcripts: what each was sent, said, ran and got back | nothing at all | the collector and the agents in `logs.readers`, on 8123 |
+| **logs** (the collector) | a token per agent and the manager's, to know whose lines it is sent; the store's writing password | the store on 8123, DNS | the agents and the manager, on 8770 |
+| **logs' store** (ClickHouse) | every agent's transcripts: what each was sent, said, ran and got back; every mailbox's messages, and what the office did | nothing at all | the collector and the agents in `logs.readers`, on 8123 |
 | **backup** | the restic password and repository keys; every home, `/shared` and the post office's volume mounted | anywhere (its repository) | nothing |
 
 **Kubernetes credentials.** No agent, program or service gets any, and their pods mount no
@@ -169,7 +169,8 @@ mounts on its filesystems, and containerd 2.0+.
   read every file and put owners back (`DAC_READ_SEARCH`, `DAC_OVERRIDE`, `CHOWN`, `FOWNER`), and
   nothing reaches it. Whoever holds the restic password can read every backup.
 - **The logs hold what the agents saw** (`logs.enabled`, off by default): people's private
-  conversations with them, private code, and any secret one printed. Well-known kinds of
+  conversations with them (DMs, and lines with agents outside the office), every message in the
+  channels they are in, private code, and any secret one printed. Well-known kinds of
   credentials are taken out before a line is kept, which is a net and not a promise. An agent
   sends only as itself and reads nothing back; one in `logs.readers` reads everyone's, so a
   steered reader can leak everyone's. Name few, or none.
