@@ -50,8 +50,8 @@ the tables and their columns.
 The tables under them are `raw`, `blocks`, `tool_calls`, `tool_starts`, `tool_results`, `prompts`,
 `events` and `messages`; read those with `FINAL`, which leaves one of each row. `messages` has one
 row per message and mailbox, so a message in a channel is there once for each agent in it. What the
-office did is in `events` with `source = 'office'`, by `name`: `decision`, `pass`, `handed_over`,
-`read`, `tool`, `permission_asked`, `permission_answered`, `session`, `link`, `manager`, `line`,
+office did is in `events` with `source = 'office'`, by `name`: `decision`, `pass`, `loop_check`,
+`handed_over`, `read`, `tool`, `permission_asked`, `permission_answered`, `session`, `link`, `manager`, `line`,
 `started` and `events_lost`.
 
 ```sql

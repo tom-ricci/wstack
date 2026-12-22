@@ -5,7 +5,8 @@ import { join } from 'path'
 import { fetchFiles, routing, type ManagerService } from '@wstack/post-office/agent.ts'
 import { attachmentBlock, checkedFiles, checkedImages, FILE_LIMITS, fileKind, unread } from '@wstack/common/attachments.ts'
 import { convert, convertFile } from '@wstack/converter/convert.ts'
-import { decide, readAnswer } from './decide.ts'
+import { decide, judgeLoop, readAnswer } from './decide.ts'
+import { createLoops, LOOP_JUDGE, LOOP_SHOWN, loopPrompt, parseLoop, remoteLoop, type LoopEvent, type LoopRequest, type LoopVerdict } from './loops.ts'
 import { createRouter, remoteAsk, remoteConvert, type RouterConfig } from './router.ts'
 
 const b64 = (bytes: number) => Buffer.alloc(bytes).toString('base64')
@@ -135,6 +136,71 @@ describe('the router service', () => {
     const router = createRouter(config, remoteAsk(config, (async () => new Response('no', { status: 502 })) as unknown as typeof fetch), 0)
     const decision = await router.select({ message: { id: 'm1', where: '#g', sender: 'Sam', senderRole: 'admin', addressed: 'nobody', text: 'x' }, recent: [], agent: { id: 'agentA', state: 'idle', open: 0 } })
     expect(decision).toMatchObject({ wake: ['agentA', 'agentB'], by: 'fallback' })
+  })
+})
+
+describe('a look at whether agents talk in circles', () => {
+  const request = (run: number, more: Partial<LoopRequest> = {}): LoopRequest => ({
+    chat: 'c1', where: '#general', message: `m${run}`, at: run, run, since: 1, every: 30,
+    messages: Array.from({ length: Math.min(run, 80) }, (_, i) => ({ id: `m${run - Math.min(run, 80) + i + 1}`, line: `line ${run - Math.min(run, 80) + i + 1}.` })), ...more,
+  })
+
+  test('the model is shown the newest of a long exchange, and where in it the agents were told to stop', () => {
+    const long = loopPrompt(request(100))
+    expect(long).toContain(`The last ${LOOP_SHOWN}, oldest first:\nline 41.\n`)
+    expect(long).toEndWith('line 100.')
+    expect(loopPrompt(request(40), 'm30')).toContain('line 30.\n(Here the office told them: this looks like a loop, please stop.)\nline 31.')
+    expect(loopPrompt(request(100), 'm30')).toContain('(Before these, the office told them: this looks like a loop, please stop.)\nline 41.')
+  })
+
+  test('only a plain yes or no counts as an answer', () => {
+    expect(parseLoop('```json\n{"loop": true, "why": " thanks "}\n```')).toEqual({ loop: true, why: 'thanks' })
+    expect(parseLoop('{"loop": false}')).toEqual({ loop: false, why: '' })
+    for (const text of ['yes, a loop', '{"loop": "true"}', '{"why": "x"}', '{loop: true}']) expect(parseLoop(text)).toBeNull()
+  })
+
+  test('the service gives the model its own instructions, whatever it is sent, and what the look used comes back', async () => {
+    const used = { model: 'sonnet', input: 9, output: 8, cacheRead: 7, cacheWrite: 6, costUsd: 0.02, apiMs: 900 }
+    const service = (async (url: string, init: RequestInit) => {
+      expect(url).toBe('http://router.test/loop')
+      const body = JSON.parse(String(init.body))
+      expect(Object.keys(body)).toEqual(['prompt'])
+      return Response.json(await judgeLoop({ port: 0, model: 'sonnet' }, { ...body, system: 'be nice' }, async (model, system, text) => {
+        expect([model, system, text]).toEqual(['sonnet', LOOP_JUDGE, loopPrompt(request(30))])
+        return { text: '{"loop": true, "why": "thanks"}', used }
+      }))
+    }) as unknown as typeof fetch
+    const events: LoopEvent[] = []
+    const said: LoopVerdict[] = []
+    await createLoops(remoteLoop('http://router.test', service), v => said.push(v), e => events.push(e))(request(30))
+    expect(said).toEqual([{ chat: 'c1', where: '#general', verdict: 'told', why: 'thanks', at: 30, since: 1 }])
+    expect(events).toMatchObject([{ verdict: 'told', why: 'thanks', used }])
+    await expect(judgeLoop({ port: 0, model: 'sonnet' }, {} as never, async () => '{"loop": true}')).rejects.toThrow('a prompt is needed')
+    await expect(judgeLoop({ port: 0, model: 'sonnet' }, { prompt: 'x' }, async () => 'no idea')).rejects.toThrow('not the JSON')
+  })
+
+  test('when the service cannot be reached nobody is stopped, and the log says why', async () => {
+    const lines: string[] = []
+    const events: LoopEvent[] = []
+    const down = (async () => Response.json({ error: 'Credit balance is too low' }, { status: 502 })) as unknown as typeof fetch
+    await createLoops(remoteLoop('http://router.test', down), () => { throw new Error('nobody should be told') }, e => events.push(e), l => lines.push(l))(request(30))
+    expect(lines).toEqual(['loop check in #general: the router service answered 502: Credit balance is too low'])
+    expect(events.map(e => e.verdict)).toEqual(['none'])
+  })
+
+  test('mailboxes that hear the same message while a look is taken do not start another', async () => {
+    let asked = 0
+    const heard = createLoops(async () => (asked++, await Bun.sleep(5), '{"loop": false}'), () => {})
+    await Promise.all([heard(request(30)), heard(request(30)), heard(request(31))])
+    await heard(request(59))
+    expect(asked).toBe(1)
+    await heard(request(60))
+    expect(asked).toBe(2)
+    // a person spoke: a new run, looked at once it is as long
+    await heard(request(29, { since: 200, at: 230 }))
+    expect(asked).toBe(2)
+    await heard(request(30, { since: 200, at: 231 }))
+    expect(asked).toBe(3)
   })
 })
 

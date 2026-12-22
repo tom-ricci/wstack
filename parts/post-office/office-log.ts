@@ -12,6 +12,7 @@
  */
 
 import type { Store } from '@wstack/common/store.ts'
+import type { LoopEvent } from '@wstack/router/loops.ts'
 import type { RouterEvent, Used } from '@wstack/router/router.ts'
 
 /** What an event says, by name. Undefined ones are left out. */
@@ -36,10 +37,17 @@ export function officeLogConfig(env: Record<string, string | undefined> = proces
   return env.WSTACK_LOGS_URL && env.WSTACK_LOGS_TOKEN ? { url: env.WSTACK_LOGS_URL.replace(/\/+$/, ''), token: env.WSTACK_LOGS_TOKEN } : null
 }
 
+const spent = (u: Used | undefined): Attrs =>
+  u ? { model: u.model, input_tokens: u.input, output_tokens: u.output, cache_read_tokens: u.cacheRead, cache_write_tokens: u.cacheWrite, cost_usd: u.costUsd, api_ms: u.apiMs } : {}
+
+/** Notes each look at whether agents talk in circles. */
+export function noteLoops(logs: OfficeLog): (event: LoopEvent) => void {
+  return ({ request: r, verdict, why, ms, used }) =>
+    logs.note('loop_check', '', { chat_id: r.chat, message_id: r.message, run: r.run, verdict, why, ms, ...spent(used) }, { at: Date.now() - ms })
+}
+
 /** Notes what the router decided. mailbox: an agent's id in the office, from its bot's. */
 export function noteRouter(logs: OfficeLog, mailbox: (bot: string) => string): (event: RouterEvent) => void {
-  const spent = (u: Used | undefined): Attrs =>
-    u ? { model: u.model, input_tokens: u.input, output_tokens: u.output, cache_read_tokens: u.cacheRead, cache_write_tokens: u.cacheWrite, cost_usd: u.costUsd, api_ms: u.apiMs } : {}
   return event => {
     if ('decision' in event) {
       const { decision: d, request: { message: m }, used } = event

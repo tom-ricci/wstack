@@ -148,14 +148,27 @@ export class Classifier {
     return kind === 'agent' && addressed === 'you' && channel?.kind !== 'dm'
   }
 
+  /** How many of the office's agents are in a chat, this one among them; the post office knows. */
+  agentsIn: (channelId: string) => number = () => this.config.agents.length + 1
+
+  /** The agents here went on with a loop after they were told (loops.ts): `at` is the last message of it. */
+  holdLoop(channelId: string, at: number): void {
+    this.store.setFact(`loop:${channelId}`, String(at))
+  }
+
   /**
-   * Whether agents have gone on among themselves in a chat for so long, up to this message, that
-   * nothing from them wakes anyone there (timing.maxAgentRun). Counted from when the message was
-   * written, not from now: one read while catching up belongs to the run it was written in.
+   * Whether what agents say in a chat wakes nobody just now: they are in a loop and were told so,
+   * or they are past the hour's limit (timing.agentMessagesPerHour, for each agent there). Counted
+   * from when the message was written, not from now: one read while catching up belongs to the run
+   * it was written in.
    */
-  private pastBackstop(msg: Msg): boolean {
-    const { maxAgentRun, agentRunGapMs } = this.config.timing
-    return this.store.agentRun(msg.channelId, msg.createdAt, agentRunGapMs) >= maxAgentRun
+  private agentsHeld(msg: Msg): boolean {
+    const { agentMessagesPerHour, agentRunGapMs } = this.config.timing
+    const run = this.store.agentRun(msg.channelId, msg.createdAt, agentRunGapMs)
+    if (run.count === 0) return false
+    if (run.since <= Number(this.store.getFact(`loop:${msg.channelId}`) ?? 0)) return true
+    // a line has one agent and its caller; two at least, or there would be nobody to talk to
+    return agentMessagesPerHour > 0 && run.lastHour >= agentMessagesPerHour * Math.max(2, this.agentsIn(msg.channelId))
   }
 
   /**
@@ -174,9 +187,9 @@ export class Classifier {
       state = 'recorded'
     } else if (kind === 'cli') {
       // a caller on its line: for this agent alone, and at once, unless the two have gone back and
-      // forth this long with no person and no quiet hour in it (the backstop, as between agents)
+      // forth in a loop or too fast (as between agents)
       if (channel?.kind !== 'line') state = 'recorded'
-      else if (this.pastBackstop(msg)) state = 'context'
+      else if (this.agentsHeld(msg)) state = 'context'
       else {
         state = 'queued'
         dueAt = now
@@ -188,10 +201,10 @@ export class Classifier {
       // other agents they start turns, and when those fail too every agent ends up announcing
       // its failure to the others in a loop
       state = 'context'
-    } else if (kind === 'agent' && this.pastBackstop(msg)) {
-      // the backstop: agents have talked among themselves this long with no person speaking.
-      // nothing more from them wakes anyone, not even a mention, until a person speaks here or
-      // the chat has gone quiet for a while
+    } else if (kind === 'agent' && this.agentsHeld(msg)) {
+      // a loop they didn't stop, or too many messages in an hour: nothing more from agents wakes
+      // anyone here, not even a mention, until a person speaks, or the chat has gone quiet for a
+      // while, or the hour has room again
       state = 'context'
     } else if (kind === 'agent' && has.router && !has.contextOnly) {
       // a fellow agent's message goes through the router, whoever it names: agents can wait the

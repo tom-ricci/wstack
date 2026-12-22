@@ -295,7 +295,7 @@ export class Handover {
     const rows = this.store.unshownContext(60)
     if (rows.length === 0 || now - rows[0]!.createdAt < wait) return
     this.digests.ignored++
-    // a fellow agent's message can name this agent and still be here: the backstop held it back
+    // a fellow agent's message can name this agent and still be here: held back in a loop, or past the hour's limit (classify.ts)
     const naming = rows.filter(r => r.addressed === 'you' && r.kind === 'agent' && !AUTOMATIC.test(r.content))
     const parts: string[] = [
       ...(naming.length === 0

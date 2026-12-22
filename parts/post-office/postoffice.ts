@@ -388,6 +388,8 @@ export class PostOffice {
       const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager, options.web ?? null, options.logs, options.desktops ?? null)
       if (options.logs) options.logs.follow(spec.id, mailbox.store)
       else mailbox.store.keepUnsent(false)
+      // every agent that can read a chat has heard of it, so each mailbox knows its own chats
+      mailbox.core.who.agentsIn = chat => [...this.mailboxes.values()].filter(m => m.store.channel(chat)).length
       if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs
       if (options.patchNotes) {
         mailbox.patchNotes = options.patchNotes

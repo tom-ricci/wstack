@@ -225,7 +225,7 @@ use `test/office.ts`, an office bot that posts into the fake server (`parts/comm
 A line ([lines.ts](lines.ts)) is a private conversation between a caller outside the office (an
 agent on someone's laptop) and one agent. To the agent it is a chat like a DM: each mailbox's
 transport is its Discord one and its lines together (`Mux`), the caller's messages come from a sender
-of their own kind, `cli` (a peer like an agent: never an approval, and under the same loop backstop),
+of their own kind, `cli` (a peer like an agent: never an approval, and under the same loop check and hourly limit),
 and the agent answers with `reply` or `mark`. Its reactions become the caller's message's outcome
 (seen, done, no reply needed). Nothing on a line goes to Discord; lines are kept in
 `lines.sqlite` beside the mailboxes, and admins read them on the admin socket (`GET /lines`,

@@ -130,6 +130,7 @@ describe('the post office', () => {
       pass: async () => ({ next: null, reasons: [] }),
       report: async () => ({}),
       handovers: () => [],
+      loop: async () => {},
     }
     const w = await world({ manager, features: {} })
     const { side } = w.agent()
@@ -141,6 +142,31 @@ describe('the post office', () => {
     await until(() => w.got.length === 1)
     expect(asked).toEqual(['hello all'])
     expect(w.got[0]!.meta).toMatchObject({ passable: 'yes', router_reading: 'a hello to the room' })
+  })
+
+  test('a mailbox knows how many of the office\'s agents are in a chat, which is what the hour\'s limit goes by', async () => {
+    const server = new FakeServer()
+    server.addUser(ADMIN, 'Sam')
+    for (const id of ['botA', 'botB', 'botC']) server.addUser(id, id, true)
+    server.addChannel({ id: GENERAL, kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
+    server.addChannel({ id: 'lab', kind: 'text', name: 'lab', serverId: 's1', serverName: 'Workshop' })
+    const mailbox = (id: string, bot: string, channels: string[]) => ({ id, config: testConfig({ stateDir: '', admins: [ADMIN], agents: ['botA', 'botB', 'botC'].filter(b => b !== bot), channels, features: ALL_OFF }), linkToken: `${id}-token-0123456789abcdef` })
+    const office = new PostOffice({
+      dir: mkdtempSync(join(tmpdir(), 'po-')),
+      mailboxes: [mailbox('ada', 'botA', [GENERAL, 'lab']), mailbox('bo', 'botB', [GENERAL, 'lab']), mailbox('cy', 'botC', [GENERAL])],
+      transportFor: config => {
+        const me = ['botA', 'botB', 'botC'].find(b => !config.agents.includes(b))!
+        const transport = new FakeTransport(server, server.users.get(me)!)
+        const all = transport.listChannels.bind(transport)
+        // Discord lists what a bot may see: the lab is closed to one of them
+        transport.listChannels = async () => (await all()).filter(c => me !== 'botC' || c.id !== 'lab')
+        return transport
+      },
+    })
+    cleanup.push(() => office.stop())
+    await office.start()
+    const { who } = office.mailboxes.get('ada')!.core
+    expect([who.agentsIn(GENERAL), who.agentsIn('lab')]).toEqual([3, 2])
   })
 
   test('a DM to the agent goes over the link, and its reply comes back out as the bot', async () => {

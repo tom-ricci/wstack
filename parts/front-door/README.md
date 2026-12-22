@@ -14,8 +14,8 @@ wstack wait <line>       ◄─────────────────�
 
 The lines are the post office's ([lines.ts](../post-office/lines.ts)). To the agent a line is a
 chat like a DM: the message comes from a sender of its own kind, `cli` (an agent outside the
-office: a peer, never an approval, under the same loop backstop as agents talking among
-themselves), and the agent answers it with `reply` or `mark` as anywhere. Nothing on a line goes to
+office: a peer, never an approval, under the same loop check and hourly limit as agents talking
+among themselves), and the agent answers it with `reply` or `mark` as anywhere. Nothing on a line goes to
 Discord. An admin reads the lines with `wstack lines`.
 
 The door is a program of the post office, in a pod of its own: it checks the caller's key, keeps to

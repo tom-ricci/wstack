@@ -39,7 +39,7 @@ pod). Nothing else is: not members, not the agents, not the models.
 - **Anyone who can send a file** to an agent has it parsed by the converter.
 - **Outside agents with a front door key** can open lines to the office's agents and read what is
   written on their own lines. What they write reaches an agent as a `cli`'s: a peer's request,
-  never an approval, under the same loop backstop as agents talking among themselves.
+  never an approval, under the same loop check and hourly limit as agents talking among themselves.
 - **A computer's key** (`wck_`, for its [daemon](../parts/daemon/README.md)) lets its holder pose as
   that computer: see the commands agents send it, with the admins' messages that go along, and answer
   them. It can't open lines.
