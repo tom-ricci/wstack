@@ -8,6 +8,11 @@
  * over, and what the admins said to it lately is read from its mailbox, so an agent can't pass
  * itself off as another or put words in an admin's mouth.
  *
+ * When a computer's check isn't sure about a command, the agent is told to do it again more simply, a
+ * few times over; most of what a check can't judge is a harmless step inside a line too long to read.
+ * After that the admins are asked on a card that shows the command. What they allow goes back to the
+ * computer with their word, and its own rules still come first (daemon/check.ts).
+ *
  * A computer that hasn't asked for work in a while is offline (a closed laptop, say): a job for it
  * is refused at once instead of running hours later.
  */
@@ -18,6 +23,7 @@ import {
   CHAT_ID, ENDED, JOB_ID, MAX_OUTPUT, MAX_TEXT, MAX_WAIT_SECONDS, NAME,
   type AdminWords, type ComputerInfo, type ComputerView, type Job, type JobKind, type JobStatus, type JobUpdate, type JobView, type Work,
 } from '@wstack/front-door/protocol.ts'
+import type { AskSpec, People, Question } from './people.ts'
 
 /** A daemon asks for work all the time, for at most MAX_WAIT_SECONDS: silent for longer, it is gone. */
 const OFFLINE_MS = (MAX_WAIT_SECONDS + 20) * 1000
@@ -29,6 +35,16 @@ const LOST_MS = 15 * 60_000
 const TIMES = { run: { most: 3600, normal: 600 }, chat: { most: 6 * 3600, normal: 3600 }, chats: { most: 60, normal: 60 }, read: { most: 60, normal: 60 } }
 /** How much of the output an agent is told when something it didn't wait for ends. */
 const TOLD_CHARS = 1500
+/** How often a command the check isn't sure about goes back to the agent before an admin is asked. */
+const TRIES = 5
+/** This long without an unsure one, and the next is something else: the tries start over. */
+const TRIES_PAUSE_MS = 10 * 60_000
+/** A card nobody answers is taken back after this long. */
+const CARD_MS = 24 * 3_600_000
+/** The longest command a card shows: it has to be all of it. */
+const MAX_SHOWN = 2500
+/** The name its cards are asked under (people.ts), with the job's id. */
+const CARD = 'computer:'
 /** Jobs one agent may have going at once on one computer. */
 const MAX_GOING = 5
 
@@ -36,6 +52,8 @@ type ComputerRow = { name: string; seen: number; info: string }
 type JobRow = {
   id: string; computer: string; agent: string; job: string; status: JobStatus
   output: string; exit: number | null; why: string | null; chat: string | null; stop: number; created: number; ended: number | null
+  /** When an admin was asked about it, if one was. */
+  asked: number | null
 }
 
 export type ComputersOptions = {
@@ -43,6 +61,8 @@ export type ComputersOptions = {
   db: string
   /** Hands an agent a local message: something it didn't wait for has ended. */
   tell?: (agent: string, text: string) => void
+  /** Asks the admins on cards. Without it, what a check isn't sure about is refused in the end. */
+  people?: Pick<People, 'askAdmins' | 'withdrawAsked'>
   now?: () => number
   log?: (line: string) => void
 }
@@ -68,6 +88,11 @@ export class Computers {
   private log: (line: string) => void
   private tell: (agent: string, text: string) => void
   private waiters = new Set<() => void>()
+  private people: ComputersOptions['people']
+  /** The tries of late, by agent and computer. */
+  private tries = new Map<string, { count: number; at: number }>()
+  /** Jobs an agent waits for right now. */
+  private awaited = new Map<string, number>()
 
   constructor(options: ComputersOptions) {
     this.db = new Database(options.db, { create: true, strict: true })
@@ -77,12 +102,12 @@ export class Computers {
       CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, computer TEXT NOT NULL, agent TEXT NOT NULL, job TEXT NOT NULL, status TEXT NOT NULL,
         output TEXT NOT NULL DEFAULT '', exit INTEGER, why TEXT, chat TEXT, tell INTEGER NOT NULL DEFAULT 0, stop INTEGER NOT NULL DEFAULT 0,
-        created INTEGER NOT NULL, ended INTEGER
+        created INTEGER NOT NULL, ended INTEGER, asked INTEGER
       );
       CREATE INDEX IF NOT EXISTS jobs_computer ON jobs(computer, status);
     `)
     // records made before these columns existed
-    for (const column of ['chat TEXT', 'tell INTEGER NOT NULL DEFAULT 0']) {
+    for (const column of ['chat TEXT', 'tell INTEGER NOT NULL DEFAULT 0', 'asked INTEGER']) {
       try {
         this.db.exec(`ALTER TABLE jobs ADD COLUMN ${column}`)
       } catch {}
@@ -90,6 +115,7 @@ export class Computers {
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
     this.tell = options.tell ?? (() => {})
+    this.people = options.people
   }
 
   /** Whether any computer has ever come in: then the agents are told how to use them. */
@@ -117,6 +143,7 @@ export class Computers {
       case 'stop': {
         const row = this.owned(agent.id, call.id)
         if (row.status === 'queued') this.end(row.id, 'stopped', `${agent.name} stopped it before it began`)
+        else if (row.status === 'asking') this.takeBack(row, 'stopped', `${agent.name} stopped it before an admin had answered`)
         else if (!ENDED.includes(row.status)) this.db.query('UPDATE jobs SET stop = 1 WHERE id = ?').run(row.id)
         this.wake()
         return this.view(this.job(row.id)!, 0)
@@ -170,12 +197,25 @@ export class Computers {
       const now = this.lost(this.job(row.id)!)
       return now.status !== status || ENDED.includes(now.status) || now.output.length > offset ? this.view(now, offset) : null
     }
-    return (await this.until(news, timeout)) ?? this.view(this.job(row.id)!, offset)
+    this.awaited.set(row.id, (this.awaited.get(row.id) ?? 0) + 1)
+    try {
+      return (await this.until(news, timeout)) ?? this.view(this.job(row.id)!, offset)
+    } finally {
+      const left = this.awaited.get(row.id)! - 1
+      if (left) this.awaited.set(row.id, left)
+      else this.awaited.delete(row.id)
+    }
   }
 
   /** A job whose computer went away says so, rather than leave its agent waiting. */
   private lost(row: JobRow): JobRow {
     if (ENDED.includes(row.status)) return row
+    if (row.status === 'asking') {
+      // it waits for a person, and the computer may sleep meanwhile
+      if (this.now() - row.asked! < CARD_MS) return row
+      this.takeBack(row, 'refused', "the check wasn't sure about it, and no admin answered the card in a day")
+      return this.job(row.id)!
+    }
     const computer = this.db.query('SELECT * FROM computers WHERE name = ?').get(row.computer) as ComputerRow
     if (this.online(computer) || (row.status === 'running' && this.now() - computer.seen < LOST_MS)) return row
     this.end(row.id, 'failed', row.status === 'queued' ? `${row.computer} went offline before it took this` : `${row.computer} went offline meanwhile, so what became of this isn't known: it may have run, in part or whole`)
@@ -196,7 +236,7 @@ export class Computers {
       ...(row.exit === null ? {} : { exit: row.exit }),
       ...(row.why ? { why: row.why } : {}),
       ...(row.chat ?? job.chat ? { chat: row.chat ?? job.chat } : {}),
-      ...(!ENDED.includes(row.status) && !this.online(this.db.query('SELECT * FROM computers WHERE name = ?').get(row.computer) as ComputerRow) ? { away: true } : {}),
+      ...(!ENDED.includes(row.status) && row.status !== 'asking' && !this.online(this.db.query('SELECT * FROM computers WHERE name = ?').get(row.computer) as ComputerRow) ? { away: true } : {}),
     }
   }
 
@@ -261,24 +301,75 @@ export class Computers {
     this.saw(computer)
     const row = this.job(id)
     if (!row || row.computer !== computer) throw new Refused(`no job ${id}`, 404)
-    if (ENDED.includes(row.status)) return { ended: true }
+    // asking: it is the admins' now, and this is the same news again
+    if (ENDED.includes(row.status) || row.status === 'asking') return { ended: true }
     if (!['checking', 'running', ...ENDED].includes(u.status)) throw new Refused(`no status ${u.status}`)
     // what was sent before is left off; the daemon says itself when it stops at MAX_OUTPUT
     const seen = row.output.length - (Number(u.at) || 0)
     const more = String(u.output ?? '').slice(Math.max(0, seen), Math.max(0, seen) + MAX_OUTPUT + 200 - row.output.length).replaceAll('\0', '\ufffd')
     if (more) this.db.query('UPDATE jobs SET output = ? WHERE id = ?').run(row.output + more, id)
     if (u.chat && CHAT_ID.test(u.chat)) this.db.query('UPDATE jobs SET chat = ? WHERE id = ?').run(u.chat, id)
-    if (ENDED.includes(u.status)) this.end(id, u.status, u.why, u.exit)
+    if (u.status === 'refused' && u.unsure === true) this.unsure(this.job(id)!, String(u.why ?? '').trim().slice(0, 1000))
+    else if (ENDED.includes(u.status)) this.end(id, u.status, u.why, u.exit)
     else this.db.query('UPDATE jobs SET status = ? WHERE id = ?').run(u.status, id)
     this.wake()
     return { ended: ENDED.includes(u.status) }
   }
 
+  /** The computer's check can't tell about a command: back to the agent, or on to the admins. */
+  private unsure(row: JobRow, why: string): void {
+    const job = JSON.parse(row.job) as Job
+    const by = `${row.agent} ${row.computer}`
+    const last = this.tries.get(by)
+    const before = last && this.now() - last.at < TRIES_PAUSE_MS ? last : undefined
+    // asked for before the agent had heard about the last one: the same try
+    const count = before && row.created < before.at ? before.count : (before?.count ?? 0) + 1
+    this.tries.set(by, { count, at: this.now() })
+    if (count <= TRIES) return this.end(row.id, 'refused', tryAgain(count, why))
+    if (!this.people) return this.end(row.id, 'refused', `the check isn't sure about it, and this office can't ask an admin on a card: ${why}`)
+    const no = cannotShow(job)
+    if (no) return this.end(row.id, 'refused', `the check isn't sure about it, and an admin can't be asked: ${no}. Do it again so that it can be shown. The check said: ${why}`)
+    this.db.query("UPDATE jobs SET status = 'asking', why = ?, asked = ? WHERE id = ?").run(why, this.now(), row.id)
+    this.log(`computers: an admin is asked about ${row.id}`)
+    void this.people.askAdmins(CARD + row.id, card(job, row.computer, why)).catch(e => {
+      this.log(`computers: no card for ${row.id}: ${e}`)
+      if (this.job(row.id)?.status === 'asking') this.end(row.id, 'refused', `the check isn't sure about it, and an admin couldn't be asked: ${e instanceof Error ? e.message : e}`)
+    })
+  }
+
+  /** An admin answered a card; false when it isn't one of these. */
+  answered(program: string, question: Question): boolean {
+    if (!program.startsWith(CARD)) return false
+    const row = this.job(program.slice(CARD.length))
+    const a = question.answer
+    if (!row || row.status !== 'asking' || !a) return true
+    if (a.choice !== 'allow') {
+      this.tries.delete(`${row.agent} ${row.computer}`)
+      this.end(row.id, 'refused', `${a.by.name} said no: don't do it, or the same thing another way.${a.text ? ` They wrote: ${a.text}` : ''}`)
+    } else if (!this.online(this.db.query('SELECT * FROM computers WHERE name = ?').get(row.computer) as ComputerRow)) {
+      // it would start whenever the computer is back, which nobody has allowed
+      this.end(row.id, 'failed', `${a.by.name} allowed it, but ${row.computer} is offline now. Ask again when it is back`)
+    } else {
+      this.tries.delete(`${row.agent} ${row.computer}`)
+      const job: Job = { ...(JSON.parse(row.job) as Job), approved: { by: a.by.name, at: a.at } }
+      this.db.query("UPDATE jobs SET status = 'queued', why = NULL, job = ? WHERE id = ?").run(JSON.stringify(job), row.id)
+      this.wake()
+    }
+    return true
+  }
+
+  /** Ends a job that waits for an admin, and its card with it. */
+  private takeBack(row: JobRow, status: JobStatus, why: string): void {
+    this.end(row.id, status, why)
+    void this.people?.withdrawAsked(CARD + row.id, why).catch(e => this.log(`computers: the card for ${row.id} is still there: ${e}`))
+  }
+
   private end(id: string, status: JobStatus, why?: string, exit?: number): void {
     this.db.query('UPDATE jobs SET status = ?, why = ?, exit = ?, ended = ? WHERE id = ?').run(status, why?.slice(0, 4000) ?? null, exit ?? null, this.now(), id)
     this.wake()
-    const row = this.db.query('SELECT * FROM jobs WHERE id = ? AND tell = 1').get(id) as JobRow | null
-    if (!row) return
+    // an admin may have answered long after the agent stopped waiting
+    const row = this.db.query('SELECT * FROM jobs WHERE id = ? AND (tell = 1 OR asked IS NOT NULL)').get(id) as (JobRow & { tell: number }) | null
+    if (!row || (!row.tell && this.awaited.has(id))) return
     const v = this.view(row, 0)
     const how = status === 'done' ? (v.kind === 'chat' ? 'has its answer' : `ended with ${v.exit ?? 0}`) : `${status}: ${v.why ?? 'no reason given'}`
     const output = v.output.trim()
@@ -331,5 +422,43 @@ export class Computers {
         signal?.addEventListener('abort', done)
       })
     }
+  }
+}
+
+/** What the agent is told when the check isn't sure, instead of asking anyone. */
+function tryAgain(count: number, why: string): string {
+  return [
+    `it did not run, because the check isn't sure about it: ${why || 'it did not say why'}`,
+    `No person has seen it yet, and most of these don't need one. Do it again in a simpler, safer form (this was try ${count} of ${TRIES}):`,
+    '- One plain command per call. No long chains or pipelines, nested quotes, inline scripts or command substitution.',
+    '- Say with --reason what it is for, and leave out what makes it unsafe: deleting or overwriting more than you must, force flags, anything outside the project.',
+    "- Don't disguise a step to get it past the check. If one step really is risky, run that step on its own and as plainly as you can.",
+    count === TRIES
+      ? 'If you still need it, ask for it once more, in its plainest form. If the check still is not sure, an admin is asked, and the command waits for their answer.'
+      : `If you still need it, keep trying: after ${TRIES} tries an admin is asked, and the command waits for their answer.`,
+  ].join('\n')
+}
+
+/** Why an admin couldn't tell from a card what a command is, if so: what they allow has to be what they saw. */
+function cannotShow({ command, project }: Job): string | null {
+  if (!/^[\w./ -]{1,200}$/.test(project)) return 'its folder has a name a card cannot show'
+  if (command.length > MAX_SHOWN) return `it is over ${MAX_SHOWN} characters, too long for a card`
+  if (command.includes('```')) return 'it has ``` in it, which would end the box it is shown in'
+  if (/[^\P{C}\n\t]/u.test(command)) return 'it has characters in it that do not show'
+  return null
+}
+
+function card(job: Job, computer: string, why: string): AskSpec {
+  // one line, and nothing in it that could look like the command
+  const plain = (text: string, most: number) => text.replace(/[^\P{C}]|[`\s]+/gu, ' ').trim().slice(0, most)
+  return {
+    title: `${job.agent.name} wants to run this on ${computer}`.slice(0, 256),
+    body: [
+      `The check on ${computer} isn't sure about it: ${plain(why, 500) || 'it did not say why'}`,
+      `**In** ${job.project}\n\`\`\`\n${job.command}\n\`\`\``,
+      ...(job.reason ? [`**${job.agent.name} says it is for:** ${plain(job.reason, 500)}`] : []),
+    ].join('\n'),
+    buttons: [{ id: 'allow', label: 'Allow once', style: 'success' }, { id: 'deny', label: 'Deny', style: 'danger' }],
+    review: { text: '', choice: 'note', label: 'Deny and say why', style: 'secondary', title: `Tell ${job.agent.name}`.slice(0, 45), field: 'What it should do instead' },
   }
 }

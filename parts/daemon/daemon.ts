@@ -10,7 +10,7 @@
 
 import { API, ENDED, MAX_OUTPUT, MAX_WAIT_SECONDS, type ComputerInfo, type Job, type JobUpdate, type Me, type Work } from '@wstack/front-door/protocol.ts'
 import { listChats, openIn, readChat, Started, turn } from './chats.ts'
-import { Check } from './check.ts'
+import { Check, type Verdict } from './check.ts'
 import { folderOf, run, upTo, type Running } from './run.ts'
 import { home, type Entry, type Key, type Settings } from './settings.ts'
 
@@ -69,11 +69,13 @@ export const whoAmI = (key: Key) => door<Me>(key, 'GET', '/me')
 /** The most output in one update: what the door takes at once, however much of it needs escaping. */
 const PART = 100_000
 
+const handed = (job: Job) => (job.approved ? `${job.id} allowed` : job.id)
+
 type Going = { job: Job; stopped: string | null; running: Running | null; chat?: string }
 
 export class Daemon {
   private going = new Map<string, Going>()
-  /** Jobs seen lately, ended ones too: the office hands one out until it hears about it. */
+  /** Jobs seen lately, ended ones too: the office hands one out until it hears about it. One that an admin allowed comes a second time. */
   private seen = new Set<string>()
   private stopping = new AbortController()
   private beat: ReturnType<typeof setInterval> | null = null
@@ -114,7 +116,7 @@ export class Daemon {
         const work = await door<Work>(this.o.key, 'GET', `/work?timeout=${MAX_WAIT_SECONDS}`, undefined, MAX_WAIT_SECONDS + 15, this.stopping.signal)
         wait = 1000
         told = ''
-        const news = work.jobs.filter(job => !this.seen.has(job.id))
+        const news = work.jobs.filter(job => !this.seen.has(handed(job)))
         for (const job of news) this.take(job)
         for (const id of work.stop) this.end(id, 'the agent stopped it')
         // handed again what it has already: a moment, for what it says about them to arrive
@@ -174,7 +176,7 @@ export class Daemon {
   }
 
   private take(job: Job): void {
-    this.seen.add(job.id)
+    this.seen.add(handed(job))
     if (this.seen.size > 1000) this.seen.delete(this.seen.values().next().value!)
     const going: Going = { job, stopped: null, running: null }
     this.going.set(job.id, going)
@@ -195,10 +197,10 @@ export class Daemon {
     const { job } = going
     this.note(job, 'asked')
     this.log(`${job.agent.name} asks for ${job.id} (${job.kind}) in ${job.project}: ${job.command.split('\n')[0]!.slice(0, 200)}`)
-    const refuse = async (why: string, by?: string) => {
-      this.note(job, 'refused', { why, ...(by ? { by } : {}) })
-      this.log(`${job.id} refused: ${why}`)
-      await this.say(job.id, { status: 'refused', why })
+    const refuse = async (why: string, by?: string, unsure?: boolean) => {
+      this.note(job, 'refused', { why: unsure ? `not sure: ${why}` : why, ...(by ? { by } : {}) })
+      this.log(`${job.id} ${unsure ? 'not run, the check is not sure' : 'refused'}: ${why}`)
+      await this.say(job.id, { status: 'refused', why, ...(unsure ? { unsure } : {}) })
     }
     const agents = this.o.settings.agents ?? []
     if (!agents.includes('*') && !agents.includes(job.agent.id)) return refuse(`its owner hasn't let ${job.agent.name} (${job.agent.id}) work here`, 'agents')
@@ -216,8 +218,8 @@ export class Daemon {
       if (no) return refuse(no, 'chats')
       if (job.kind !== 'chat') return this.lookUp(going, folder)
     }
-    const verdict = job.kind === 'chat' ? { run: true, by: 'chats', why: 'auto mode checks what is done in it' } : await this.check.decide(job, folder)
-    if (!verdict.run) return refuse(verdict.why, verdict.by)
+    const verdict: Omit<Verdict, 'by'> & { by: string } = job.kind === 'chat' ? { run: true, by: 'chats', why: 'auto mode checks what is done in it' } : await this.check.decide(job, folder)
+    if (!verdict.run) return refuse(verdict.why, verdict.by, verdict.unsure)
     // stopped or paused while the check was thinking
     if (going.stopped) {
       this.note(job, 'ended', { why: going.stopped })

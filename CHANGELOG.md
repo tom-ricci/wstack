@@ -28,6 +28,7 @@ The first release: an office of Claude Code agents on Discord, installed with on
   office's agents, who hear it as a `cli` and answer with `reply` or `mark`.
 - **People's own computers.** With `wstack daemon`, a person lets the agents they name run commands on
   their computer, in the projects they name. Each command is checked there first, by the owner's rules.
+  Where that check isn't sure, the agent has to say it more simply, and after five tries the admins get a card.
   Agents reach one with `wstack on`. If its owner turns that on (`chats`), they can also start Claude
   Code conversations there and go on with them, in auto mode; with `--detach` an agent is told when a
   turn or a command ends.

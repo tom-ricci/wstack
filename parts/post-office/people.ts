@@ -10,7 +10,8 @@
  * - A conversation: what admins DM the office bot goes to the programs set up to take it (the
  *   manager config's `dms` on a program), each in its own stream of events, and a program answers
  *   in the DM.
- * - The office's own cards (askAdmins): what an agent asks about its desktop (desktops.ts). They go
+ * - The office's own cards (askAdmins): what an agent asks about its desktop (desktops.ts), and what
+ *   it wants to run on a person's computer whose check isn't sure (computers.ts). They go
  *   to every admin, may carry a picture, and their answers go to `onAnswer` and not to a program.
  *
  * - A post: a program with a channel of its own (the manager config's `channel` on a program) posts
@@ -234,6 +235,11 @@ export class People {
     if (this.options.noBot || this.options.admins.length === 0) throw new Error('this office has no bot, or no admins, to ask')
     for (const row of this.db.query("SELECT * FROM asks WHERE program = ? AND status = 'open'").all(program) as Row[]) await this.withdraw(row, 'asked again')
     return this.add(program, { ...spec, to: { admins: true } }, picture)
+  }
+
+  /** Takes back one of the office's own cards: what it asked about is no longer waiting. */
+  async withdrawAsked(program: string, note: string): Promise<void> {
+    for (const row of this.db.query("SELECT * FROM asks WHERE program = ? AND status = 'open'").all(program) as Row[]) await this.withdraw(row, note)
   }
 
   private async add(program: string, spec: AskSpec, picture?: Uint8Array): Promise<Question> {

@@ -113,6 +113,8 @@ export type Job = {
   /** Why, in the agent's own words: a claim. */
   reason?: string
   admin: AdminWords[]
+  /** An admin was shown exactly this command on a card, after the check wasn't sure of it, and allowed it. */
+  approved?: { by: string; at: number }
   /** Seconds the command may take. */
   timeout: number
 }
@@ -120,19 +122,20 @@ export type Job = {
 /**
  * - queued: the computer hasn't taken it yet
  * - checking: its daemon has it, and is deciding whether to run it
+ * - asking: its check isn't sure, and an admin is asked on a card; allowed, it is queued again
  * - running / done (with its exit code)
  * - refused: the daemon won't run it, and says why
  * - failed: it couldn't be run, or what became of it isn't known
  * - stopped: the agent stopped it, or its time was up
  */
-export type JobStatus = 'queued' | 'checking' | 'running' | 'done' | 'refused' | 'failed' | 'stopped'
+export type JobStatus = 'queued' | 'checking' | 'asking' | 'running' | 'done' | 'refused' | 'failed' | 'stopped'
 export const ENDED: readonly JobStatus[] = ['done', 'refused', 'failed', 'stopped']
 
 /**
  * What a daemon says about a job as it goes. `output` is what came since it last said, and `at` how
  * much came before that, so an update sent twice (its answer got lost) isn't kept twice.
  */
-export type JobUpdate = { status: JobStatus; output?: string; at?: number; exit?: number; why?: string; chat?: string }
+export type JobUpdate = { status: JobStatus; output?: string; at?: number; exit?: number; why?: string; chat?: string; /** refused, but only for want of being sure: an admin may allow it */ unsure?: boolean }
 
 /** What a daemon is told when it asks for work: new jobs, and running ones to stop. */
 export type Work = { jobs: Job[]; stop: string[] }

@@ -36,7 +36,9 @@ export const HELP = `let the office's agents run commands on this computer, in t
 
   Only the agents named here get anything ("*": all of them). A command you deny never runs, one you
   allow runs, and any other is put to a model through your own Claude Code (check.model, else
-  sonnet). When it isn't sure, or doesn't answer, the command doesn't run.
+  sonnet). When it doesn't answer, the command doesn't run. When it isn't sure, the agent has to say
+  it more simply, and after five tries the office's admins get a card with the command; what you deny
+  stays denied whatever they say. "unsure": "refuse" under check turns those cards off.
 
   "chats": "own" also lets them start Claude Code conversations in those projects, in auto mode, and
   go on with the ones they started. "all" opens your own conversations there to them too.

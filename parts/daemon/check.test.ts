@@ -33,11 +33,22 @@ describe("the check on a computer's commands", () => {
 
   test("only the model's run runs: unsure, no answer and nonsense don't", async () => {
     expect((await new Check({}, says('run')).decide(job('make'), '/x')).run).toBe(true)
-    const unsure = await new Check({}, says('unsure')).decide(job('make'), '/x')
-    expect(unsure).toMatchObject({ run: false, why: "the check wasn't sure, so it didn't run: because" })
-    expect((await new Check({}, says('RUN')).decide(job('make'), '/x')).run).toBe(false)
+    expect(await new Check({}, says('unsure')).decide(job('make'), '/x')).toEqual({ run: false, by: 'model', why: 'because', unsure: true })
+    expect(await new Check({ unsure: 'refuse' }, says('unsure')).decide(job('make'), '/x')).toEqual({ run: false, by: 'model', why: "the check wasn't sure, so it didn't run: because" })
+    expect(await new Check({}, says('RUN')).decide(job('make'), '/x')).toEqual({ run: false, by: 'nobody', why: expect.stringContaining('makes no sense') })
     const none = new Check({}, { rules: async () => '', ask: async () => { throw new Error('not signed in') } })
     expect(await none.decide(job('make'), '/x')).toEqual({ run: false, by: 'nobody', why: "the check gave no answer, so it didn't run: not signed in" })
+  })
+
+  test("an admin's leave from a card settles what the model isn't sure of, and nothing else", async () => {
+    const yes = job('make', { approved: { by: 'Sam', at: 0 } })
+    const seen: { question?: string } = {}
+    expect(await new Check({}, says('unsure', seen)).decide(yes, '/x')).toEqual({ run: true, by: 'admin', why: "Sam allowed it on a card. The check wasn't sure: because" })
+    expect(JSON.parse(seen.question!).admin_messages).toEqual([{ from: 'Sam', at: '1970-01-01T00:00:00.000Z', text: expect.stringContaining('exactly this command') }])
+    expect((await new Check({}, says('refuse')).decide(yes, '/x')).run).toBe(false)
+    expect((await new Check({}, says('huh')).decide(yes, '/x')).run).toBe(false)
+    expect((await new Check({ deny: ['make'] }, says('run')).decide(yes, '/x')).run).toBe(false)
+    expect((await new Check({ unsure: 'refuse' }, says('unsure')).decide(yes, '/x')).run).toBe(false)
   })
 
   test("without auto mode's rules nothing is asked, and they are asked for again the next time", async () => {

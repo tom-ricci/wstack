@@ -666,7 +666,15 @@ if (import.meta.main) {
       ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => officeLine(`lines: ${line}`) })
       : null
   // people's own computers, where agents may work (computers.ts): their daemons come through the door too
-  const computers = lines ? new Computers({ db: join(config.postOffice!.dir, 'computers.sqlite'), tell: (agent, text) => void office?.tell(agent, 'wstack', text), log: officeLine }) : null
+  const computers = lines
+    ? new Computers({
+        db: join(config.postOffice!.dir, 'computers.sqlite'),
+        tell: (agent, text) => void office?.tell(agent, 'wstack', text),
+        // `people` is made below
+        ...(config.bot ? { people: { askAdmins: (...args) => people!.askAdmins(...args), withdrawAsked: (...args) => people!.withdrawAsked(...args) } } : {}),
+        log: officeLine,
+      })
+    : null
   if (computers) setInterval(() => computers.sweep(), 60_000)
   // the agents' desktops: their cards go through `people`, made below, once the office is there
   const withDesktop = config.bot ? config.postOffice?.desktops : undefined
@@ -727,6 +735,7 @@ if (import.meta.main) {
         program: request => office!.program(request),
         noBot: !config.bot,
         onAnswer: (program, spec, question) => {
+          if (computers?.answered(program, question)) return
           const found = Desktops.answered(program, spec, question)
           const mailbox = found && office!.mailboxes.get(found.agent)
           if (mailbox) mailbox.core.adminAnswered('desktop_answer', found.answer.by, found.answer.decision, found.answer.text)
