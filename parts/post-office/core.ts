@@ -18,6 +18,7 @@
 import { Actions, type PaperCut } from './actions.ts'
 import { Classifier } from './classify.ts'
 import type { Config } from '@wstack/common/config.ts'
+import { LOOP_SHOWN, loopNotice, type LoopRequest, type LoopVerdict } from '@wstack/router/loops.ts'
 import type { SelectRequest } from '@wstack/router/router.ts'
 import { attr, bodyText, clock, contextLine, excerpt, neutral, place, roleWord } from '@wstack/common/format.ts'
 import { Handover } from './handover.ts'
@@ -66,6 +67,8 @@ export type CoreOptions = {
   report?: (event: 'failed', error?: string) => void
   /** Previews of a message's files, for one the router did not read (it names this agent, a DM). */
   previewer?: (attachments: { id?: string; name: string; type: string; size: number; url?: string }[]) => Promise<string | null>
+  /** Has the manager look at a long exchange among agents (router/loops.ts); its word comes to loopSeen. */
+  loops?: (request: LoopRequest) => void
   now?: () => number
   log?: (line: string) => void
 }
@@ -89,6 +92,7 @@ export class Core {
   private now: () => number
   private log: (line: string) => void
   private selector: Selector | null
+  private loops: ((request: LoopRequest) => void) | null
   /** Messages deleted while being recorded. */
   private goneEarly = new Set<string>()
   /** When start() began. */
@@ -117,6 +121,7 @@ export class Core {
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
     this.selector = options.selector ?? null
+    this.loops = options.loops ?? null
     this.who = new Classifier(this.config, this.store, this.transport, this.now, this.log)
     this.watch = new SessionWatch(this.config, this.store, this.now, options.hold ?? null)
     this.outbox = new Outbox(this.config, this.store, this.transport, this.now, this.log)
@@ -370,6 +375,7 @@ export class Core {
     const state = first.state
     const { dueAt, routed } = first
     this.record(msg, state, dueAt, missed, channel)
+    if ((kind === 'agent' || kind === 'cli') && !options.contextOnly) this.lookForLoop(msg, channel)
     if (routed) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
     if (kind === 'self' && !this.outbox.sentHere(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
@@ -382,6 +388,35 @@ export class Core {
     if (state === 'queued' && dueAt !== null && dueAt <= now) await this.tick()
   }
 
+  /** With agents talking among themselves for long enough, has the manager look whether it is a loop. */
+  private lookForLoop(msg: Msg, channel: ChannelInfo | null): void {
+    const { loopCheckEvery: every, agentRunGapMs } = this.config.timing
+    if (!this.loops || !(every > 0)) return
+    const run = this.store.agentRun(msg.channelId, msg.createdAt, agentRunGapMs)
+    if (run.count < every) return
+    this.loops({
+      chat: msg.channelId, where: place(channel), message: msg.id, at: msg.createdAt, run: run.count, since: run.since, every,
+      messages: this.store
+        .recent(msg.channelId, Math.min(run.count, LOOP_SHOWN))
+        .filter(r => r.createdAt >= run.since && r.kind !== 'stranger' && r.deleted === 0 && r.outcome !== 'failed')
+        .map(r => ({ id: r.id, line: this.asRead(r) })),
+    })
+  }
+
+  /** The manager's word on a loop in a chat: an agent in it is told, and one that goes on holds them all. */
+  loopSeen(v: LoopVerdict): void {
+    if (!this.store.channel(v.chat)) return
+    if (v.verdict === 'held') this.who.holdLoop(v.chat, v.at)
+    if (!this.store.recent(v.chat, LOOP_SHOWN).some(r => r.kind === 'self' && r.createdAt >= v.since)) return
+    this.emit({ content: neutral(loopNotice(v)), meta: { kind: 'loop', chat_id: v.chat, where: attr(v.where, 120) } })
+    this.watch.active()
+  }
+
+  /** A line of a chat as the router's model reads it: this agent by its name. */
+  private asRead(row: Row): string {
+    return contextLine(row, this.selfId, this.channelName).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`)
+  }
+
   /**
    * Asks the router who a message is for. If this agent is picked, the message is handed over
    * at once; if not, it becomes context. If no decision comes, it stays queued for its turn.
@@ -391,7 +426,7 @@ export class Core {
       .recent(msg.channelId, 12)
       // nor what a failed turn had in front of it: the router's model may refuse it as well
       .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0 && r.outcome !== 'failed' && r.createdAt > this.handover.failedAt())
-      .map(r => contextLine(r, this.selfId, this.channelName).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
+      .map(r => this.asRead(r))
     const session = this.watch.session(this.now())
     const work = this.store.recentWork(5).map(r => {
       const what = r.kind === 'self' ? 'said' : `was asked by ${r.authorName}`
@@ -406,7 +441,7 @@ export class Core {
         senderRole: roleWord(kind),
         addressed,
         ...(holders.length > 0 ? { holders } : {}),
-        ...(kind === 'agent' || kind === 'cli' ? { agentRun: this.store.agentRun(msg.channelId, msg.createdAt, this.config.timing.agentRunGapMs) } : {}),
+        ...(kind === 'agent' || kind === 'cli' ? { agentRun: this.store.agentRun(msg.channelId, msg.createdAt, this.config.timing.agentRunGapMs).count } : {}),
         text: excerpt(textOf(msg), 4000),
         ...(msg.attachments.length > 0 ? { attachments: msg.attachments.map(a => ({ name: a.name, type: a.type, size: a.size, url: a.url })) } : {}),
       },

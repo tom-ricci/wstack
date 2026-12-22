@@ -5,6 +5,7 @@
 
 import type { CoreOptions, Core } from './core.ts'
 import type { Handover, PassRequest, SelectRequest } from '@wstack/router/router.ts'
+import type { LoopRequest } from '@wstack/router/loops.ts'
 import { FILE_LIMITS, fileKind, unread, type AttachmentInfo, type FileIn } from '@wstack/common/attachments.ts'
 
 /**
@@ -36,6 +37,8 @@ export type ManagerService = {
   select(request: SelectRequest, signal?: AbortSignal): Promise<{ wake?: string[]; reading?: string; loop?: string; attachments?: string; need?: string }>
   preview(request: { attachments: AttachmentInfo[]; files: FileIn[] }, signal?: AbortSignal): Promise<{ attachments?: string }>
   pass(request: PassRequest, signal?: AbortSignal): Promise<{ next: string | null; reasons: string[]; stillHeld?: boolean }>
+  /** Looks at a long exchange among agents, when it is time to (router/loops.ts). */
+  loop(request: LoopRequest): Promise<void>
   report(report: { agent: string; event: 'failed'; error?: string }, signal?: AbortSignal): Promise<{ action?: string; reason?: string }>
   /** The messages passed to an agent since it last asked. */
   handovers(agent: string, signal?: AbortSignal): Handover[] | Promise<Handover[]>
@@ -49,7 +52,7 @@ function within<T>(ms: number, ask: (signal: AbortSignal) => Promise<T>): Promis
 }
 
 /** What the harness (core.ts) is given to reach the router and the supervisor. */
-export type Routing = Required<Pick<CoreOptions, 'selector' | 'passer' | 'previewer' | 'report'>>
+export type Routing = Required<Pick<CoreOptions, 'selector' | 'passer' | 'previewer' | 'report' | 'loops'>>
 
 /**
  * The harness's side of the manager, the same wherever the manager is. `me` is this agent's bot
@@ -99,6 +102,7 @@ export function routing(manager: ManagerService, me: () => string, startAfresh: 
         return null
       }
     },
+    loops: request => void manager.loop(request).catch(e => log(`loop check: ${e}`)),
     // the manager also supervises: told when this session stops, it may answer that the agent should start afresh
     report(event, error) {
       void within(10_000, signal => manager.report({ agent: me(), event, error }, signal))

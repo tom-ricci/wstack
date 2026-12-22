@@ -37,6 +37,22 @@ describe('what the admins ask the manager', () => {
     ])
   })
 
+  test('a loop its model finds is passed on for the agents and the people, and noted in the logs', async () => {
+    const verdicts: unknown[] = []
+    const notes: unknown[] = []
+    const service = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async r => Response.json({ loop: new URL(r.url).pathname === '/loop', why: 'thanks' }) })
+    try {
+      const logs = { note: (name: string, agent: string, attrs: object) => void notes.push([name, agent, attrs]) } as never
+      const m = createManager({ agents, port: 0, model: 'x', decide: service.url.href } as never, runner, () => {}, { loop: v => void verdicts.push(v) }, logs)
+      const messages = [{ id: 'm30', line: '10:00 Ada (agent): thanks' }]
+      await m.loop({ chat: 'c1', where: '#general', message: 'm30', at: 30, run: 30, since: 1, every: 30, messages })
+      expect(verdicts).toEqual([{ chat: 'c1', where: '#general', verdict: 'told', why: 'thanks', at: 30, since: 1 }])
+      expect(notes).toEqual([['loop_check', '', expect.objectContaining({ chat_id: 'c1', message_id: 'm30', run: 30, verdict: 'told', why: 'thanks' })]])
+    } finally {
+      await service.stop(true)
+    }
+  })
+
   test("a sign-in and the signing keys are asked of the agent's desk", async () => {
     const calls: string[] = []
     const m = createManager(config, runner, () => {}, {

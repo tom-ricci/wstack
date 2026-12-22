@@ -33,8 +33,10 @@ import { PostOffice } from './postoffice.ts'
 import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
 import { Lines } from './lines.ts'
-import { noLog, noteRouter, OfficeLogSender, officeLogConfig, type Attrs, type OfficeLog } from './office-log.ts'
+import { noLog, noteLoops, noteRouter, OfficeLogSender, officeLogConfig, type Attrs, type OfficeLog } from './office-log.ts'
 import { Computers } from './computers.ts'
+import { createLoops, LOOP_JUDGE, type LoopRequest, type LoopVerdict, remoteLoop } from '@wstack/router/loops.ts'
+import { askModel } from '@wstack/router/decide.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from '@wstack/router/router.ts'
 
 /** A code for pairing a device with an agent's Remote Control, or why there is none (see pairing in createManager). */
@@ -230,6 +232,8 @@ export type ManagerHooks = {
    * fresh start is the runner's, and a runner of agents that restart themselves cannot do one.
    */
   askFresh?: (agent: ManagedAgent, reason: string) => Promise<boolean>
+  /** Agents in a chat are in a loop, for the agents in it, and the people if it goes on. */
+  loop?: (verdict: LoopVerdict) => void
   /** A notice for the admins (the manager's bot posts it, with buttons). */
   notice?: (notice: Notice) => void
   /**
@@ -252,6 +256,12 @@ export function createManager(
 ) {
   const mailboxOf = (bot: string) => config.agents.find(a => a.id === bot)?.mailbox ?? bot
   const router = createRouter(config, undefined, undefined, undefined, undefined, noteRouter(logs, mailboxOf))
+  const loops = createLoops(
+    config.decide ? remoteLoop(config.decide) : text => askModel(config.model, LOOP_JUDGE, text),
+    verdict => hooks.loop?.(verdict),
+    noteLoops(logs),
+    line => log({ error: line }),
+  )
   const freshStarts = new Map<string, number[]>()
   const last = new Map<string, Report & { at: number }>()
   const restarting = new Set<string>()
@@ -309,6 +319,7 @@ export function createManager(
     preview: (request: Parameters<typeof router.preview>[0]) => router.preview(request),
     pass: (request: PassRequest) => router.pass(request),
     handovers: (agent: string) => router.handovers(agent),
+    loop: (request: LoopRequest) => loops(request),
 
     /** What an agent's harness tells the manager about its session. */
     async report(report: Report): Promise<{ action: string }> {
@@ -575,6 +586,11 @@ if (import.meta.main) {
         if (!mailbox?.link.connected) return false
         await mailbox.link.call('start-afresh', { reason })
         return true
+      },
+      loop: v => {
+        for (const mailbox of office?.mailboxes.values() ?? []) mailbox.core.loopSeen(v)
+        if (v.verdict === 'held')
+          void bot?.post(`The agents in ${v.where} kept looping after I told them to stop${v.why ? `: ${v.why}` : '.'}\nTheir messages there don't wake each other now. That ends when a person speaks there, or once it has been quiet for a while.`)
       },
       notice: n => void bot?.post(n.text, { name: n.name, actions: n.actions }),
       desk: async (agent, method, args) => {

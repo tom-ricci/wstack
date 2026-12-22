@@ -4,6 +4,8 @@
  * message written out with the roster of agents (as router.ts writes them), the ids it may name,
  * and the images that go with the message, and answers with the ids of the agents to wake.
  *
+ * It also judges whether agents talk in circles (POST /loop, loops.ts).
+ *
  * The manager asks it; nothing else should be able to reach it. It owns the instructions it gives
  * the model, so it cannot be used to ask the model anything else, and it keeps nothing: every
  * request is decided on its own. The images are checked here again for type and size.
@@ -14,6 +16,7 @@
 import { readFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { checkedImages, type ImageIn } from '@wstack/common/attachments.ts'
+import { LOOP_JUDGE, parseLoop } from './loops.ts'
 import { parse, system, type Answer, type Ask, type RouterConfig } from './router.ts'
 
 export type DecideConfig = {
@@ -90,6 +93,16 @@ export async function decide(config: DecideConfig, request: DecideRequest, ask: 
   return { ...parsed, ...(used ? { used } : {}) }
 }
 
+/** One look at a long exchange among agents (loops.ts wrote it out): is it a loop to be stopped? */
+export async function judgeLoop(config: DecideConfig, request: { prompt: string }, ask: (...args: Parameters<typeof askModel>) => Promise<string | Answer> = askModel) {
+  if (typeof request.prompt !== 'string') throw new Error('a prompt is needed')
+  const answer = await ask(config.model, LOOP_JUDGE, request.prompt.slice(0, 60_000))
+  const { text, used } = typeof answer === 'string' ? ({ text: answer } as Answer) : answer
+  const parsed = parseLoop(text)
+  if (!parsed) throw new Error('the answer was not the JSON asked for')
+  return { ...parsed, ...(used ? { used } : {}) }
+}
+
 if (import.meta.main) {
   const path = process.env.WSTACK_DECIDE_CONFIG
   if (!path) {
@@ -104,9 +117,10 @@ if (import.meta.main) {
     maxRequestBodySize: 128 * 1024 * 1024,
     async fetch(request) {
       const url = new URL(request.url)
-      if (request.method === 'POST' && url.pathname === '/decide') {
+      if (request.method === 'POST' && (url.pathname === '/decide' || url.pathname === '/loop')) {
         try {
-          return Response.json(await decide(config, (await request.json()) as DecideRequest))
+          const body = await request.json()
+          return Response.json(url.pathname === '/loop' ? await judgeLoop(config, body as { prompt: string }) : await decide(config, body as DecideRequest))
         } catch (e) {
           return Response.json({ error: String(e) }, { status: 502 })
         }

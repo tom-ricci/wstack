@@ -312,21 +312,22 @@ export class Store {
   }
 
   /**
-   * How many agent messages in a row end this channel's record, as of a message written at `at`:
-   * no person speaking between, and no quiet of gapMs or longer (0: however long the quiet).
+   * The agent messages in a row that end this channel's record, as of a message written at `at`: no
+   * person speaking between, and no quiet of gapMs or longer (0: however long the quiet). count: how
+   * many; since: when the first was written; lastHour: how many of them in the hour before `at`.
    */
-  agentRun(channelId: string, at: number, gapMs: number): number {
+  agentRun(channelId: string, at: number, gapMs: number): { count: number; since: number; lastHour: number } {
     const rows = this.db
-      .query('SELECT kind, created_at AS createdAt FROM messages WHERE channel_id = ? ORDER BY created_at DESC, id DESC LIMIT 200')
-      .all(channelId) as { kind: SenderKind; createdAt: number }[]
-    let run = 0
-    let next = at
+      .query('SELECT kind, created_at AS createdAt FROM messages WHERE channel_id = ? ORDER BY created_at DESC, id DESC LIMIT 5000')
+      .iterate(channelId) as Iterable<{ kind: SenderKind; createdAt: number }>
+    const run = { count: 0, since: at, lastHour: 0 }
     for (const row of rows) {
       if (isPerson(row.kind)) break
       if (row.kind !== 'agent' && row.kind !== 'cli' && row.kind !== 'self') continue
-      if (gapMs > 0 && next - row.createdAt >= gapMs) break
-      next = row.createdAt
-      run++
+      if (gapMs > 0 && run.since - row.createdAt >= gapMs) break
+      run.since = row.createdAt
+      run.count++
+      if (at - row.createdAt < 60 * 60_000) run.lastHour++
     }
     return run
   }
