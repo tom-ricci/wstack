@@ -10,6 +10,8 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { JobKind } from '@wstack/front-door/protocol.ts'
+import type { ChatsSetting } from './chats.ts'
 import type { CheckSettings } from './check.ts'
 
 export type Settings = {
@@ -18,6 +20,8 @@ export type Settings = {
   /** The agents that may use this computer, by id. Nobody, if not said; "*" is every agent. */
   agents?: string[]
   check?: CheckSettings
+  /** Claude Code conversations: "own" lets agents start them and go on with those, "all" with the owner's too. Off if not said. */
+  chats?: ChatsSetting
   /** The door and this computer's key, when they don't come from `authenticate`: the key in a file of its own. */
   url?: string
   keyFile?: string
@@ -37,7 +41,7 @@ export function problems(s: Settings): string[] {
   const found: string[] = []
   const list = (value: unknown) => value === undefined || (Array.isArray(value) && value.every(v => typeof v === 'string'))
   if (typeof s !== 'object' || s === null || Array.isArray(s)) return ['it is not a JSON object']
-  const known = ['projects', 'agents', 'check', 'url', 'keyFile', '$schema']
+  const known = ['projects', 'agents', 'check', 'chats', 'url', 'keyFile', '$schema']
   // a misspelt setting would otherwise be a rule that silently isn't there
   for (const key of Object.keys(s)) if (!known.includes(key)) found.push(`no setting ${JSON.stringify(key)}`)
   for (const [name, path] of Object.entries(s.projects ?? {})) {
@@ -45,6 +49,7 @@ export function problems(s: Settings): string[] {
     if (typeof path !== 'string' || !/^(~|\/)/.test(path)) found.push(`${name}: a full path is needed, or one from ~/`)
   }
   if (!list(s.agents)) found.push('agents: a list of agents\' ids is needed')
+  if (s.chats !== undefined && !['off', 'own', 'all'].includes(s.chats)) found.push('chats: off, own or all')
   const check = s.check ?? {}
   for (const key of Object.keys(check)) if (!['allow', 'deny', 'rules', 'model', 'timeout'].includes(key)) found.push(`no setting ${JSON.stringify(`check.${key}`)}`)
   if (!list(check.allow)) found.push('check.allow: a list of commands is needed')
@@ -94,7 +99,7 @@ export function setPaused(paused: boolean): void {
   else rmSync(pausePath(), { force: true })
 }
 
-export type Entry = { at: string; job: string; agent: string; project: string; command: string; reason?: string; event: 'asked' | 'refused' | 'runs' | 'ended'; why?: string; by?: string; exit?: number; output?: number }
+export type Entry = { at: string; job: string; kind?: JobKind; agent: string; project: string; command: string; chat?: string; reason?: string; event: 'asked' | 'refused' | 'runs' | 'ended'; why?: string; by?: string; exit?: number; output?: number }
 
 const logPath = () => join(stateDir(), 'log.jsonl')
 const LOG_BYTES = 10 * 1024 * 1024

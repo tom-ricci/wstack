@@ -625,7 +625,8 @@ if (import.meta.main) {
       ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => console.error(`wstack lines: ${line}`) })
       : null
   // people's own computers, where agents may work (computers.ts): their daemons come through the door too
-  const computers = lines ? new Computers({ db: join(config.postOffice!.dir, 'computers.sqlite'), log: line => console.error(`wstack ${line}`) }) : null
+  const computers = lines ? new Computers({ db: join(config.postOffice!.dir, 'computers.sqlite'), tell: (agent, text) => void office?.tell(agent, 'wstack', text), log: line => console.error(`wstack ${line}`) }) : null
+  if (computers) setInterval(() => computers.sweep(), 60_000)
   office = config.postOffice
     ? new PostOffice({
         onLongAway: (mailbox, ms) => {

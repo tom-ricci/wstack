@@ -1,4 +1,4 @@
-/** Runs one command in a project's folder, in a process group of its own, so that all of it can be ended. */
+/** Runs one program in a project's folder, in a process group of its own, so that all of it can be ended. */
 
 import { spawn } from 'node:child_process'
 import { realpathSync, statSync } from 'node:fs'
@@ -33,11 +33,31 @@ export function folderOf(project: string, projects: Record<string, string>): str
 export type Ended = { exit?: number; why?: string; stopped?: boolean }
 export type Running = { ended: Promise<Ended>; stop(why: string): void }
 
-export function run(command: string, folder: string, seconds: number, say: (output: string) => void, killAfterMs = 5000): Running {
-  // no input and no terminal: sudo and ssh can't ask for a password, and fail
-  const child = spawn('bash', ['-lc', command], { cwd: folder, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
-  let why: string | null = null
+/** A command, as bash runs it, and all it writes. */
+export function run(command: string, folder: string, seconds: number, say: (output: string) => void): Running {
+  const more = upTo(MAX_OUTPUT, say)
+  return launch('bash', ['-lc', command], folder, seconds, { out: more, err: more })
+}
+
+/** Passes text on until there has been this much of it, and says so then. */
+export function upTo(most: number, say: (text: string) => void): (text: string) => void {
   let sent = 0
+  return text => {
+    if (!text || sent >= most) return
+    const part = text.slice(0, most - sent)
+    sent += part.length
+    say(sent < most ? part : `${part}\n[over ${most} characters: the rest is left out]\n`)
+  }
+}
+
+export type Launch = { out: (text: string) => void; err: (text: string) => void; input?: string; env?: NodeJS.ProcessEnv; killAfterMs?: number }
+
+/** A program, and what it writes. It has no terminal, and no input but what is given: sudo and ssh can't ask for a password, and fail. */
+export function launch(file: string, args: string[], folder: string, seconds: number, o: Launch): Running {
+  const child = spawn(file, args, { cwd: folder, detached: true, stdio: ['pipe', 'pipe', 'pipe'], env: o.env ?? process.env })
+  child.stdin.on('error', () => {})
+  child.stdin.end(o.input ?? '')
+  let why: string | null = null
   const kill = (signal: NodeJS.Signals) => {
     try {
       if (child.pid) process.kill(-child.pid, signal)
@@ -47,18 +67,12 @@ export function run(command: string, folder: string, seconds: number, say: (outp
     if (why !== null) return
     why = reason
     kill('SIGTERM')
-    setTimeout(() => kill('SIGKILL'), killAfterMs).unref()
+    setTimeout(() => kill('SIGKILL'), o.killAfterMs ?? 5000).unref()
   }
-  const more = (text: string) => {
-    if (!text || sent >= MAX_OUTPUT) return
-    const part = text.slice(0, MAX_OUTPUT - sent)
-    sent += part.length
-    say(sent < MAX_OUTPUT ? part : `${part}\n[over ${MAX_OUTPUT} characters: the rest is left out]\n`)
-  }
-  for (const stream of [child.stdout, child.stderr]) {
+  for (const [stream, to] of [[child.stdout, o.out], [child.stderr, o.err]] as const) {
     const decoder = new StringDecoder('utf8')
-    stream.on('data', (d: Buffer) => more(decoder.write(d)))
-    stream.on('end', () => more(decoder.end()))
+    stream.on('data', (d: Buffer) => to(decoder.write(d)))
+    stream.on('end', () => to(decoder.end()))
   }
   const timer = setTimeout(() => stop(`it took longer than ${seconds} s`), seconds * 1000)
   const ended = new Promise<Ended>(resolve => {

@@ -85,15 +85,31 @@ export type ComputerInfo = { version: string; projects: string[]; paused?: boole
 /** What an admin said to the agent lately, from the post office's own record: never the agent's word. */
 export type AdminWords = { by: string; text: string; at: number }
 
+/**
+ * What an agent asks of a computer:
+ * - run: a command
+ * - chat: a message into a Claude Code conversation there, a new one or one it names; the output is
+ *   what that Claude says, and the job ends with its turn
+ * - chats: which conversations a project has
+ * - read: the last messages of one
+ */
+export type JobKind = 'run' | 'chat' | 'chats' | 'read'
+
+/** A conversation's id, Claude Code's own. */
+export const CHAT_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
 /** Something an agent wants done on a computer. */
 export type Job = {
   id: string
-  kind: 'run'
+  kind: JobKind
   /** Who asks, as the post office knows it (the agent's link token). */
   agent: { id: string; name: string }
   /** The project, and maybe a folder in it: site, or site/docs. */
   project: string
+  /** The command, or the message for a chat. */
   command: string
+  /** The conversation (chat, read). */
+  chat?: string
   /** Why, in the agent's own words: a claim. */
   reason?: string
   admin: AdminWords[]
@@ -116,12 +132,19 @@ export const ENDED: readonly JobStatus[] = ['done', 'refused', 'failed', 'stoppe
  * What a daemon says about a job as it goes. `output` is what came since it last said, and `at` how
  * much came before that, so an update sent twice (its answer got lost) isn't kept twice.
  */
-export type JobUpdate = { status: JobStatus; output?: string; at?: number; exit?: number; why?: string }
+export type JobUpdate = { status: JobStatus; output?: string; at?: number; exit?: number; why?: string; chat?: string }
 
 /** What a daemon is told when it asks for work: new jobs, and running ones to stop. */
 export type Work = { jobs: Job[]; stop: string[] }
 
 /** A job as the agent that asked sees it: the output after the offset it asked with. */
-export type JobView = { id: string; computer: string; project: string; command: string; status: JobStatus; output: string; offset: number; exit?: number; why?: string }
+export type JobView = {
+  id: string; computer: string; kind: JobKind; project: string; command: string; status: JobStatus
+  output: string; offset: number; exit?: number; why?: string
+  /** The conversation it is in, once known. */
+  chat?: string
+  /** The computer is out of reach just now, and may be back. */
+  away?: boolean
+}
 
 export type ComputerView = { name: string; online: boolean; seen: number; projects: string[]; paused: boolean }

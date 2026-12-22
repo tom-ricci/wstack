@@ -1,7 +1,7 @@
 # the daemon
 
-Lets the office's agents run commands on a person's own computer, in the projects its owner names
-and by the owner's rules.
+Lets the office's agents run commands on a person's own computer, and hold Claude Code conversations
+there, in the projects its owner names and by the owner's rules.
 
 ```
 agent                    post office                front door            the computer
@@ -37,7 +37,8 @@ so it can come from dotfiles:
     "allow": ["git status", "git log *"],
     "deny": ["git push *"],
     "rules": "Never touch the staging server."
-  }
+  },
+  "chats": "own"
 }
 ```
 
@@ -49,6 +50,7 @@ so it can come from dotfiles:
 | `check.deny` | commands that never run, found anywhere in the line. Deny wins over allow |
 | `check.rules` | the owner's rules for the model, in words |
 | `check.model`, `check.timeout` | the model Claude Code asks (`sonnet`) and the seconds it gets (60) |
+| `chats` | Claude Code conversations: `off` (if not said), `own` for the ones agents started here, `all` for the owner's too. See [Conversations](#conversations) |
 | `url`, `keyFile` | the door, and a file with the key, when they come from somewhere other than `authenticate` |
 
 `wstack daemon pause` ends what runs and lets nothing new run until `wstack daemon resume`.
@@ -73,6 +75,37 @@ command starts and not a fence, and a model can be mistaken. The computer also t
 two things, which agent asks and what its admins said, so whoever runs the office's manager could
 forge both. The agents, projects and rules stay the computer's own either way.
 
+## Conversations
+
+With `chats` on, an agent can start a Claude Code conversation in a project, go on with one, list
+them and read what was said. Each message is one turn of the owner's own Claude Code (`claude -p`),
+in auto mode, and what that Claude says is the agent's output. `own` covers every conversation any
+allowed agent started from the office, not the agent's own alone. `all` opens the ones the owner had
+in those projects too, to read as well as to write in.
+
+Commands in a conversation don't go through the check above: auto mode checks them, as it does for the
+owner. What it blocks is shown as `[auto mode blocked Bash: ...]`. If Claude Code doesn't start in auto
+mode (not every login and model has it), the turn is ended before it does anything.
+
+Auto mode takes a user's words as leave to do things, and an agent's message arrives as the user's. So
+each turn also gets, on top of the owner's own Claude Code settings:
+
+- a line before the message that says which agent wrote it, and that it can't approve anything for the
+  owner
+- a rule for auto mode that such messages authorize nothing. What the office's admins said to the
+  agent goes along in a part marked with a code made for that turn, and only that part counts as the
+  user's word. The agent can't know the code, so it can't write such a part itself
+- `check.deny` as Claude Code's own deny rules, and `check.rules` as rules for auto mode. `check.allow`
+  isn't passed on
+- no reading or changing the daemon's settings, key and log
+
+This is a model's judgment, like the check, and not a sandbox.
+
+A conversation that is open on the computer, in a terminal or in the background, can be read but not
+written in: two processes writing one conversation lose messages. The agent is told so. Between turns
+nothing holds it, so the owner can open it with `claude --resume`. Don't open one while an agent's
+turn is going (`wstack daemon log` shows it): Claude Code doesn't stop you.
+
 ## For an agent
 
 ```sh
@@ -80,14 +113,24 @@ wstack on                                                    # the computers, an
 wstack on maple run -C site --reason "checking the build" -- 'npm run build 2>&1 | tail -20'
 wstack on maple wait job-0123456789ab                         # go on waiting for one
 wstack on maple stop job-0123456789ab
+
+wstack on maple chat -C site "The header overlaps the menu on phones. Find out why."   # its id comes first
+wstack on maple chat -C site <conversation> "Fix it, and run the tests."
+wstack on maple chats -C site                                 # the ones open to you
+wstack on maple read -C site <conversation>                   # the last messages of one
 ```
 
 The output comes as the command runs, and its exit code is the command's. A refusal exits 126, a
 command that couldn't be run or whose computer went away 125, one that was stopped or took too long
 124. A command has no input and no terminal, so `sudo` and `ssh` can't ask for a password. It ends
 after 600 s unless `--timeout` says otherwise (3600 at most), at most a million characters of its output
-are kept, and what it leaves running in the background ends with it. An agent may have five going on
-one computer.
+are kept, and what it leaves running in the background ends with it. An agent may have five things
+going on one computer.
+
+A conversation's turn gets an hour, or up to six with `--timeout`. With `--detach`, a command or a turn
+prints its job and the agent goes on with other work: a local message tells it when that ends, with the
+end of the output. If the computer goes to sleep meanwhile, the office waits 15 minutes for it to come
+back before it gives the job up.
 
 ## Files
 
@@ -95,7 +138,8 @@ one computer.
 | --- | --- |
 | `daemon.ts` | Asks the door for work, and sees each job through |
 | `check.ts` | Whether a command may run |
-| `run.ts` | Runs one, in a process group of its own |
+| `chats.ts` | Claude Code conversations: a turn of one, which there are, and what was said |
+| `run.ts` | Runs a program, in a process group of its own |
 | `settings.ts` | The owner's settings, the key, the pause switch and the log |
 | `../cli/daemon.ts`, `../cli/on.ts` | The commands: the owner's, and the agents' |
 | `../post-office/computers.ts` | The office's side: the jobs, and whose they are |

@@ -44,7 +44,8 @@ pod). Nothing else is: not members, not the agents, not the models.
   them. It can't open lines.
 - **An agent that a computer's owner lets in** can run commands there as the owner, if the computer's
   own check lets each one through. The check is on that computer, by its owner's settings, and is not a
-  sandbox. The manager says which agent asks and what the admins said, so a manager taken over could
+  sandbox. If the owner turns conversations on, it can also have the owner's Claude Code work there: that
+  runs in auto mode, with a rule that an agent's messages authorize nothing. The manager says which agent asks and what the admins said, so a manager taken over could
   forge both.
 
 ## What each part holds and reaches

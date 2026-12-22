@@ -4,6 +4,7 @@
  */
 
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { COMPUTER_KEY } from '@wstack/front-door/protocol.ts'
 import { Daemon, whoAmI } from '@wstack/daemon/daemon.ts'
 import { home, isPaused, keyPath, readKey, readLog, readSettings, record, saveKey, setPaused, settingsPath, stateDir, type Entry } from '@wstack/daemon/settings.ts'
@@ -29,17 +30,21 @@ export const HELP = `let the office's agents run commands on this computer, in t
         "allow": ["git status", "git log *"],
         "deny": ["git push *"],
         "rules": "Never touch the staging server."
-      }
+      },
+      "chats": "own"
     }
 
   Only the agents named here get anything ("*": all of them). A command you deny never runs, one you
   allow runs, and any other is put to a model through your own Claude Code (check.model, else
   sonnet). When it isn't sure, or doesn't answer, the command doesn't run.
+
+  "chats": "own" also lets them start Claude Code conversations in those projects, in auto mode, and
+  go on with the ones they started. "all" opens your own conversations there to them too.
 `
 
 function line(e: Entry): string {
   const what = e.event === 'ended' ? `ended${e.exit === undefined ? '' : ` with ${e.exit}`}` : e.event
-  return `${e.at.slice(0, 19).replace('T', ' ')}  ${e.agent}  ${e.project}  ${what}${e.by ? ` (${e.by})` : ''}: ${e.event === 'asked' ? e.command : (e.why ?? e.command)}`
+  return `${e.at.slice(0, 19).replace('T', ' ')}  ${e.agent}  ${e.project}  ${e.kind && e.kind !== 'run' ? `${e.kind}${e.chat ? ` ${e.chat.slice(0, 8)}` : ''}  ` : ''}${what}${e.by ? ` (${e.by})` : ''}: ${e.event === 'asked' ? e.command : (e.why ?? e.command)}`
 }
 
 export async function main(argv: string[], print: (s: string) => void = s => console.log(s)): Promise<number> {
@@ -88,6 +93,7 @@ export async function main(argv: string[], print: (s: string) => void = s => con
             `computer: ${who}`,
             `settings: ${settingsPath()}${existsSync(settingsPath()) ? '' : " (isn't there)"}`,
             `projects:${projects.length ? `\n${projects.join('\n')}` : ' none'}`,
+            `chats:    ${s.chats ?? 'off'}`,
             `agents:   ${(s.agents ?? []).join(', ') || 'none, so nobody gets anything'}`,
             `paused:   ${isPaused() ? 'yes' : 'no'}`,
           ].join('\n'),
@@ -100,7 +106,7 @@ export async function main(argv: string[], print: (s: string) => void = s => con
         if (!key) throw new Error('no key yet: wstack daemon authenticate <key> --url <door>')
         const log = (l: string) => console.error(`wstack daemon: ${l}`)
         if (!settings.agents?.length) log('no agents are named in the settings, so every request is refused')
-        const daemon = new Daemon({ key, settings, paused: isPaused, record, log })
+        const daemon = new Daemon({ key, settings, paused: isPaused, record, startedFile: join(stateDir(), 'chats.json'), log })
         const stop = () => void daemon.stop().then(() => process.exit(0))
         process.on('SIGTERM', stop)
         process.on('SIGINT', stop)
