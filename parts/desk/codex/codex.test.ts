@@ -211,7 +211,7 @@ describe('permissions', () => {
       asked.push(a.filter(x => !(x instanceof AbortSignal)))
       return { behavior: 'allow', updatedInput: {} }
     })
-    expect(asked).toEqual([['ChatGPT Space: chatgpt_space.create_page', { title: 'notes' }, 'a ChatGPT app tool that writes']])
+    expect(asked).toEqual([['ChatGPT Space: chatgpt_space.create_page', { title: 'notes' }, { why: 'a ChatGPT app tool that writes', person: true }]])
     expect(allow).toEqual({ action: 'accept', content: {}, _meta: null })
     const deny = await answerRequest('mcpServer/elicitation/request', appWrite, async () => ({ behavior: 'deny', message: 'no' }))
     expect(deny).toEqual({ action: 'decline', content: null, _meta: null })
@@ -390,6 +390,24 @@ await s.connect(new StdioServerTransport())
     // its tool ran, and with permissions bypass nobody was asked
     expect(JSON.stringify(o.fake.requests[1]!.input)).toContain('heard from the chart')
     expect(asked).toEqual([])
+  }, 30_000)
+
+  // Codex tells the model only that the step was declined: what to do about it follows as a message
+  test('a flagged step the desk sends back is declined, and the agent hears why in the same turn', async () => {
+    const step = { tool: 'exec_command', args: { cmd: 'touch /flagged', sandbox_permissions: 'require_escalated', justification: 'a test' } }
+    const o = office([step, { text: 'thinking', delayMs: 500 }, { text: 'simpler, then' }])
+    const asked: string[] = []
+    const r = run(o, {
+      permissions: 'ask',
+      canUseTool: async (tool, input) => (asked.push(`${tool} ${input.command}`), { behavior: 'deny', message: 'Do it again, more simply.', retry: true }),
+    })
+    r.host.send('go')
+    await r.turnEnd()
+    if (process.env.DEBUG) console.error(JSON.stringify(o.fake.requests[0]!.tools).slice(0, 3000), JSON.stringify(o.fake.requests.at(-1)!.input).slice(-1500))
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toContain('touch /flagged')
+    expect(userTexts(o.fake.requests.at(-1)!).join()).toContain('Do it again, more simply.')
+    expect(r.events.filter(e => e.type === 'turn-end')).toHaveLength(1)
   }, 30_000)
 
   test('interrupting stops the turn', async () => {

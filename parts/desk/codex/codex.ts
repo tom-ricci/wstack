@@ -16,11 +16,12 @@
  * when it starts, since Codex runs no hook nobody has trusted.
  */
 
+import { randomUUID } from 'crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { ExtraServer } from '../extras.ts'
 import type { Harness, HarnessSession, Permissions, SessionEvent, StartOptions } from '../harness.ts'
-import type { UserMessage } from '../session-host.ts'
+import { channelTag, type UserMessage } from '../session-host.ts'
 import type { Usage } from '../usage.ts'
 import { curlLooksBlocked, WEB_READ_HINT } from '../web-hint.ts'
 import { Rpc, RpcError, spawnAppServer, type Transport } from './rpc.ts'
@@ -292,7 +293,14 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
     }
   }
 
-  rpc.onRequest = (method, p) => answerRequest(method, p, o.canUseTool)
+  // Codex tells the model only that a step was declined, so what it should do about it goes in as a
+  // message of its own
+  rpc.onRequest = (method, p) =>
+    answerRequest(method, p, async (...asked) => {
+      const answer = await o.canUseTool(...asked)
+      if (answer.behavior === 'deny' && answer.retry) void send(note(answer.message))
+      return answer
+    })
 
   /** Hands a message over: it starts a turn, or goes into the one running. */
   async function send(m: UserMessage): Promise<void> {
@@ -451,6 +459,11 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
   }
 }
 
+/** Something the desk tells the agent, as a message. */
+const note = (text: string): UserMessage => ({
+  type: 'user', uuid: randomUUID(), message: { role: 'user', content: channelTag('local', { from: 'wstack' }, text) }, parent_tool_use_id: null, priority: 'next',
+})
+
 /**
  * What Codex asks the desk: approvals go to the admins as cards (a ChatGPT app's write among them),
  * questions for a person back to Discord.
@@ -476,7 +489,8 @@ export async function answerRequest(method: string, p: any, canUseTool: StartOpt
       if (meta.codex_approval_kind !== 'mcp_tool_call') return { action: 'decline', content: null, _meta: null }
       const tool = `${meta.connector_name ?? p.serverName}: ${meta.tool_name ?? 'a tool'}`
       const why = meta.source === 'connector' ? 'a ChatGPT app tool that writes' : 'an MCP tool set to ask first'
-      const answer = await canUseTool(tool, meta.tool_params ?? {}, new AbortController().signal, why)
+      // set to ask a person, whatever it would do
+      const answer = await canUseTool(tool, meta.tool_params ?? {}, new AbortController().signal, { why, person: true })
       return { action: answer.behavior === 'allow' ? 'accept' : 'decline', content: answer.behavior === 'allow' ? {} : null, _meta: null }
     }
     case 'item/permissions/requestApproval': {

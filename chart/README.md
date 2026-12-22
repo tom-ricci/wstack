@@ -91,7 +91,7 @@ like the router, with only the Claude login and a small volume for its conversat
 airlock reaches the intake. See `programs/airlock/README.md`.
 
 **Agents moving in from elsewhere** keep what they had: an agent can have its own `image` (more
-tools baked in, `mkAgentImage`), `model`, `effort`, `fast`, `permissions` and `env` (over the office's), `policy` (over
+tools baked in, `mkAgentImage`), `model`, `effort`, `fast`, `permissions`, `permissionRetries` and `env` (over the office's), `policy` (over
 the office's), a `home` that already exists on the node (`home.hostPath`, owned by uid 1500, in
 place of a new volume), and more `volumes` and `volumeMounts` (raw Kubernetes). Every agent also
 runs the executables in its own `~/.config/agent-start.d` at each start.

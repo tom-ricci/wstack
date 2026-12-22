@@ -108,6 +108,10 @@ the port, with the header `x-wstack-admin`.)
   `ask` asks the admins before every action. Whatever the mode, a ChatGPT app's tool that writes
   asks the admins first. A reviewer is a model and can be talked round, so `auto` narrows what an
   agent does unasked; it doesn't replace the pod as the boundary.
+- **Trying again never approves anything.** A flagged step goes back to the agent up to
+  `permissionRetries` times before an admin is asked, and each new version is checked like any
+  other. It does give an agent more goes at a check that can be mistaken; the agent is told not to
+  disguise a step, and each time is in its desk's log. `permissionRetries: 0` asks at once.
 
 ## The locked model services
 

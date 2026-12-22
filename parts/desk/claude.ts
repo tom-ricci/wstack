@@ -12,7 +12,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { readdirSync } from 'fs'
 import { join } from 'path'
-import { claudeEvents } from './claude-events.ts'
+import { claudeEvents, toolCalls } from './claude-events.ts'
 import { curlLooksBlocked, fetchLooksBroken, WEB_READ_HINT } from './web-hint.ts'
 import type { Harness, HarnessSession, SessionEvent, StartOptions } from './harness.ts'
 import { claudeTelemetryEnv } from './ship-logs.ts'
@@ -35,6 +35,9 @@ const MODES = {
   bypass: { permissionMode: 'bypassPermissions' as const, allowDangerouslySkipPermissions: true },
 }
 
+/** Tools that ask a person for a decision of their own, not for leave to run something. */
+const PERSON_TOOLS = new Set(['ExitPlanMode', 'EnterPlanMode', 'SendToProject', 'SavePlugin'])
+
 function start(o: StartOptions): HarnessSession {
   // the tools are offered here and passed on to the post office
   const server = o.tools.server ?? 'discord'
@@ -46,6 +49,11 @@ function start(o: StartOptions): HarnessSession {
 
   const hasWebRead = () => o.tools.list().some(t => (t as { name?: string }).name === 'web_read')
   const hint = (hookEventName: 'PostToolUse' | 'PostToolUseFailure') => ({ hookSpecificOutput: { hookEventName, additionalContext: WEB_READ_HINT } })
+
+  /** The model's message each tool call came in: the session reports it before it asks about the call. */
+  const steps = new Map<string, string>()
+  /** Without the mode it was started with, the session asks about every step, flagged or not. */
+  let asksForAll = false
 
   const session = query({
     prompt: o.input as AsyncIterable<never>,
@@ -73,8 +81,15 @@ function start(o: StartOptions): HarnessSession {
         // compacting it while idle
         ...(o.handoffs ? { idleCompaction: false } : {}),
       },
-      canUseTool: (toolName: string, input: Record<string, unknown>, { signal, decisionReason }: { signal: AbortSignal; decisionReason?: string }) =>
-        o.canUseTool(toolName, input, signal, decisionReason),
+      canUseTool: async (toolName: string, input: Record<string, unknown>, ask: { signal: AbortSignal; decisionReason?: string; toolUseID: string; agentID?: string }) => {
+        const answer = await o.canUseTool(toolName, input, ask.signal, {
+          why: ask.decisionReason,
+          step: steps.get(ask.toolUseID) ?? ask.toolUseID,
+          agent: ask.agentID,
+          person: asksForAll || PERSON_TOOLS.has(toolName),
+        })
+        return answer.behavior === 'allow' ? answer : { behavior: 'deny' as const, message: answer.message }
+      },
       // ask: every tool asks the admins first, as a card on Discord. auto: Claude Code's classifier
       // allows or blocks each action, and what it can't decide asks the admins; the office's own
       // tools are the desk's, so they skip it. bypass: nothing asks. In every mode, plan approval
@@ -132,13 +147,17 @@ function start(o: StartOptions): HarnessSession {
     init => {
       const wanted = MODES[o.permissions].permissionMode
       const mode = (init as { current_permission_mode?: string }).current_permission_mode
-      if (mode && mode !== wanted) o.log(`permissions: asked for ${wanted}, but the session runs in ${mode}`)
+      if (!mode || mode === wanted) return
+      asksForAll = mode === 'default'
+      o.log(`permissions: asked for ${wanted}, but the session runs in ${mode}`)
     },
     () => {},
   )
 
   async function* events(): AsyncGenerator<SessionEvent> {
     for await (const message of session) {
+      for (const id of toolCalls(message)) steps.set(id, (message as { message: { id: string } }).message.id)
+      while (steps.size > 500) steps.delete(steps.keys().next().value!)
       yield* claudeEvents(message)
       const m = message as { type?: string; command_uuid?: string; state?: string; subtype?: string }
       // after each step, how full the context is against the compaction threshold

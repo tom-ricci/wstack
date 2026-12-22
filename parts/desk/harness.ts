@@ -7,7 +7,7 @@
  */
 
 import type { ExtraServer } from './extras.ts'
-import type { UserMessage, PermissionResult } from './session-host.ts'
+import type { AskContext, UserMessage, PermissionResult } from './session-host.ts'
 import type { Usage } from './usage.ts'
 
 /** What a session reports, in the desk's terms. */
@@ -60,8 +60,8 @@ export type StartOptions = {
   permissions: Permissions
   /** With handoffs, the desk hands off an idle agent, so the harness doesn't compact it while idle. */
   handoffs: boolean
-  /** The session asks before using a tool (or asks a person something); why it asks, if it says. */
-  canUseTool(toolName: string, input: Record<string, unknown>, signal: AbortSignal, why?: string): Promise<PermissionResult>
+  /** The session asks before using a tool (or asks a person something); ask is what it says about that. */
+  canUseTool(toolName: string, input: Record<string, unknown>, signal: AbortSignal, ask?: AskContext): Promise<PermissionResult>
   /** The turn is about to end: block it to remind the agent of something, or let it end. crons: the session's own timers, if it has any. */
   onStop(alreadyBlocked: boolean, crons: unknown): Promise<{ decision?: 'block'; reason?: string }>
   /** The session's context was compacted. */

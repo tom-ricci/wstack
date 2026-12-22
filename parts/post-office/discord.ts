@@ -543,6 +543,7 @@ export class DiscordTransport implements Transport {
     const card = new ContainerBuilder().setAccentColor(answer ? (answer.allow ? 0x3ba55d : 0xed4245) : 0xf0b232)
     card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`### 🔐 Permission: ${request.toolName}\n${why}`))
     card.addTextDisplayComponents(new TextDisplayBuilder().setContent(body))
+    if (request.retries) card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`-# Flagged again after ${request.retries} ${request.retries === 1 ? 'try' : 'tries'} at a simpler form`))
     if (answer) {
       const note = answer.note ? `\n> ${answer.note.slice(0, 900).replaceAll('\n', '\n> ')}` : ''
       card.addTextDisplayComponents(new TextDisplayBuilder().setContent(`${answer.allow ? '✅ Allowed' : '❌ Denied'} by ${answer.by}${note}`))

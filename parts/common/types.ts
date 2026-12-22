@@ -112,6 +112,8 @@ export type PermissionRequest = {
   toolName: string
   description: string
   inputPreview: string
+  /** How often the agent was first told to do it more simply, when it was. */
+  retries?: number
 }
 
 export type TransportHandlers = {
