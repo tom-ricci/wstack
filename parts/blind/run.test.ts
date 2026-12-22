@@ -73,7 +73,7 @@ async function blindRun<R>(harness: 'claude' | 'codex', model: (home: string) =>
   const fake = model(home)
   cleanups.push(() => fake.stop())
 
-  const run: BlindRun = { id: 'r1', batch: 'b1', n: 1, prompt: 'Find the example page.', harness, model: 'fake-model', startedAt: Date.now(), state: 'starting', tokens: { input: 0, output: 0 } }
+  const run: BlindRun = { id: 'r1', batch: 'b1', n: 1, prompt: 'Find the example page.', harness, model: harness === 'claude' ? 'fake-model[1m]' : 'fake-model', startedAt: Date.now(), state: 'starting', tokens: { input: 0, output: 0 } }
   const reports: { report: string; transcript: string; error?: string }[] = []
   const auths: (string | null)[] = []
   const reads: unknown[] = []
@@ -181,7 +181,7 @@ describe.skipIf(!CODEX || !BWRAP)('a blind Codex run, end to end', () => {
 describe.skipIf(!existsSync(CLAUDE) || (existsSync('/etc/claude-code') && !BWRAP))('a blind Claude run, end to end', () => {
   test('a run whose context gets long writes a handoff, and a fresh session finishes it', async () => {
     const { reports, requests, log } = await blindRun('claude', home => fakeMessages([
-      // past the second mark (90% of the 1M window it is taken to have) in the middle of a turn, which is then stopped
+      // past the second mark (90% of the 1M window its name asks for) in the middle of a turn, which is then stopped
       { tool: 'Bash', args: { command: 'sleep 20' }, tokens: 950_000 },
       request => ({ tool: 'Bash', args: { command: `printf 'half done' > ${/write your handoff \S+ to (\S+\.md)/.exec(claudeUserTexts(request).join('\n'))?.[1]}` } }),
       { text: 'handed off' },
