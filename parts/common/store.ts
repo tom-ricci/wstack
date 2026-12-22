@@ -300,15 +300,22 @@ export class Store {
     return (channelId ? query.all(like, channelId, limit) : query.all(like, limit)) as Row[]
   }
 
-  /** How many agent messages in a row end this channel's record (no person speaking between). */
-  agentRun(channelId: string): number {
+  /**
+   * How many agent messages in a row end this channel's record, as of a message written at `at`:
+   * no person speaking between, and no quiet of gapMs or longer (0: however long the quiet).
+   */
+  agentRun(channelId: string, at: number, gapMs: number): number {
     const rows = this.db
-      .query('SELECT kind FROM messages WHERE channel_id = ? ORDER BY created_at DESC, id DESC LIMIT 200')
-      .all(channelId) as { kind: SenderKind }[]
+      .query('SELECT kind, created_at AS createdAt FROM messages WHERE channel_id = ? ORDER BY created_at DESC, id DESC LIMIT 200')
+      .all(channelId) as { kind: SenderKind; createdAt: number }[]
     let run = 0
+    let next = at
     for (const row of rows) {
       if (isPerson(row.kind)) break
-      if (row.kind === 'agent' || row.kind === 'cli' || row.kind === 'self') run++
+      if (row.kind !== 'agent' && row.kind !== 'cli' && row.kind !== 'self') continue
+      if (gapMs > 0 && next - row.createdAt >= gapMs) break
+      next = row.createdAt
+      run++
     }
     return run
   }

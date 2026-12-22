@@ -153,7 +153,7 @@ export function prompt(config: RouterConfig, request: SelectRequest, states: Map
     '',
     `Recent messages in ${m.where}, oldest first:`,
     ...(request.recent.length > 0 ? request.recent : ['(none)']),
-    ...(m.agentRun ? [`(The last ${m.agentRun} messages here, counting the new one, are all from agents: no person has spoken since.)`] : []),
+    ...(m.agentRun ? [`(The last ${m.agentRun} messages here, counting the new one, are all from agents, with no person speaking.)`] : []),
     '',
     `New message, from ${m.sender} (${m.senderRole}), addressed to ${m.holders?.length ? m.holders.map(id => config.agents.find(a => a.id === id)?.name ?? id).join(', ') : m.addressed}:`,
     m.text.slice(0, FILE_LIMITS.messageChars),

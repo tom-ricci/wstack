@@ -10,7 +10,7 @@ import { isCallerId } from './lines.ts'
 import { isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type SenderKind, type Transport } from '@wstack/common/types.ts'
 
 /** What every line the harness posts on an agent's behalf starts with. */
-const AUTOMATIC = /^\(automatic\)/
+export const AUTOMATIC = /^\(automatic\)/
 /** How long a message waits for the router's decision before every agent has it. */
 export const ROUTER_WAIT_MS = 15_000
 /** How long a check that someone holds a member role holds before it is asked again. */
@@ -149,6 +149,16 @@ export class Classifier {
   }
 
   /**
+   * Whether agents have gone on among themselves in a chat for so long, up to this message, that
+   * nothing from them wakes anyone there (timing.maxAgentRun). Counted from when the message was
+   * written, not from now: one read while catching up belongs to the run it was written in.
+   */
+  private pastBackstop(msg: Msg): boolean {
+    const { maxAgentRun, agentRunGapMs } = this.config.timing
+    return this.store.agentRun(msg.channelId, msg.createdAt, agentRunGapMs) >= maxAgentRun
+  }
+
+  /**
    * What happens first to a message that was just heard: whether it is handed over (queued, and
    * from when), kept as context or only recorded, and whether the router is asked about it.
    * has.router: there is one to ask. has.contextOnly: it was missed while this agent was away, and
@@ -164,9 +174,9 @@ export class Classifier {
       state = 'recorded'
     } else if (kind === 'cli') {
       // a caller on its line: for this agent alone, and at once, unless the two have gone back and
-      // forth this long with no person anywhere in it (the backstop, as between agents)
+      // forth this long with no person and no quiet hour in it (the backstop, as between agents)
       if (channel?.kind !== 'line') state = 'recorded'
-      else if (this.store.agentRun(msg.channelId) >= this.config.timing.maxAgentRun) state = 'context'
+      else if (this.pastBackstop(msg)) state = 'context'
       else {
         state = 'queued'
         dueAt = now
@@ -178,9 +188,10 @@ export class Classifier {
       // other agents they start turns, and when those fail too every agent ends up announcing
       // its failure to the others in a loop
       state = 'context'
-    } else if (kind === 'agent' && this.store.agentRun(msg.channelId) >= this.config.timing.maxAgentRun) {
+    } else if (kind === 'agent' && this.pastBackstop(msg)) {
       // the backstop: agents have talked among themselves this long with no person speaking.
-      // nothing more from them wakes anyone, not even a mention, until a person speaks here
+      // nothing more from them wakes anyone, not even a mention, until a person speaks here or
+      // the chat has gone quiet for a while
       state = 'context'
     } else if (kind === 'agent' && has.router && !has.contextOnly) {
       // a fellow agent's message goes through the router, whoever it names: agents can wait the
