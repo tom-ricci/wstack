@@ -19,6 +19,7 @@ import { answerAdmins } from './admin.ts'
 import { checkSendable, type Config } from '@wstack/common/config.ts'
 import { downloaded, saveAll } from '@wstack/common/download.ts'
 import { LinkClient } from '@wstack/common/link.ts'
+import type { AgentCall } from '@wstack/post-office/computers.ts'
 import type { Delivery } from '@wstack/post-office/postoffice.ts'
 import type { Facts } from './session-host.ts'
 import type { Store } from '@wstack/common/store.ts'
@@ -38,6 +39,8 @@ export interface Side {
   /** Blind runs (blind.ts): the post office starts them as pods, or stops them. */
   blind(op: 'start', params: { runs: { id: string; token: string }[]; gateway: string }): Promise<void>
   blind(op: 'stop', params: { ids: string[] }): Promise<void>
+  /** Something on a person's computer (`wstack on`): the post office passes it on, as this agent's. */
+  computers(call: AgentCall): Promise<unknown>
   markRead(messageId: string): void
   askPermission(request: PermissionRequest): Promise<void>
   stopGate(alreadyBlocked: boolean): Promise<{ decision: 'block'; reason: string } | Record<string, never>>
@@ -192,6 +195,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
       }
     },
     blind: (op: 'start' | 'stop', params: unknown) => link.call('blind', { op, ...(params as object) }).then(() => {}),
+    computers: call => link.call('computers', call),
     markRead: messageId => void link.call('read', { messageId }).catch(e => log(`read: ${e}`)),
     askPermission: request => link.call('ask-permission', { request }).then(() => {}),
     stopGate: alreadyBlocked => link.call('stop-gate', { alreadyBlocked }),

@@ -52,7 +52,7 @@ nix build .#agent-image --no-link           # an image (agent, manager, router, 
 | --- | --- |
 | `chart/` | The Helm chart: everything an office does is a setting here. `values.yaml` comments and `values.schema.json` describe every value |
 | `chart/test/` | Tests that render the chart |
-| `parts/<part>/` | The office's parts: `post-office`, `desk`, `router`, `converter`, `front-door`, `cli`, and `common` (what they share). Each has its README and its tests beside the code |
+| `parts/<part>/` | The office's parts: `post-office`, `desk`, `router`, `converter`, `front-door`, `cli`, `daemon` (a person's own computer), and `common` (what they share). Each has its README and its tests beside the code |
 | `programs/<program>/` | `idle-nudge`, `schedule`, `backup`, `airlock` |
 | `nix/` | The package (`wstack.nix`) and the images (`images.nix`, with `mkAgentImage`) |
 | `examples/values.yaml` | A whole office to copy |

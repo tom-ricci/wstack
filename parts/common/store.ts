@@ -239,6 +239,17 @@ export class Store {
       .all(limit) as Row[]
   }
 
+  /** What admins said to this agent since then, as they were handed to it: the newest few, oldest first. */
+  adminWords(since: number, limit: number): Row[] {
+    const rows = this.db
+      .query(
+        `SELECT ${COLUMNS} FROM messages WHERE kind = 'admin' AND deleted = 0 AND delivered_at IS NOT NULL AND created_at >= ?
+         ORDER BY created_at DESC, id DESC LIMIT ?`,
+      )
+      .all(since, limit) as Row[]
+    return rows.reverse()
+  }
+
   search(text: string, channelId: string | undefined, limit: number): Row[] {
     const like = `%${text.replace(/[\\%_]/g, c => '\\' + c)}%`
     const where = channelId ? 'AND channel_id = ?' : ''

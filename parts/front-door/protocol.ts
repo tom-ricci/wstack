@@ -61,4 +61,67 @@ export type Inbox = { lines: Line[]; cursor: number }
 
 export type Me = { name: string }
 
-export type KeyInfo = { name: string; created: string; source: 'api' | 'file' }
+/** Whose a key is: a caller's (its lines), or a computer's (its wstack daemon). */
+export type KeyKind = 'caller' | 'computer'
+
+export type KeyInfo = { name: string; kind: KeyKind; created: string; source: 'api' | 'file' }
+
+// Computers: a person's own machine, where the office's agents may work through its wstack daemon
+// (parts/daemon). The daemon comes in here with a key of its own kind, asks for jobs, and answers
+// them. It calls out, so the computer opens no port.
+
+/** A computer's key: "wck_" and 40 letters or digits. It can do nothing a caller's key can, nor the other way round. */
+export const COMPUTER_KEY = /^wck_[A-Za-z0-9]{40}$/
+
+/** A job's id. */
+export const JOB_ID = /^job-[0-9a-f]{12}$/
+
+/** The most of a command's output that is kept. */
+export const MAX_OUTPUT = 1_000_000
+
+/** What a daemon says of its computer when it starts: the projects by name, never where they are. */
+export type ComputerInfo = { version: string; projects: string[]; paused?: boolean }
+
+/** What an admin said to the agent lately, from the post office's own record: never the agent's word. */
+export type AdminWords = { by: string; text: string; at: number }
+
+/** Something an agent wants done on a computer. */
+export type Job = {
+  id: string
+  kind: 'run'
+  /** Who asks, as the post office knows it (the agent's link token). */
+  agent: { id: string; name: string }
+  /** The project, and maybe a folder in it: site, or site/docs. */
+  project: string
+  command: string
+  /** Why, in the agent's own words: a claim. */
+  reason?: string
+  admin: AdminWords[]
+  /** Seconds the command may take. */
+  timeout: number
+}
+
+/**
+ * - queued: the computer hasn't taken it yet
+ * - checking: its daemon has it, and is deciding whether to run it
+ * - running / done (with its exit code)
+ * - refused: the daemon won't run it, and says why
+ * - failed: it couldn't be run, or what became of it isn't known
+ * - stopped: the agent stopped it, or its time was up
+ */
+export type JobStatus = 'queued' | 'checking' | 'running' | 'done' | 'refused' | 'failed' | 'stopped'
+export const ENDED: readonly JobStatus[] = ['done', 'refused', 'failed', 'stopped']
+
+/**
+ * What a daemon says about a job as it goes. `output` is what came since it last said, and `at` how
+ * much came before that, so an update sent twice (its answer got lost) isn't kept twice.
+ */
+export type JobUpdate = { status: JobStatus; output?: string; at?: number; exit?: number; why?: string }
+
+/** What a daemon is told when it asks for work: new jobs, and running ones to stop. */
+export type Work = { jobs: Job[]; stop: string[] }
+
+/** A job as the agent that asked sees it: the output after the offset it asked with. */
+export type JobView = { id: string; computer: string; project: string; command: string; status: JobStatus; output: string; offset: number; exit?: number; why?: string }
+
+export type ComputerView = { name: string; online: boolean; seen: number; projects: string[]; paused: boolean }

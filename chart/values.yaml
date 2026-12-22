@@ -203,6 +203,9 @@ frontDoor:
   # within a minute or two, with no restart. Make one:
   #   key="sbk_$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')"; echo "$key"; printf %s "$key" | sha256sum
   keys: {}
+  # keys of people's own computers, where agents may run commands (parts/daemon), by the computer's
+  # name and as the SHA-256 too. The same line makes one, with wck_ in place of sbk_
+  computers: {}
   # or a Secret with keys.json, keys the host hands in (from sops, say):
   # [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key}
   keysSecret: ""

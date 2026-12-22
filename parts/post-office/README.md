@@ -281,6 +281,7 @@ check the transcript of the room against a golden file.
 | --- | --- |
 | `manager.ts` | The manager: the post office, the router's state, the supervisor, the admin socket, the office bot |
 | `postoffice.ts` | The mailboxes, the agents' links, and `POST /say` and `GET /agents` for programs |
+| `computers.ts` | People's own computers: what agents ask of them, handed to the daemon there, and what came of it |
 | `lines.ts` | Lines with agents outside the office: their record, the programs' API, and each agent's lines as a transport |
 | `core.ts` | What happens to a message between Discord and the session; `classify.ts`, `handover.ts`, `watch.ts`, `outbox.ts` and `actions.ts` are its pieces. No discord.js, no Claude Code |
 | `tools.ts` | The agent's tools and what it is told about them |

@@ -23,6 +23,7 @@ import { notesAfter, type PatchNote } from './announce.ts'
 import type { Config } from '@wstack/common/config.ts'
 import { Core } from './core.ts'
 import { Mux, type Lines } from './lines.ts'
+import type { AgentCall, Computers } from './computers.ts'
 import { AgentLink, LinkServer, type Outbox } from '@wstack/common/link.ts'
 import { Senders } from './senders.ts'
 import { stopGate } from '@wstack/common/stopgate.ts'
@@ -71,6 +72,8 @@ export type PostOfficeOptions = {
   patchNotes?: PatchNote[]
   /** context.dev, for web_read (web.ts): without it, agents don't get the tool. */
   web?: Web
+  /** People's own computers, where agents may run commands (computers.ts). */
+  computers?: Computers
   /** Blind research runs (blind-jobs.ts), for the agents with them on (their ids). */
   blind?: { jobs: BlindJobs; agents: string[] }
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
@@ -101,6 +104,13 @@ export class SqliteOutbox implements Outbox {
 export const LOCAL_NOTE =
   '\n\nA <channel source="local"> message comes from a program on your own machine (a watcher or start script), not from Discord: act on it as its text says; it needs no outcome on Discord.'
 
+/** Told to the agent once a computer has joined (computers.ts). */
+export const COMPUTERS_NOTE =
+  "\n\nPeople in this office let agents work on their own computers, through the wstack command in your shell: `wstack on` lists the computers and their projects, and `wstack on <computer> run -C <project> --reason \"why\" -- <command>` runs a command in one, with its output and exit code (`wstack on help` has the rest). The computer decides about each command by its owner's rules. A refusal is the owner's: don't look for another way to the same thing, ask them."
+
+/** How far back an admin's words go along with what an agent asks of a computer, and how many. */
+const ADMIN_WORDS = { ms: 24 * 3_600_000, messages: 5, characters: 2000 }
+
 export class Mailbox {
   readonly store: Store
   readonly core: Core
@@ -124,6 +134,8 @@ export class Mailbox {
   private readonly manager: ManagerService | null
   /** Blind runs' Jobs, when this agent has them on. */
   blind: BlindJobs | null = null
+  /** People's own computers, when the office has them. */
+  computers: Computers | null = null
 
   constructor(
     readonly id: string,
@@ -170,7 +182,7 @@ export class Mailbox {
       agent: this.id,
       bot: this.transport.me(),
       tools: toolList(config, this.manager !== null, this.web !== null),
-      instructions: instructions(config, this.manager !== null, this.web !== null) + LOCAL_NOTE,
+      instructions: instructions(config, this.manager !== null, this.web !== null) + LOCAL_NOTE + (this.computers?.any() ? COMPUTERS_NOTE : ''),
     })
     link.handle('tool', ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) =>
       callTool(core, name, args, {
@@ -191,6 +203,14 @@ export class Mailbox {
       else if (op === 'stop') await this.blind.stop(this.id, ids ?? [])
       else throw new Error(`no blind ${op}`)
       return {}
+    })
+    // a command on someone's computer. What the admins said lately is read here, from the record:
+    // the computer's check weighs it, so it can't be the agent's word
+    link.handle('computers', (call: AgentCall) => {
+      if (!this.computers) throw new Error('no computers here')
+      const words = () =>
+        store.adminWords(Date.now() - ADMIN_WORDS.ms, ADMIN_WORDS.messages).map(m => ({ by: m.authorName, text: m.content.slice(0, ADMIN_WORDS.characters), at: m.createdAt }))
+      return this.computers.agent({ id: this.id, name: this.transport.me().name || this.id }, words, call)
     })
     // the session's state, whole: as an event whenever it changes, and as a call when its pod
     // starts shutting down, so that it knows the mailbox has heard before it ends its session
@@ -317,6 +337,7 @@ export class PostOffice {
       }
       if (options.onLongAway) mailbox.onLongAway = ms => options.onLongAway!(mailbox, ms)
       if (options.blind?.agents.includes(spec.id)) mailbox.blind = options.blind.jobs
+      mailbox.computers = options.computers ?? null
       this.mailboxes.set(spec.id, mailbox)
       this.links.set(spec.id, mailbox.link)
       senders.add(spec.linkToken, { kind: 'agent', name: spec.id })

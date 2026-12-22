@@ -32,6 +32,7 @@ import { PostOffice } from './postoffice.ts'
 import { announcement, readAnnounced, writeAnnounced, type PatchNote } from './announce.ts'
 import { MAX_WAIT_SECONDS as PEOPLE_WAIT_SECONDS, People } from './people.ts'
 import { Lines } from './lines.ts'
+import { Computers } from './computers.ts'
 import { createRouter, type PassRequest, type RouterAgent, type RouterConfig, type SelectRequest } from '@wstack/router/router.ts'
 
 /** A code for pairing a device with an agent's Remote Control, or why there is none (see pairing in createManager). */
@@ -623,6 +624,8 @@ if (import.meta.main) {
     config.postOffice && mailboxes.length > 0
       ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => console.error(`wstack lines: ${line}`) })
       : null
+  // people's own computers, where agents may work (computers.ts): their daemons come through the door too
+  const computers = lines ? new Computers({ db: join(config.postOffice!.dir, 'computers.sqlite'), log: line => console.error(`wstack ${line}`) }) : null
   office = config.postOffice
     ? new PostOffice({
         onLongAway: (mailbox, ms) => {
@@ -630,6 +633,7 @@ if (import.meta.main) {
           void bot?.post(`${name}'s session has been gone for ${Math.round(ms / 60_000)} minutes: messages for it are waiting.`, { name, actions: ['restart'] })
         },
         ...(lines ? { lines } : {}),
+        ...(computers ? { computers } : {}),
         dir: config.postOffice.dir,
         log: officeLog,
         patchNotes: config.postOffice.patchNotes,
@@ -687,6 +691,8 @@ if (import.meta.main) {
       if (asked) return asked
       const lined = office && lines ? await lines.fetch(request, office.program(request)) : null
       if (lined) return lined
+      const worked = office && computers ? await computers.fetch(request, office.program(request)) : null
+      if (worked) return worked
       try {
         // agents reach the router and the supervisor only through their mailboxes, signed in over the
         // link: there is no route here that takes a caller's word for which agent it is

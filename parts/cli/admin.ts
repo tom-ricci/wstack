@@ -269,14 +269,15 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
       // the front door's keys, made and revoked in its pod: whoever may exec there is an admin
       const [sub, ...name] = words
       const who = name.join(' ')
-      if (!((sub === 'add' || sub === 'revoke') && who) && sub !== 'list') throw new Usage('wstack door keys list | add <name> | revoke <name>')
-      const r = await a.kube.run([...where(a), 'exec', DOOR.deployment, '-c', DOOR.container, '--', ...DOOR.command, sub, ...(who ? [who] : [])])
+      const computer = flags.computer === true
+      if (!((sub === 'add' || sub === 'revoke') && who) && sub !== 'list') throw new Usage('wstack door keys list | add <name> [--computer] | revoke <name> [--computer]')
+      const r = await a.kube.run([...where(a), 'exec', DOOR.deployment, '-c', DOOR.container, '--', ...DOOR.command, sub, ...(who ? [who] : []), ...(computer ? ['--computer'] : [])])
       if (r.code !== 0) throw new Failure((r.stderr || r.stdout).trim() || `kubectl exec failed (${r.code})`)
       const out = r.stdout.trim()
-      if (sub === 'add') show({ name: who, key: out }, `key for ${who}, shown only this once:\n${out}\n\nthey run: wstack door authenticate ${out} --url <the door's address>`)
+      if (sub === 'add') show({ name: who, key: out }, `key for ${who}, shown only this once:\n${out}\n\n${computer ? 'on that computer' : 'they run'}: wstack ${computer ? 'daemon' : 'door'} authenticate ${out} --url <the door's address>`)
       else if (sub === 'list') {
-        const keys = JSON.parse(out || '[]') as { name: string; created: string; source: string }[]
-        show(keys, keys.map(k => `${k.name}  ${k.source === 'file' ? 'from the keys file' : k.created}`).join('\n') || 'no keys')
+        const keys = JSON.parse(out || '[]') as { name: string; kind?: string; created: string; source: string }[]
+        show(keys, keys.map(k => `${k.name}${k.kind === 'computer' ? ' (a computer)' : ''}  ${k.source === 'file' ? 'from the keys file' : k.created}`).join('\n') || 'no keys')
       } else show({ revoked: who }, out)
       return 0
     }

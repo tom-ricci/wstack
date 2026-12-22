@@ -197,6 +197,9 @@ describe('the wstack CLI, for admins', () => {
     expect((await run(['door', 'keys', 'revoke', 'laptop', 'claude'], kube)).out).toBe('revoked laptop claude')
     expect(calls[0]).toBe('-n wstack exec deploy/front-door -c front-door -- bun /opt/wstack/parts/front-door/frontdoor.ts keys add laptop claude')
     expect((await run(['door', 'keys', 'add'], kube)).code).toBe(2)
+    // a computer's, for its daemon
+    expect((await run(['door', 'keys', 'add', 'maple', '--computer'], kube)).out).toContain('wstack daemon authenticate')
+    expect(calls.at(-1)).toEndWith('keys add maple --computer')
   })
 
   test('help, and what is not a command', async () => {
