@@ -42,6 +42,8 @@ export interface Ops {
   signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]>
   /** A code that pairs a device with a Codex agent's Remote Control. */
   pairDevice(name: string): Promise<{ action: string; name?: string } & Pairing>
+  /** A link that opens an agent's desktop once. */
+  desktop(name: string): Promise<{ action: string; name?: string; url?: string; expiresAt?: number }>
   /** An agent's own Discord bot (bot-setup.ts), when the office sets them up: set it up again, and say how it stands. */
   setup?(name: string): Promise<{ action: string; name?: string; text?: string; invite?: string }>
   /** What the form for a bot's name and look starts from: its name and description now. Null: no such bot. */
@@ -91,14 +93,17 @@ export function pairingText(agent: string, name: string, p: Pairing): string {
 /** Lines of log /wstack logs gives when not told. */
 const LOG_LINES = 100
 
-/** The one command, as Discord registers it. The chart enables setup and apply separately. */
-export function commands(agents: { id: string; name: string }[], setup = false, apply = false) {
-  const agent = (all: boolean) => ({
+/**
+ * The one command, as Discord registers it. The chart enables setup and apply separately, and desktop
+ * names the agents whose desktop can be opened.
+ */
+export function commands(agents: { id: string; name: string }[], setup = false, apply = false, desktops: string[] = []) {
+  const agent = (all: boolean, some = agents) => ({
     type: 3, // string
     name: 'agent',
     description: all ? 'Which agent, or all of them' : 'Which agent',
     required: true,
-    choices: [...agents.map(a => ({ name: a.name, value: a.id })), ...(all ? [{ name: 'all', value: 'all' }] : [])].slice(0, 25),
+    choices: [...some.map(a => ({ name: a.name, value: a.id })), ...(all ? [{ name: 'all', value: 'all' }] : [])].slice(0, 25),
   })
   const sub = (name: string, description: string, options: object[] = []) => ({ type: 1, name, description, options })
   return [
@@ -115,6 +120,7 @@ export function commands(agents: { id: string; name: string }[], setup = false, 
         sub('login', "Sign an agent's Claude Code in: a link, then the code its page shows", [agent(false)]),
         sub('pair', "Pair another device with a Codex agent's Remote Control (login pairs the first)", [agent(false)]),
         sub('signing-keys', "Every agent's public key for signing commits"),
+        ...(desktops.length ? [sub('desktop', "Open an agent's desktop, to watch it or to sign it in to a site", [agent(false, agents.filter(a => desktops.includes(a.id)))])] : []),
         ...(setup ? [sub('setup', "An agent's own bot: its settings, its name and look, its invite link", [agent(false)])] : []),
         ...(apply ? [sub('apply', "Apply the chart's roles, categories and channels to this server")] : []),
       ],
@@ -214,6 +220,18 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
         if (!r.code) return { reply: `${target}: ${r.action}` }
         return { reply: pairingText(target, r.name ?? target, r), log: `${userName} asked for a code to pair a device with ${r.name}'s Remote Control` }
       }
+      case 'desktop': {
+        const r = await deps.ops.desktop(target)
+        if (!r.url) return { reply: `${target}: ${r.action}` }
+        const until = r.expiresAt ? ` until <t:${Math.floor(r.expiresAt / 1000)}:t>` : ''
+        return {
+          reply:
+            `This link is yours alone, and opens ${r.name}'s desktop once: you're in${until}, with its mouse and keyboard. ` +
+            `If it closes, ask for another. What you type goes to the page, not to ${r.name}, but it can use whatever you sign in to.`,
+          links: [[`Open ${r.name}'s desktop`.slice(0, 80), r.url]],
+          log: `${userName} opened ${r.name}'s desktop`,
+        }
+      }
       case 'signing-keys': {
         const keys = await deps.ops.signingKeys()
         const lines = keys.map(k => `**${k.name}** (${k.id}): ${k.key ? `\`${k.key}\`` : k.error ? `not asked: ${k.error}` : 'no key yet (it is made on the first start)'}`)
@@ -292,6 +310,7 @@ export async function press(deps: BotDeps, userId: string, userName: string, cus
   const name = rest.join(':')
   if (action === 'restart') return respond(deps, userId, userName, 'restart', { agent: name })
   if (action === 'fresh') return respond(deps, userId, userName, 'fresh', { agent: name })
+  if (action === 'desktop-open') return respond(deps, userId, userName, 'desktop', { agent: name })
   if (action === 'login-done') {
     const r = await deps.ops.loginCode(name, '')
     if (r.ok) return { reply: signedIn(name, r), log: `${userName} signed ${name} in` }
@@ -368,18 +387,24 @@ function answerButtons(answer: Answer) {
 const STYLES = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger }
 const COLORS = { open: 0x5865f2, answered: 0x57f287, withdrawn: 0x99aab5 }
 
-/** A program's card, as a Discord message: an embed, and its buttons while it is open (links always). */
-export function cardMessage(card: Card) {
+/** What a card's picture is called in its message. */
+const PICTURE = 'picture.png'
+
+/** A card, as a Discord message: an embed, and its buttons while it is open (links always). */
+export function cardMessage(card: Card, picture = false) {
   const embed = new EmbedBuilder()
     .setTitle(card.title.slice(0, 256))
     .setColor(COLORS[card.status])
     .setFooter({ text: card.id })
   const description = [card.body, card.outcome].filter(Boolean).join('\n\n')
   if (description) embed.setDescription(description.slice(0, 4096))
+  if (picture) embed.setImage(`attachment://${PICTURE}`)
   const shown: ButtonBuilder[] = []
   for (const b of card.buttons as Button[]) {
     if ('url' in b) shown.push(new ButtonBuilder().setLabel(b.label).setStyle(ButtonStyle.Link).setURL(b.url))
-    else if (card.status === 'open') shown.push(new ButtonBuilder().setCustomId(`ask:${card.id}:${b.id}`).setLabel(b.label).setStyle(STYLES[b.style ?? 'secondary']))
+    else if (card.status !== 'open') continue
+    else if ('desktop' in b) shown.push(new ButtonBuilder().setCustomId(`desktop-open:${b.desktop}`).setLabel(b.label).setStyle(ButtonStyle.Primary))
+    else shown.push(new ButtonBuilder().setCustomId(`ask:${card.id}:${b.id}`).setLabel(b.label).setStyle(STYLES[b.style ?? 'secondary']))
   }
   if (card.review && card.status === 'open') {
     shown.push(new ButtonBuilder().setCustomId(`ask-review:${card.id}`).setLabel(card.review.label ?? 'Review').setStyle(STYLES[card.review.style ?? 'primary']))
@@ -403,6 +428,8 @@ export type BotOptions = Omit<BotDeps, 'layout'> & {
   opsChannel?: string
   /** Where patch notes for people go (announce.ts). */
   announcements?: string
+  /** The agents whose desktop an admin can open (/wstack desktop), by id. */
+  desktops?: string[]
   /** Programs asking people (people.ts): their cards and the admins' DMs go through this bot. */
   people?: People
   log?: (line: string) => void
@@ -470,7 +497,7 @@ export class ManagerBot implements OfficeChat {
     for (const server of targets) {
       try {
         const guild = await this.client.guilds.fetch(server)
-        const defs = commands(this.options.ops.agents(), !!this.options.ops.setup, server === this.layout?.server)
+        const defs = commands(this.options.ops.agents(), !!this.options.ops.setup, server === this.layout?.server, this.options.desktops)
         // Naming a server only for its layout doesn't enable the other commands there.
         if (!servers.includes(server)) defs[0]!.options = defs[0]!.options.filter(s => s.name === 'apply')
         // set replaces the whole list: the old /status, /restart... go
@@ -530,9 +557,12 @@ export class ManagerBot implements OfficeChat {
     return channel
   }
 
-  async postCard(to: Where, card: Card): Promise<CardRef> {
+  async postCard(to: Where, card: Card, picture?: Uint8Array): Promise<CardRef> {
     const channel = await this.channelFor(to)
-    const message = await channel.send(cardMessage(card))
+    const message = await channel.send({
+      ...cardMessage(card, Boolean(picture)),
+      ...(picture ? { files: [new AttachmentBuilder(Buffer.from(picture), { name: PICTURE })] } : {}),
+    })
     return { channel: message.channelId, message: message.id }
   }
 
@@ -540,7 +570,8 @@ export class ManagerBot implements OfficeChat {
     const channel = await this.client.channels.fetch(ref.channel)
     if (!channel?.isTextBased()) throw new Error(`channel ${ref.channel} is gone`)
     const message = await channel.messages.fetch(ref.message)
-    await message.edit(cardMessage(card))
+    // its picture goes: it showed an account's page, for the decision that has now been made
+    await message.edit({ ...cardMessage(card), attachments: [] })
   }
 
   async dm(user: string, text: string, replyTo?: string): Promise<string[]> {

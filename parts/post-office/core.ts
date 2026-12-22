@@ -180,11 +180,7 @@ export class Core {
         // answer itself can only say yes or no
         if (note?.trim()) {
           const name = userName ?? this.roster.get(userId) ?? 'The admin'
-          this.emit({
-            content: `${name} ${allow ? 'allowed' : 'denied'} your request to use ${tool}, and wrote:\n${neutral(note.trim())}`,
-            meta: { kind: 'permission_note', sender: attr(name, 60), sender_role: 'admin', user_id: userId, decision: allow ? 'allowed' : 'denied' },
-          })
-          this.watch.active()
+          this.adminAnswered('permission_note', { id: userId, name }, allow ? 'allowed' : 'denied', `${name} ${allow ? 'allowed' : 'denied'} your request to use ${tool}, and wrote:\n${note.trim()}`)
         }
       },
     })
@@ -605,6 +601,15 @@ export class Core {
   async askPermission(request: PermissionRequest): Promise<void> {
     this.pendingPermissions.set(request.requestId.toLowerCase(), request.toolName)
     await this.transport.askPermission(this.config.admins, request)
+  }
+
+  /** An admin's answer to what the agent asked them outside a chat (a prompt, a card): a message of its own. */
+  adminAnswered(kind: string, by: { id: string; name: string }, decision: string, text: string): void {
+    this.emit({
+      content: neutral(text),
+      meta: { kind, sender: attr(by.name, 60), sender_role: 'admin', user_id: by.id, decision },
+    })
+    this.watch.active()
   }
 
   /** The session has read this message (Actions.markRead). */

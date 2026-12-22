@@ -368,7 +368,8 @@
         "resolution": { "$ref": "#/definitions/resolution" },
         "resources": { "$ref": "#/definitions/resources" },
         "port": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "screen-relay's port, on the pod's localhost" },
-        "browserPort": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "the port of Chromium's DevTools, on the pod's localhost" }
+        "browserPort": { "type": "integer", "minimum": 1024, "maximum": 65535, "description": "the port of Chromium's DevTools, on the pod's localhost" },
+        "publicUrl": { "type": "string", "pattern": "^$|^https://[^/]*\\{id\\}[^/]*$", "description": "where an admin opens a desktop: an https origin with {id} for the agent's id, which you point at the Service desktop-<id> (empty: nowhere)" }
       }
     },
     "network": { "$ref": "#/definitions/network", "description": "who the agents can reach (an agent's own network wins key by key)" },

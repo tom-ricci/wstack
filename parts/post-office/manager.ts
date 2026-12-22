@@ -26,6 +26,7 @@ import { curedByFreshStart, signedOut } from '@wstack/common/turn-errors.ts'
 import { DiscordTransport } from './discord.ts'
 import { ManagerBot, type Ops } from './bot.ts'
 import { BotSetups } from './bot-setup.ts'
+import { Desktops } from './desktops.ts'
 import { Web } from './web.ts'
 import type { ServerLayout } from './server-layout.ts'
 import { PostOffice } from './postoffice.ts'
@@ -81,6 +82,11 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
      * day, for the office a month) and the requests at once. Without it, agents don't get web_read.
      */
     web?: { keyFile: string; perAgentDaily?: number; monthly?: number; concurrency?: number; blockedHosts?: string[]; api?: string }
+    /**
+     * The agents with a desktop (parts/desktop), by id, and whether admins can open them. Without it, or
+     * without the office bot, no agent gets the tools that ask about one (desktops.ts).
+     */
+    desktops?: { agents: string[]; open: boolean }
     /**
      * Blind research runs (blind-jobs.ts): the agents that may start them (by id), and how their
      * Jobs are made. Without it, no agent can.
@@ -444,6 +450,15 @@ export function createManager(
       return { action: p.code ? 'pairing code' : (p.error ?? p.off ?? 'no code'), name: agent.name, ...p }
     },
 
+    /** A link that opens the agent's desktop once, with control of it. Whoever holds it gets in. */
+    async desktop(name: string): Promise<{ action: string; name?: string; url?: string; expiresAt?: number }> {
+      const agent = find(name)
+      if (!agent) return { action: 'unknown agent' }
+      const link = await desk<{ url: string; expiresAt: number }>(agent, 'desktop-link')
+      log({ agent: agent.name, action: 'desktop link' })
+      return { action: 'desktop link', name: agent.name, ...link }
+    },
+
     /** Each agent's public signing key (null: none yet), or why it could not be read. */
     async signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]> {
       return Promise.all(
@@ -587,6 +602,7 @@ if (import.meta.main) {
       return Response.json(await manager.loginCode(b.agent ?? '', b.code ?? ''))
     }
     if (request.method === 'POST' && url.pathname === '/remote-control/pair') return Response.json(await manager.pairDevice((await body()).agent ?? ''))
+    if (request.method === 'POST' && url.pathname === '/desktop') return Response.json(await manager.desktop((await body()).agent ?? ''))
     if (request.method === 'GET' && url.pathname === '/signing-keys') return Response.json(await manager.signingKeys())
     // the lines with agents outside the office: private to the agents on them, and to the admins
     if (request.method === 'GET' && url.pathname === '/lines') return Response.json({ lines: lines?.all(Number(url.searchParams.get('limit') ?? 50)) ?? [] })
@@ -602,7 +618,7 @@ if (import.meta.main) {
     }
     return null
   }
-  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|remote-control|signing-keys|lines)(\/|$)/
+  const ADMIN_PATHS = /^\/(restart|fresh|stop|start|stop-all|start-all|logs|tell|login|remote-control|desktop|signing-keys|lines)(\/|$)/
   const officeLog = (line: string) => console.error(`wstack post office: ${line}`)
   if (config.postOffice) mkdirSync(config.postOffice.dir, { recursive: true })
   const setups =
@@ -623,6 +639,15 @@ if (import.meta.main) {
     config.postOffice && mailboxes.length > 0
       ? new Lines({ db: join(config.postOffice.dir, 'lines.sqlite'), reactions: mailboxes[0]!.config.reactions, log: line => console.error(`wstack lines: ${line}`) })
       : null
+  // the agents' desktops: their cards go through `people`, made below, once the office is there
+  const withDesktop = config.bot ? config.postOffice?.desktops : undefined
+  const desktops: Desktops | null = withDesktop
+    ? new Desktops({
+        people: { askAdmins: (...args) => people!.askAdmins(...args) },
+        ...withDesktop,
+        name: id => manager.agents().find(a => a.id === id)?.name ?? id,
+      })
+    : null
   office = config.postOffice
     ? new PostOffice({
         onLongAway: (mailbox, ms) => {
@@ -639,6 +664,7 @@ if (import.meta.main) {
         ...(config.postOffice.blind && config.runner === 'kubernetes'
           ? { blind: { jobs: kubernetesBlindJobs(config.postOffice.blind), agents: config.postOffice.blind.agents } }
           : {}),
+        ...(desktops ? { desktops } : {}),
         // the mailboxes run in this process: they ask the router and the supervisor by calling them,
         // whatever address the agent's own config names
         manager,
@@ -660,7 +686,7 @@ if (import.meta.main) {
     : null
   // programs asking people, through the office bot: its API is the post office's, for programs
   if (office) mkdirSync(config.postOffice!.dir, { recursive: true })
-  const people = office
+  const people: People | null = office
     ? new People({
         db: join(config.postOffice!.dir, 'people.sqlite'),
         admins: config.bot?.admins ?? [],
@@ -668,6 +694,12 @@ if (import.meta.main) {
         dmPrograms: (config.postOffice!.programs ?? []).filter(p => p.dms).map(p => p.name),
         program: request => office!.program(request),
         noBot: !config.bot,
+        onAnswer: (program, spec, question) => {
+          const found = Desktops.answered(program, spec, question)
+          const mailbox = found && office!.mailboxes.get(found.agent)
+          if (mailbox) mailbox.core.adminAnswered('desktop_answer', found.answer.by, found.answer.decision, found.answer.text)
+          else officeLog(`people: ${program} is no longer here to hear the answer to ${question.id}`)
+        },
         log: officeLog,
       })
     : null
@@ -743,6 +775,7 @@ if (import.meta.main) {
           })
         : manager,
       people: people ?? undefined,
+      desktops: config.postOffice?.desktops?.open ? config.postOffice.desktops.agents : [],
       log: line => console.error(`wstack bot: ${line}`),
     })
     await bot.start().catch(e => {

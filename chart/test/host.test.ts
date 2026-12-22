@@ -164,6 +164,42 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(() => render(withAgents({ desktop: { enabled: true, resolution: '1281x720' } }))).toThrow()
   })
 
+  test('desktop.publicUrl: a Service to point a tunnel at, screen-relay behind its token, and the way in', () => {
+    const bot = { bot: { enabled: true } }
+    const publicUrl = 'https://desktop-{id}.example.com'
+    const docs = render(withAgents({ desktop: true }, {}, { ...bot, desktop: { publicUrl } }))
+    expect(find(docs, 'Service', 'desktop-ada').spec).toMatchObject({ selector: { 'wstack/role': 'agent', 'wstack/agent': 'ada' }, ports: [{ port: 8792 }] })
+    expect(find(docs, 'NetworkPolicy', 'desktop-ada').spec).toMatchObject({
+      podSelector: { matchLabels: { 'wstack/role': 'agent', 'wstack/agent': 'ada' } },
+      policyTypes: ['Ingress'],
+      ingress: [{ ports: [{ port: 8792 }] }],
+    })
+    // only an agent with a desktop has one
+    expect(docs.filter(d => d.metadata?.name === 'desktop-bo')).toEqual([])
+    expect(env(pod(docs, 'ada').containers.find((c: any) => c.name === 'desktop')).WSTACK_DESKTOP_URL).toBe('https://desktop-ada.example.com')
+    expect(env(agentContainer(docs, 'ada'))).toMatchObject({ WSTACK_DESKTOP_URL: 'https://desktop-ada.example.com', SCREEN_RELAY_TOKEN_FILE: '/run/desktop/state/screen-relay/default/token' })
+    expect(env(agentContainer(docs, 'bo')).WSTACK_DESKTOP_URL).toBeUndefined()
+    const manager = (d: any[]) => JSON.parse(find(d, 'ConfigMap', 'manager').data!['manager.json']!).postOffice.desktops
+    expect(manager(docs)).toEqual({ agents: ['ada'], open: true })
+    const told = (d: any[]) => find(d, 'ConfigMap', 'agent-ada').data!['policy.md']!
+    expect(told(docs)).toContain('call `desktop_help`')
+    expect(told(docs)).toContain('call `desktop_confirm`')
+
+    // without it nobody gets in, and nothing listens outside the pod
+    const shut = render(withAgents({ desktop: true }, {}, bot))
+    expect(shut.filter(d => d.metadata?.name === 'desktop-ada')).toEqual([])
+    expect(env(pod(shut, 'ada').containers.find((c: any) => c.name === 'desktop')).WSTACK_DESKTOP_URL).toBeUndefined()
+    expect(manager(shut)).toEqual({ agents: ['ada'], open: false })
+    expect(told(shut)).not.toContain('desktop_help')
+    expect(told(shut)).toContain('call `desktop_confirm`')
+    // and without the office bot there are no cards
+    expect(told(render(withAgents({ desktop: true })))).not.toContain('desktop_confirm')
+    // each agent needs a name of its own, over https
+    for (const bad of ['https://desktop.example.com', 'http://desktop-{id}.example.com', 'https://desktop-{id}.example.com/x']) {
+      expect(() => render(withAgents({}, {}, { desktop: { publicUrl: bad } }))).toThrow()
+    }
+  })
+
   test("docker's runc takes the cgroup path out of a container's config, whichever form the bundle comes in", () => {
     const docs = render(withAgents({ docker: true }))
     const dir = mkdtempSync(join(tmpdir(), 'docker-runc-'))

@@ -168,6 +168,10 @@ MB, and heavy sites more; `desktop.resources` caps it. Chromium's own sandbox ne
 and where the node or the seccomp profile refuses them, Chromium runs without it and says so in the
 container's log.
 
+`desktop.publicUrl` (`https://desktop-{id}.example.com`) lets the admins in: a Service `desktop-<id>`
+to point a tunnel or an ingress at, `/wstack desktop <agent>` for a link that works once, and cards
+from the agent when a site needs a person ([running an office](../docs/running.md#an-agents-desktop)).
+
 **Network** (`network: { coworkers: true, lan: false }`). Every agent reaches the post office, DNS
 and the internet. With `coworkers`, it reaches the other agents with coworkers on, on any port,
 and they it. Without `lan`, it can't reach private addresses (10/8, 172.16/12, 192.168/16): not

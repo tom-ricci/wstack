@@ -12,6 +12,8 @@
 #   WSTACK_DESKTOP_RESOLUTION  the screen's size, 1280x720
 #   WSTACK_DESKTOP_CDP_PORT    Chromium's DevTools, on localhost: what agent-browser drives
 #   WSTACK_DESKTOP_PORT        screen-relay, on localhost
+#   WSTACK_DESKTOP_URL         where the admins open it from outside, if they can: screen-relay then
+#                              listens on the pod's address, and asks everyone for its token
 # The image sets WSTACK_DESKTOP_ETC, where sway's and the bar's settings are, and AT_SPI, the
 # accessibility bus's package.
 set -euo pipefail
@@ -91,8 +93,13 @@ browser() {
 browser &
 browser=$!
 
+# its token goes to a file in the state folder, for the agent and its desk (SCREEN_RELAY_TOKEN_FILE);
+# it also prints a link with the token in it, which is kept out of the container's log
+public=()
+[ -z "${WSTACK_DESKTOP_URL:-}" ] || public=(--bind 0.0.0.0 --public "$WSTACK_DESKTOP_URL")
 screen-relay up --backend wayland --display "$WAYLAND_DISPLAY" --port "$port" \
-  --audio-output off --mic off &
+  --audio-output off --mic off "${public[@]}" \
+  > >(while IFS= read -r line; do printf '%s\n' "${line/token=*/token=...}"; done) 2>&1 &
 relay=$!
 
 # a pod being stopped: Chromium's window is closed first, the way a person would, and Chromium gets

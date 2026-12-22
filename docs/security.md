@@ -150,8 +150,18 @@ processes, so the container is there for its image, not as a wall.
 - **A page is a stranger's text,** like any other an agent reads. What stands between a page and an
   account is the agent's instructions: anything that posts, sends, deletes, pays or changes
   settings needs an admin's OK first. Nothing in code enforces that.
-- **Nothing outside the pod reaches it.** screen-relay and Chromium's DevTools listen on localhost
-  only. They ask for no token there, so whatever runs in the pod can use them.
+- **Nothing outside the pod reaches it,** unless `desktop.publicUrl` is set. screen-relay and
+  Chromium's DevTools listen on localhost only, and ask for no token there, so whatever runs in the
+  pod can use them.
+- **With `desktop.publicUrl`, screen-relay listens on the pod's address too,** and takes nothing
+  without its token, from the pod either. The token stays in the pod and is new each time the desktop
+  starts. An admin gets a grant made with it: control, one connection, an hour at most. It's in the
+  link's fragment, which browsers don't send to a server, but whoever has an unused link gets in,
+  so the bot shows it only to the admin who asked. The Service is open to anything in the
+  cluster, for the tunnel or ingress: put a login in front of the public name.
+- **DevTools is never served,** with or without it.
+- **The admins' cards** carry a picture of the whole screen, taken by the desk, through Discord. It is
+  removed from the card once it's answered.
 - **Chromium saves no passwords** (a managed policy), and keeps its own sandbox where the node
   lets it have user namespaces.
 

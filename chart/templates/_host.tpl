@@ -88,6 +88,14 @@ runtimeClassName: {{ . }}
   value: /run/desktop/agent-browser.json
 - name: SCREEN_RELAY_URL
   value: http://127.0.0.1:{{ .root.Values.desktop.port }}
+{{- with include "wstack.desktopUrl" . }}
+# open to the admins, so screen-relay asks for its token: here, for the agent and for its desk, which
+# makes the links they come in by (parts/desk/desktop.ts)
+- name: SCREEN_RELAY_TOKEN_FILE
+  value: /run/desktop/state/screen-relay/default/token
+- name: WSTACK_DESKTOP_URL
+  value: {{ . | quote }}
+{{- end }}
 {{- end }}
 {{- $env := merge (dict) (.agent.env | default dict) (.root.Values.env | default dict) -}}
 {{- if and $h.gpu (not (hasKey $env "NVIDIA_DRIVER_CAPABILITIES")) }}
@@ -204,10 +212,16 @@ to the agent's group (1500), so only the agent uses it.
 {{- end }}
 {{- end }}
 
+{{/* Where the admins open an agent's desktop: desktop.publicUrl with its id in it (empty: nowhere). */}}
+{{- define "wstack.desktopUrl" -}}
+{{- (.root.Values.desktop | default dict).publicUrl | default "" | replace "{id}" .agent.id -}}
+{{- end }}
+
 {{/*
 The desktop beside the agent (a list item, maybe none): parts/desktop's image, as the agent's own
 user and as locked down as the agent. The two share the pod's network, so the browser's DevTools
-and screen-relay are on localhost for the agent and for nobody else; a folder for the sockets; and
+and screen-relay are on localhost for the agent and for nobody else (with desktop.publicUrl,
+screen-relay is also on the pod's address, behind its token: desktop.yaml); a folder for the sockets; and
 the home, where the browser's profile and downloads are.
 */}}
 {{- define "wstack.desktopSidecar" -}}
@@ -224,6 +238,10 @@ the home, where the browser's profile and downloads are.
       value: {{ $desk.port | quote }}
     - name: WSTACK_DESKTOP_CDP_PORT
       value: {{ $desk.browserPort | quote }}
+    {{- with include "wstack.desktopUrl" . }}
+    - name: WSTACK_DESKTOP_URL
+      value: {{ . | quote }}
+    {{- end }}
   {{- include "wstack.agentResources" (dict "host" $h.desktopResources "devices" false) | nindent 2 }}
   volumeMounts:
     - name: desktop
