@@ -64,6 +64,9 @@ function start(o: StartOptions): HarnessSession {
         attribution: { commit: '', pr: '', sessionUrl: false },
         // the same, for a Claude Code from before the attribution setting
         includeCoAuthoredBy: false,
+        // Claude Code deletes transcripts older than this at every start, 30 days by default. They
+        // are the only full record of what an agent was sent and did, so they stay
+        cleanupPeriodDays: 3650,
         // with handoffs, an idle agent hands off (handoff.ts checkIdle) instead of Claude Code
         // compacting it while idle
         ...(o.handoffs ? { idleCompaction: false } : {}),
