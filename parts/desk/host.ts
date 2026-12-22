@@ -28,6 +28,7 @@ import { configProblems, loadConfig } from '@wstack/common/config.ts'
 import { BLIND_TOOL_DEFS, BLIND_TOOLS, BlindDesk } from './blind.ts'
 import { claude } from './claude.ts'
 import { codex } from './codex/codex.ts'
+import { loadExtras, withSecrets } from './extras.ts'
 import { type Harness, type HarnessSession, permissionsOf } from './harness.ts'
 import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
@@ -285,6 +286,7 @@ session = harness.start({
     list: () => (blind ? [...side.tools(), ...BLIND_TOOL_DEFS] : side.tools()),
     call: (name, args) => (blind && BLIND_TOOLS.has(name) ? blind.call(name, args) : side.call(name, args)),
   },
+  mcpServers: withSecrets(loadExtras().mcpServers, log),
   // the conversation goes on across restarts, unless the manager asked for a fresh one (or
   // there has never been one: continuing nothing is an error). An agent moving over from an
   // interactive session continues that one

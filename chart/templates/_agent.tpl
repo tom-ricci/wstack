@@ -6,6 +6,27 @@ What runs an agent's session: its own harness, the office's, or claude. (dict "r
 {{- end }}
 
 {{/*
+The skills and MCP servers the agent gets (parts/desk/extras.ts), as JSON: the office's and its own,
+its own winning by name, and false leaving out one of the office's. (dict "root" $ "agent" $agent)
+*/}}
+{{- define "wstack.extras" -}}
+{{- $agent := .agent -}}
+{{- $values := .root.Values -}}
+{{- $extras := dict -}}
+{{- range $key := list "skills" "mcpServers" -}}
+{{- $all := dict -}}
+{{- range $from := list (index $values $key) (index $agent $key) -}}
+{{- range $name, $what := ($from | default dict) -}}
+{{- if kindIs "bool" $what }}{{ $_ := unset $all $name }}{{ else }}{{ $_ := set $all $name $what }}{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- if $all }}{{ $_ := set $extras $key $all }}{{ end -}}
+{{- end -}}
+{{- if hasKey ($extras.mcpServers | default dict) "discord" }}{{ fail (printf "mcpServers: %s can't have one named discord, which is the office's own tools" $agent.id) }}{{ end -}}
+{{- toJson $extras -}}
+{{- end }}
+
+{{/*
 The agent's own environment: who it is, its git and GitHub identity, Remote Control, the office's
 version (for the notices after an update), what runs its session, and its model, effort and fast
 mode over the office's.

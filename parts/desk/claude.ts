@@ -84,7 +84,10 @@ function start(o: StartOptions): HarnessSession {
       ...(o.resume ? { continue: true } : {}),
       // fast mode (the chart's fast): quicker answers, which use the plan's limits faster
       ...(process.env.WSTACK_FAST === '1' ? { extraArgs: { 'fast-mode': 'on' } } : {}),
-      mcpServers: { [server]: { type: 'sdk', name: server, instance: tools } },
+      mcpServers: {
+        ...Object.fromEntries(Object.entries(o.mcpServers ?? {}).map(([name, s]) => [name, 'url' in s ? { ...s, type: s.type ?? 'http' } : { ...s, type: 'stdio' as const }])),
+        [server]: { type: 'sdk', name: server, instance: tools },
+      },
       hooks: {
         // compaction stays on as the safety net; after one, the handoff is asked for (or checked)
         ...(o.handoffs ? { PostCompact: [{ hooks: [async () => (o.onCompacted(), {})] }] } : {}),

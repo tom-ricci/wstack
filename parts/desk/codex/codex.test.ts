@@ -359,6 +359,35 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     expect(userTexts(o.fake.requests.at(-1)!)).toEqual(expect.arrayContaining(['remember the word banana', 'what was the word?']))
   }, 40_000)
 
+  test("the chart's MCP servers are in the session, beside the office's tools", async () => {
+    const o = office([{ tool: 'echo', args: { text: 'from the chart' } }, { text: 'done' }])
+    // a small MCP server, as a program of its own
+    const server = join(here, `echo-${process.pid}.test-server.ts`)
+    writeFileSync(
+      server,
+      `import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
+const s = new McpServer({ name: 'echo', version: '1.0.0' }, { capabilities: { tools: {} } })
+s.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [{ name: 'echo', description: 'Says it back', inputSchema: { type: 'object', properties: { text: { type: 'string' } } } }] }))
+s.server.setRequestHandler(CallToolRequestSchema, async r => ({ content: [{ type: 'text', text: \`\${process.env.GREETING} \${r.params.arguments?.text}\` }] }))
+await s.connect(new StdioServerTransport())
+`,
+    )
+    cleanups.push(() => rmSync(server))
+    const asked: string[] = []
+    const r = run(o, {
+      mcpServers: { 'echo-server': { command: process.execPath, args: [server], env: { GREETING: 'heard' } } },
+      canUseTool: async tool => (asked.push(tool), { behavior: 'deny', message: 'no' }),
+    })
+    r.host.send('say it')
+    await r.turnEnd()
+    expect(JSON.stringify(o.fake.requests[0]!.tools)).toContain('reply')
+    // its tool ran, and with permissions bypass nobody was asked
+    expect(JSON.stringify(o.fake.requests[1]!.input)).toContain('heard from the chart')
+    expect(asked).toEqual([])
+  }, 30_000)
+
   test('interrupting stops the turn', async () => {
     const o = office([{ text: 'slow', delayMs: 5000 }])
     const r = run(o)

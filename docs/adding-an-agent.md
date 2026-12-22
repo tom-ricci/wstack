@@ -172,8 +172,12 @@ All of these are optional:
 - **`idleNudge`**: how many idle minutes pass before it's asked whether it owes anything.
 - **`storage`**: its home's size (10Gi), or `home: { hostPath }` for a folder on the node.
 
-Skills: the image's skills come with it. Anything the office shares (scripts, skills, specs) goes
-in `/shared`, which every agent reads and writes.
+- **`skills`** and **`mcpServers`**: more skills and MCP servers, over the office's by name. A skill is
+  a folder of a git repository at a commit. An MCP server's key goes in `secrets`, and the server
+  names it: `headers: { Authorization: "Bearer ${secret:figma-token}" }`.
+
+The image's own skills come with it, and it may install more itself. Anything else the office
+shares (scripts, specs) goes in `/shared`, which every agent reads and writes.
 
 ## 7. Deploy and introduce it
 

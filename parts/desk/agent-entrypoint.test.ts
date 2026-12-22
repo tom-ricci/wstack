@@ -131,6 +131,26 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     expect(readFileSync(join(home, '.claude', 'skills', 'find-skills', 'SKILL.md'), 'utf8')).toBe('find skills, newer\n')
   })
 
+  test("the chart's skills go where the harness looks, and are taken out once it has none", () => {
+    const { root, home, start } = office()
+    const repo = join(root, 'repo')
+    mkdirSync(repo)
+    writeFileSync(join(repo, 'SKILL.md'), 'grill\n')
+    const git = (...args: string[]) => Bun.spawnSync(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: repo }).stdout.toString().trim()
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-q', '-m', 'x')
+    const file = join(root, 'extras.json')
+    writeFileSync(file, JSON.stringify({ skills: { grill: { repo: `file://${repo}`, commit: git('rev-parse', 'HEAD') } } }))
+    expect(start({ WSTACK_EXTRAS: file })).toContain('skills: grill, from the chart')
+    expect(readFileSync(join(home, '.claude', 'skills', 'grill', 'SKILL.md'), 'utf8')).toBe('grill\n')
+    start()
+    expect(existsSync(join(home, '.claude', 'skills', 'grill'))).toBe(false)
+    expect(existsSync(join(home, '.claude', 'skills', 'find-skills'))).toBe(true)
+    start({ WSTACK_EXTRAS: file, WSTACK_HARNESS: 'codex' })
+    expect(existsSync(join(home, '.agents', 'skills', 'grill', 'SKILL.md'))).toBe(true)
+  })
+
   test("the agent's own login when its home has one, the office token otherwise", () => {
     const { home, start, ran } = office()
     expect(start()).toContain('wstack login ada')
