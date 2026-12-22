@@ -1,6 +1,7 @@
 /**
  * The blind runner. The end-to-end test runs it with the real `codex app-server` and a fake model
- * (parts/desk/codex/fake-responses.ts) behind a real gateway: skipped unless CODEX_BIN names a Codex
+ * (parts/desk/codex/fake-responses.ts) behind a real gateway, and with the real Claude Code and another
+ * (parts/desk/fake-messages.ts). Codex's are skipped unless CODEX_BIN names a Codex
  * binary and bwrap can hide the image's /etc/codex (a blind pod has none).
  */
 
@@ -14,6 +15,8 @@ import { blindGateway, type BlindRun } from './gateway.ts'
 import { codexConfig, intro, transcript } from './run.ts'
 
 const CODEX = process.env.CODEX_BIN
+/** The machine's Claude Code, or (on CI) the one that comes with the Agent SDK. */
+const CLAUDE = Bun.which('claude') ?? join(import.meta.dir, '../../node_modules/@anthropic-ai', `claude-agent-sdk-${process.platform}-${process.arch}`, 'claude')
 const BWRAP = Bun.which('bwrap') !== null && Bun.spawnSync(['bwrap', '--dev-bind', '/', '/', '--tmpfs', '/etc', 'true']).exitCode === 0
 
 const cleanups: (() => void)[] = []
@@ -111,6 +114,7 @@ async function blindRun<R>(harness: 'claude' | 'codex', model: (home: string) =>
         PATH: `${bin}:${process.env.PATH}`,
         HOME: home,
         ...(CODEX ? { CODEX_BIN: CODEX } : {}),
+        CLAUDE_BIN: CLAUDE,
         WSTACK_BLIND_GATEWAY: `http://127.0.0.1:${gateway.port}`,
         WSTACK_BLIND_TOKEN: 'run-token',
       },
@@ -174,7 +178,7 @@ describe.skipIf(!CODEX || !BWRAP)('a blind Codex run, end to end', () => {
   }, 60_000)
 })
 
-describe.skipIf(existsSync('/etc/claude-code') && !BWRAP)('a blind Claude run, end to end', () => {
+describe.skipIf(!existsSync(CLAUDE) || (existsSync('/etc/claude-code') && !BWRAP))('a blind Claude run, end to end', () => {
   test('a run whose context gets long writes a handoff, and a fresh session finishes it', async () => {
     const { reports, requests, log } = await blindRun('claude', home => fakeMessages([
       // past the second mark (90% of the 1M window it is taken to have) in the middle of a turn, which is then stopped
