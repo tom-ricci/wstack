@@ -81,6 +81,20 @@ For admins, through kubectl like the rest: `wstack lines [<line>]` reads the lin
 admin socket, `GET /lines`), and `wstack door keys add <name> | list | revoke <name>` makes and
 revokes the door's keys in its pod (`kubectl exec deploy/front-door -- bun .../frontdoor.ts keys`).
 
+## On a person's own computer
+
+`wstack daemon` lets the office's agents run commands on the computer it runs on, and hold Claude Code
+conversations there, in the projects its owner names and by the owner's rules; `wstack on` is the agents' side of it, which works only on an
+agent's desk (it asks the desk's socket). See [the daemon](../daemon/README.md).
+
+```sh
+wstack daemon authenticate <key> --url http://<door>   # the computer's key: wstack door keys add <computer> --computer
+wstack daemon                                          # runs it
+wstack daemon status | pause | resume | log
+wstack on maple run -C site --reason "why" -- git status   # as an agent
+wstack on maple chat -C site "why does the build fail?"    # a Claude Code conversation there
+```
+
 ## Files
 
 | File | What |
@@ -88,4 +102,5 @@ revokes the door's keys in its pod (`kubectl exec deploy/front-door -- bun .../f
 | `wstack.ts` | The command: which verb goes where, and the help |
 | `admin.ts` | The admin verbs, through kubectl |
 | `door.ts` | The front door's verbs (what was the `sb` command) |
+| `daemon.ts`, `on.ts` | The verbs of [the daemon](../daemon/README.md): its owner's, and the agents' |
 | `bin.ts` | Runs it (the bundle's entry point) |

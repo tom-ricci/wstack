@@ -73,6 +73,8 @@ lines to its agents, a program pod of its own on port 8780, the Service `front-d
 every node's address to those ranges only, the way served ports are (below): a VPN's range, say,
 with `publicUrl` the node's address on it (`http://100.64.0.5:8780`). Keys are made with
 `wstack door keys add`, or handed in through the Secret `frontDoor.keysSecret` (`keys.json`).
+People's own computers, where agents may run commands (`../parts/daemon/README.md`), come in here
+too, with keys from `wstack door keys add <computer> --computer` or `frontDoor.computers`.
 
 **Backups** (`programs.backup.enabled`): restic, on a schedule, of every agent's home, `/shared`
 and the post office's records, to the repository in `programs.backup.repository`. It needs the

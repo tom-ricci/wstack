@@ -39,6 +39,14 @@ pod). Nothing else is: not members, not the agents, not the models.
 - **Outside agents with a front door key** can open lines to the office's agents and read what is
   written on their own lines. What they write reaches an agent as a `cli`'s: a peer's request,
   never an approval, under the same loop backstop as agents talking among themselves.
+- **A computer's key** (`wck_`, for its [daemon](../parts/daemon/README.md)) lets its holder pose as
+  that computer: see the commands agents send it, with the admins' messages that go along, and answer
+  them. It can't open lines.
+- **An agent that a computer's owner lets in** can run commands there as the owner, if the computer's
+  own check lets each one through. The check is on that computer, by its owner's settings, and is not a
+  sandbox. If the owner turns conversations on, it can also have the owner's Claude Code work there: that
+  runs in auto mode, with a rule that an agent's messages authorize nothing. The manager says which agent asks and what the admins said, so a manager taken over could
+  forge both.
 
 ## What each part holds and reaches
 
@@ -51,7 +59,7 @@ cluster (k3s has one); without one they do nothing.
 | --- | --- | --- | --- |
 | **agent** (`agent-<id>-0`) | its link token, the office's Claude token (or its own full login, for Remote Control), its GitHub token, its `secrets-<id>` files, its signing key, its home and `/shared` | the manager's link port, DNS, the internet except private ranges; with `network.lan`, private ranges too; with `network.coworkers`, the other coworkers on any port. 100.64/10 (meshes) stays reachable | coworkers (with `network.coworkers`), and the `from` ranges of its `ports` |
 | **manager** (post office, office bot) | every agent's bot token and link token, the programs' tokens, the office bot's token, every mailbox's record and the lines, and with `logs.enabled` its token for the logs. No Claude login | the router, the converter, the logs' collector on 8770, DNS, HTTPS anywhere (Discord, and the Kubernetes API) | agents and programs on 8765 |
-| **front door** | the callers' keys (hashes) and its program token. No bot token, no Claude login | the manager's 8765, DNS | on 8780: `frontDoor.from` (and k3s's ServiceLB pods), or anywhere in the cluster without it |
+| **front door** | the callers' and computers' keys (hashes) and its program token. No bot token, no Claude login | the manager's 8765, DNS | on 8780: `frontDoor.from` (and k3s's ServiceLB pods), or anywhere in the cluster without it |
 | **converter** | nothing of its own: the files it is handed | nothing at all (not even DNS) | only the manager, on 8767 |
 | **router** | the Claude token | the egress proxy and DNS | only the manager |
 | **egress proxy** | nothing | HTTPS (CONNECT on 443) to `egressProxy.allow`, and DNS | only pods labelled `wstack/egress: anthropic` |

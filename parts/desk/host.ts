@@ -114,7 +114,7 @@ async function remoteControl(): Promise<void> {
   if (on === false) setTimeout(() => void remoteControl(), 60_000)
 }
 
-// programs on this machine reach the session here (see say.ts)
+// programs on this machine reach the session here (see say.ts), and `wstack on` the people's computers
 const socketPath = join(config.stateDir, 'host.sock')
 rmSync(socketPath, { force: true })
 Bun.serve({
@@ -126,6 +126,13 @@ Bun.serve({
       const body = (await request.json().catch(() => ({}))) as { text?: string; from?: string }
       if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
       return Response.json({ uuid: say(body.from ?? 'local', body.text) })
+    }
+    if (request.method === 'POST' && url.pathname === '/computers') {
+      try {
+        return Response.json(await side.computers((await request.json()) as Parameters<Side['computers']>[0]))
+      } catch (e) {
+        return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 })
+      }
     }
     if (url.pathname === '/status') return Response.json(host.status())
     return new Response('not found', { status: 404 })

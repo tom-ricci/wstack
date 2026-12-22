@@ -203,6 +203,9 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(JSON.parse(find(without, 'ConfigMap', 'front-door').data!['keys.json']!)).toEqual([])
     expect(JSON.parse(find(one, 'ConfigMap', 'front-door').data!['keys.json']!)).toEqual([{ name: 'laptop claude', hash }])
     expect(find(one, 'Deployment', 'front-door').spec).toEqual(find(without, 'Deployment', 'front-door').spec)
+    // a computer's says it is one
+    const computer = render({ ...team, frontDoor: { enabled: true, computers: { maple: hash } } })
+    expect(JSON.parse(find(computer, 'ConfigMap', 'front-door').data!['keys.json']!)).toEqual([{ name: 'maple', hash, kind: 'computer' }])
     // the key itself has no place there
     expect(() => door({ laptop: `sbk_${'a'.repeat(40)}` })).toThrow()
   })

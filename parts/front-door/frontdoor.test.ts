@@ -137,6 +137,29 @@ describe('the front door', () => {
     expect((await a('POST', `/v1/lines/${line.id}`, { text: 'a minute later' })).status).toBe(201)
   })
 
+  test("a computer's key is of another kind: it opens the computer's calls, and no line", async () => {
+    const { keys, as } = door()
+    const [person, computer] = [as(keys.add('maple')), as(keys.add('maple', 'computer'))]
+    expect((await computer('GET', '/v1/computer/me')).body).toEqual({ name: 'maple' })
+    for (const path of ['/v1/me', '/v1/lines', '/v1/agents']) expect((await computer('GET', path)).status).toBe(401)
+    for (const path of ['/v1/computer/me', '/v1/computer/work']) expect((await person('GET', path)).status).toBe(401)
+    expect(() => keys.add('maple', 'computer')).toThrow(/has a key already/)
+    expect(keys.list().map(k => [k.name, k.kind])).toEqual([['maple', 'caller'], ['maple', 'computer']])
+    // each is revoked by itself
+    expect(keys.revoke('maple', 'computer')).toBe('revoked')
+    expect((await computer('GET', '/v1/computer/me')).status).toBe(401)
+    expect((await person('GET', '/v1/me')).status).toBe(200)
+    // from the host: by its key, or by its hash with the kind said
+    const dir = mkdtempSync(join(tmpdir(), 'keys-'))
+    const [a, b] = [newKey('computer'), newKey('computer')]
+    writeFileSync(join(dir, 'keys.json'), JSON.stringify([{ name: 'a', key: a }, { name: 'b', hash: hashKey(b), kind: 'computer' }]))
+    keys.setFileKeys(readKeysFile(join(dir, 'keys.json')))
+    expect([keys.whoIs(a, 'computer'), keys.whoIs(b, 'computer'), keys.whoIs(a), keys.whoIs(b)]).toEqual(['a', 'b', null, null])
+    // a hash whose kind isn't said is a caller's, and a computer's key is then nobody's
+    keys.setFileKeys([{ name: 'b', hash: hashKey(b) }])
+    expect([keys.whoIs(b, 'computer'), keys.whoIs(b)]).toEqual([null, null])
+  })
+
   test('the install script and the client are handed out without a key', async () => {
     const { app } = door()
     const script = await (await app.fetch(new Request('http://door.test/install.sh'))).text()

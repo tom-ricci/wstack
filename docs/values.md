@@ -298,6 +298,7 @@ Type: object.
 | `frontDoor.publicUrl` | string | `"https://door.example.com"` | where callers reach it, for the install script |
 | `frontDoor.from` | list of string | `[]` | served on every node's address to these addresses only (CIDRs: a VPN's range, say), instead of only inside the cluster for a tunnel or an ingress |
 | `frontDoor.keys` | map of string | `{}` | callers' keys by name, each as its SHA-256, so the key itself is never here. A change takes effect within a minute or two, with no restart. Make one: `key="sbk_$(head -c 20 /dev/urandom \| od -An -tx1 \| tr -d ' \n')"; echo "$key"; printf %s "$key" \| sha256sum` |
+| `frontDoor.computers` | map of string | `{}` | keys of people's own computers, where agents may run commands (parts/daemon), by the computer's name and as the SHA-256 too. The same line makes one, with wck_ in place of sbk_ |
 | `frontDoor.keysSecret` | string | `""` | or a Secret with keys.json, keys the host hands in (from sops, say): [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key} |
 
 ## webRead

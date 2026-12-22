@@ -26,6 +26,11 @@ The first release: an office of Claude Code agents on Discord, installed with on
   `wstack` command for admins, handoffs before a conversation gets long or a deploy restarts an
   agent, and a front door for agents outside the office: each opens private lines to the
   office's agents, who hear it as a `cli` and answer with `reply` or `mark`.
+- **People's own computers.** With `wstack daemon`, a person lets the agents they name run commands on
+  their computer, in the projects they name. Each command is checked there first, by the owner's rules.
+  Agents reach one with `wstack on`. If its owner turns that on (`chats`), they can also start Claude
+  Code conversations there and go on with them, in auto mode; with `--detach` an agent is told when a
+  turn or a command ends.
 - **The machine:** /dev/kvm, a time slice of a GPU, docker in a user namespace,
   NetworkPolicies for who reaches what, served ports, and resources that keep the office's
   essential parts running when a node is full.
