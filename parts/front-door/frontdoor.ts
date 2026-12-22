@@ -14,7 +14,7 @@
  */
 
 import { readFileSync } from 'node:fs'
-import { Keys, readKeysFile } from './keys.ts'
+import { followKeysFiles, Keys } from './keys.ts'
 import { LINE_ID, MAX_TEXT, MAX_WAIT_SECONDS } from './protocol.ts'
 
 export type Config = {
@@ -24,8 +24,8 @@ export type Config = {
   db: string
   /** Where callers reach this door, for the install script. */
   publicUrl: string
-  /** Keys the host hands in (a Secret): [{ name, key }] or [{ name, hash }]. */
-  keysFile?: string
+  /** Keys the host hands in (the chart's values, a Secret): files of [{ name, key }] or [{ name, hash }]. */
+  keysFile?: string | string[]
   /** The built wstack CLI (dist/wstack.mjs), handed out at /wstack.mjs. */
   client?: string
 }
@@ -187,7 +187,8 @@ function readConfig(): Config {
 
 if (import.meta.main) {
   const config = readConfig()
-  const keys = new Keys(config.db, config.keysFile ? readKeysFile(config.keysFile) : [])
+  const keys = new Keys(config.db)
+  const lookAgain = followKeysFiles([config.keysFile ?? []].flat(), keys, line => console.error(`wstack front door: ${line}`))
   const [verb, sub, name] = process.argv.slice(2)
   if (verb === 'keys') {
     try {
@@ -195,7 +196,7 @@ if (import.meta.main) {
       else if (sub === 'list') console.log(JSON.stringify(keys.list()))
       else if (sub === 'revoke' && name) {
         const result = keys.revoke(name)
-        if (result === 'file') throw new Error(`${name}'s key comes from the keys file: take it out there`)
+        if (result === 'file') throw new Error(`${name}'s key comes from the chart's values or the keys file: take it out there`)
         if (result === 'unknown') throw new Error(`no key called ${name}`)
         console.log(`revoked ${name}`)
       } else throw new Error('keys add <name> | keys list | keys revoke <name>')
@@ -209,6 +210,7 @@ if (import.meta.main) {
   const tokenFile = process.env.WSTACK_PROGRAM_TOKEN_FILE
   const token = tokenFile ? readFileSync(tokenFile, 'utf8').trim() : (process.env.WSTACK_PROGRAM_TOKEN ?? '')
   if (!url || !token) throw new Error('WSTACK_POST_OFFICE and a program token (WSTACK_PROGRAM_TOKEN_FILE or WSTACK_PROGRAM_TOKEN) are needed')
+  setInterval(lookAgain, 5000)
   const app = createApp(config, { keys, postOffice: { url, token } })
   const server = Bun.serve({ hostname: config.host ?? '0.0.0.0', port: config.port ?? 8780, idleTimeout: MAX_WAIT_SECONDS + 20, fetch: app.fetch })
   console.error(`wstack front door: listening on ${server.hostname}:${server.port}, for the post office at ${url}`)

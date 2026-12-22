@@ -199,7 +199,11 @@ frontDoor:
   # served on every node's address to these addresses only (CIDRs: a VPN's range, say), instead
   # of only inside the cluster for a tunnel or an ingress
   from: []
-  # a Secret with keys.json, keys the host hands in (from sops, say):
+  # callers' keys by name, each as its SHA-256, so the key itself is never here. A change takes effect
+  # within a minute or two, with no restart. Make one:
+  #   key="sbk_$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')"; echo "$key"; printf %s "$key" | sha256sum
+  keys: {}
+  # or a Secret with keys.json, keys the host hands in (from sops, say):
   # [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key}
   keysSecret: ""
 # web_read (parts/post-office/web.ts): an agent reads a public page its own fetch couldn't get
