@@ -284,6 +284,9 @@ bun test                                             # the core, against an in-m
 The scenarios in `test/scenarios` script the people and the other agents on a timeline, and
 check the transcript of the room against a golden file.
 
+[`test/live`](test/live/README.md) has real agents and the real router answer people in a room like
+that, and scores who replied. It uses your plan, so it only runs when you ask for it.
+
 ## Layout
 
 | File | What |

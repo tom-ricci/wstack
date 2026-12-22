@@ -39,6 +39,10 @@ nix build .#agent-image --no-link           # an image (agent, desktop, manager,
   Discord and compare what people and agents would see with a golden file. A change meant to
   change that shows up as a diff: `UPDATE_GOLDEN=1 bun test parts/post-office/test/scenarios.test.ts`
   rewrites them, and reading the diff is the review ([how](parts/post-office/test/scenarios/README.md)).
+- **The live suite** (`parts/post-office/test/live/`) asks real agents and the real router the same
+  kinds of things and scores who answers. CI doesn't run it, since it uses your plan; run it after a
+  change to the router's instructions, what agents are told, or the timing
+  ([how](parts/post-office/test/live/README.md)).
 - **The values reference** ([docs/values.md](docs/values.md)) is made from
   `chart/values.schema.json` and the comments in `chart/values.yaml`. After changing either, run
   `bun scripts/values-doc.ts`; a test fails while it is stale.
