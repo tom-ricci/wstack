@@ -44,7 +44,7 @@ afterEach(() => {
 })
 
 /** A Codex home with the fake model, the office's tools and the Stop hook, as the image sets them. */
-function office(script: Step[], options: { system?: boolean; real?: string; login?: boolean } = {}) {
+function office(script: Parameters<typeof fakeResponses>[0], options: { system?: boolean; real?: string; login?: boolean } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'wstack-codex-'))
   const home = join(root, 'codex-home')
   const state = join(root, 'state')
@@ -241,7 +241,11 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
 
   // agents.max_concurrent_threads_per_session and agents.max_depth, set in the thread's config
   test('the subagent limits reach Codex', async () => {
-    const o = office([{ tool: 'spawn_agent', args: { message: 'say a' } }, { tool: 'spawn_agent', args: { message: 'say b' } }, { text: 'a' }, { text: 'b' }, { text: 'c' }, { text: 'd' }])
+    // by who asks, not by who asks first: the subagent (not offered spawn_agent) is still at work when
+    // the second is asked for
+    const mine: Step[] = [{ tool: 'spawn_agent', args: { message: 'say a' } }, { tool: 'spawn_agent', args: { message: 'say b' } }]
+    const answer = (q: object): Step => (JSON.stringify(q).includes('"name":"spawn_agent"') ? (mine.shift() ?? { text: 'done' }) : { text: 'a', delayMs: 3000 })
+    const o = office(Array.from({ length: 8 }, () => answer))
     const r = run(o, { codex: { subagents: 1, subagentDepth: 1 } })
     r.host.send('hello')
     // every request carries the whole conversation: each output once
