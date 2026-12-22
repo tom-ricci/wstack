@@ -408,6 +408,13 @@ export type BotOptions = Omit<BotDeps, 'layout'> & {
   log?: (line: string) => void
 }
 
+/** A program's post: one message, since each would be routed on its own. One too long has its whole text in a file. */
+export function programMessage(text: string): { content: string; files?: { attachment: Buffer; name: string }[] } {
+  if (text.length <= 2000) return { content: text }
+  const note = '\n\n(cut short here: the whole message is in the attached file, message.md)'
+  return { content: text.slice(0, 2000 - note.length) + note, files: [{ attachment: Buffer.from(text), name: 'message.md' }] }
+}
+
 /**
  * Where /wstack is registered: the servers named, and the server of each channel the bot posts in
  * (the ops channel, the announcements), so an office that listens by channel, naming no servers,
@@ -559,6 +566,19 @@ export class ManagerBot implements OfficeChat {
 
   async typing(user: string): Promise<void> {
     await (await this.channelFor({ user })).sendTyping()
+  }
+
+  async say(where: string, text: string, key: string): Promise<string> {
+    const channel = await this.channelFor({ channel: where })
+    const m = await channel.send({
+      ...programMessage(text),
+      allowedMentions: { parse: [] },
+      flags: MessageFlags.SuppressEmbeds,
+      // the same post again within a few minutes (the manager stopped before it noted this one) gives this one back
+      nonce: new Bun.CryptoHasher('sha256').update(key).digest('hex').slice(0, 25),
+      enforceNonce: true,
+    })
+    return m.id
   }
 
   // the agents' own bots (bot-setup.ts)

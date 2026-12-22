@@ -65,11 +65,17 @@ export async function notifyAdmins(d: Deps, message: string): Promise<void> {
   for (const admin of d.cfg.ownerDiscordIds) await d.office.dm(admin, message);
 }
 
+/** To the agent airlock works for, or to its channel, where the router picks one. The key posts it once. */
+async function deliver(d: Deps, key: string, text: string): Promise<void> {
+  if (d.cfg.to === "channel") await d.office.post(text, key);
+  else await d.office.say(d.cfg.to.agent, text);
+}
+
 /** Owners' own activity goes straight to the agent. */
 export async function deliverTrusted(d: Deps): Promise<number> {
   let n = 0;
   for (const env of d.store.inbox()) {
-    await d.office.say(d.cfg.agent, trustedMessage(env));
+    await deliver(d, env.id, trustedMessage(env));
     d.store.markInboxSent(env.id);
     n++;
   }
@@ -108,9 +114,9 @@ export async function deliverApproved(d: Deps): Promise<number> {
   for (const a of d.store.approvedQueue()) {
     const proposal = d.store.proposal(a.proposal_id);
     if (!proposal) continue;
-    await d.office.say(d.cfg.agent, approvedMessage(a, JSON.parse(proposal.payload) as Payload));
+    await deliver(d, a.id, approvedMessage(a, JSON.parse(proposal.payload) as Payload));
     d.store.markSent(a.id);
-    d.log(`approval ${a.id} sent to ${d.cfg.agent}`);
+    d.log(`approval ${a.id} sent to ${d.cfg.agentName}`);
     n++;
   }
   return n;
@@ -173,7 +179,7 @@ export async function run(d: Deps): Promise<never> {
     throw new Error(`the GitHub token is ${me.login}'s, not ${d.cfg.botLogin}'s`);
   }
   d.cfg.botUserId = me.id;
-  d.log(`reading ${me.login}'s notifications for ${d.cfg.agent}; repos ${d.cfg.repoAllowlist.join(", ")}`);
+  d.log(`reading ${me.login}'s notifications for ${d.cfg.agentName}; repos ${d.cfg.repoAllowlist.join(", ")}`);
   // GitHub asks for at least 60 s between notification polls (X-Poll-Interval)
   const pollMs = () => Math.max(Number(d.store.get("github.poll_interval") ?? 60), 60) * 1000;
   void every("github", pollMs, () => githubRound(d), d.log);

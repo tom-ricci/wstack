@@ -7,6 +7,7 @@
  */
 
 import type { Config } from '@wstack/common/config.ts'
+import type { Classifier } from './classify.ts'
 import type { CoreOptions } from './core.ts'
 import { attr, contextLine, deliveryText, excerpt, place, roleWord } from '@wstack/common/format.ts'
 import type { Outbox } from './outbox.ts'
@@ -28,6 +29,7 @@ export class Handover {
   private emit: (notification: Notification) => void
   private watch: SessionWatch
   private outbox: Outbox
+  private who: Classifier
   private channelOf: (id: string) => Promise<ChannelInfo | null>
   private now: () => number
   private log: (line: string) => void
@@ -46,6 +48,7 @@ export class Handover {
     emit: (notification: Notification) => void
     watch: SessionWatch
     outbox: Outbox
+    who: Classifier
     channelOf: (id: string) => Promise<ChannelInfo | null>
     now: () => number
     log: (line: string) => void
@@ -59,6 +62,7 @@ export class Handover {
     this.emit = parts.emit
     this.watch = parts.watch
     this.outbox = parts.outbox
+    this.who = parts.who
     this.channelOf = parts.channelOf
     this.now = parts.now
     this.log = parts.log
@@ -109,6 +113,8 @@ export class Handover {
       where: attr(place(channel), 120),
       ts: new Date(row.createdAt).toISOString(),
     }
+    const program = this.who.programOf(row.authorId, row.channelId)
+    if (program) meta.program = program
     if (channel?.serverName) meta.server = attr(channel.serverName, 60)
     if (channel?.tags && channel.kind === 'forum_post' && channel.tags.length > 0) meta.tags = attr(channel.tags.join(', '), 120)
     if (row.replyToId) {

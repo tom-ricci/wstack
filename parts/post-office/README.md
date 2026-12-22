@@ -165,6 +165,7 @@ Every call takes `Authorization: Bearer <program token>`; bodies are JSON.
 | `DELETE /ask/:id` `{ note? }` | Withdraws a card that is no longer needed: it says so, and its buttons go |
 | `GET /events?after=<cursor>&timeout=50` | This program's events after the cursor: `{ events, cursor }`. Without `after`, only what comes from now on |
 | `POST /dm` `{ user?, text, replyTo? }` | Messages an admin (the first one, if not said); long text is split |
+| `POST /post` `{ text, key }` | Posts in the program's own channel, for the router to give to an agent (below): `{ message }`. The same key posts once. 403 for a program without a channel |
 | `POST /dm/typing` `{ user? }` | Shows the bot typing in that DM, for a few seconds |
 | `GET /dm/file?seq=<event>&n=<i>` | A DM's attachment, passed through (a program reaches nothing but the manager) |
 
@@ -207,6 +208,13 @@ config says `dms: true` (each gets every DM, in its own events); anyone else's D
 program answers with `POST /dm`, replying to `dm.message`. When no such program is set up, or none
 has waited on its events in the last minute and a half, the bot tells the admin so (a program that
 comes back still gets the message).
+
+**Posts.** A program whose entry says `channel` posts there with `POST /post`, through the office
+bot, and the message then goes the way a person's does: the router picks who is woken, any of them
+can pass it on, and its outcome shows on it. The mailboxes count what the office bot posts in that
+channel as a member's message and hand it over with `program="<name>"`; the bot's messages anywhere
+else stay a stranger's. So the channel has to be the program's alone. A text over 2000 characters is
+cut short in the message, with the whole of it in the attached `message.md`.
 
 A program reaches this API on the manager's port 8765, like `POST /say`:
 `WSTACK_POST_OFFICE` and `WSTACK_PROGRAM_TOKEN` in its environment, as the chart sets them. Tests

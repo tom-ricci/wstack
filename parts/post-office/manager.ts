@@ -21,7 +21,7 @@
 import { type BlindJobsConfig, kubernetesBlindJobs } from './blind-jobs.ts'
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync } from 'fs'
 import { join } from 'path'
-import { fromFile } from '@wstack/common/config.ts'
+import { fromFile, type ProgramPosts } from '@wstack/common/config.ts'
 import { curedByFreshStart, signedOut } from '@wstack/common/turn-errors.ts'
 import { DiscordTransport } from './discord.ts'
 import { ManagerBot, type Ops } from './bot.ts'
@@ -71,9 +71,10 @@ export type ManagerConfig = Omit<RouterConfig, 'agents'> & {
     /**
      * Programs that may send agents messages (POST /say) and ask people through the office bot
      * (people.ts), each with the file holding its token. `dms`: it also takes what admins DM the
-     * office bot.
+     * office bot. `channel`: it posts there through the office bot (POST /post), for the router to
+     * give to an agent.
      */
-    programs?: { name: string; tokenFile: string; dms?: boolean }[]
+    programs?: { name: string; tokenFile: string; dms?: boolean; channel?: string }[]
     /** The office's patch notes (the values' patchNotes): posted for people once, and handed to every agent once. */
     patchNotes?: PatchNote[]
     /**
@@ -499,6 +500,13 @@ export function fillBotIds(
   }
 }
 
+/** The programs that post in a channel of their own, as the mailboxes know them: by the office bot's id. */
+export function postsOf(config: Pick<ManagerConfig, 'postOffice'>, officeBotToken: string): ProgramPosts[] {
+  const author = botIdOfToken(officeBotToken)
+  if (!author) return []
+  return (config.postOffice?.programs ?? []).flatMap(p => (p.channel ? [{ author, program: p.name, channel: p.channel }] : []))
+}
+
 if (import.meta.main) {
   const path = process.env.WSTACK_MANAGER_CONFIG
   if (!path) {
@@ -525,6 +533,8 @@ if (import.meta.main) {
   })
   // an agent's bot id, when the chart was not given it, is in its token
   fillBotIds(config, mailboxes)
+  const programPosts = postsOf(config, config.bot ? readFileSync(config.bot.tokenFile, 'utf8') : '')
+  for (const m of mailboxes) m.config.programPosts = programPosts
   const manager = createManager(
     config,
     runner,
@@ -666,6 +676,7 @@ if (import.meta.main) {
         admins: config.bot?.admins ?? [],
         opsChannel: config.bot?.opsChannel || undefined,
         dmPrograms: (config.postOffice!.programs ?? []).filter(p => p.dms).map(p => p.name),
+        channels: Object.fromEntries((config.postOffice!.programs ?? []).flatMap(p => (p.channel ? [[p.name, p.channel]] : []))),
         program: request => office!.program(request),
         noBot: !config.bot,
         log: officeLog,

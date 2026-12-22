@@ -97,6 +97,12 @@ export type Config = {
    * asks for one it does not have cannot log in. Off unless set.
    */
   intents: { members: boolean; presence: boolean }
+  /**
+   * Programs that post in a channel through the office bot (POST /post, people.ts): the bot's user
+   * id, the program and its channel. What the bot posts there is that program's message, and can
+   * wake an agent; anywhere else the bot is nobody. The manager fills this in, not the file.
+   */
+  programPosts?: ProgramPosts[]
   /** The address of a shared router (see router.ts), if one decides who is woken. Without it, agents take turns. */
   router?: string
   /**
@@ -115,6 +121,9 @@ export type Config = {
   /** The token the agent's link signs in with (from WSTACK_LINK_TOKEN or linkTokenFile). */
   linkToken?: string
 }
+
+/** A program that posts in `channel` as the office bot (`author`). */
+export type ProgramPosts = { author: string; program: string; channel: string }
 
 /** A role in a server: role and server ids. */
 export type MemberRole = { server: string; role: string }

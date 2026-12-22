@@ -130,6 +130,25 @@ describe.skipIf(!helm)('airlock in the chart', () => {
     expect(find(docs, 'NetworkPolicy', 'programs').spec.ingress).toEqual([])
   })
 
+  test('with a channel: posted there for the router, by a manager that knows the channel is airlock\'s; every agent is told', () => {
+    const { agent: _, ...rest } = office.programs.airlock
+    const values = { ...office, programs: { airlock: { ...rest, channel: '800' } } }
+    const docs = render(values)
+    const config = JSON.parse(find(docs, 'ConfigMap', 'airlock').data!['airlock.json']!)
+    expect(config).toMatchObject({ channel: '800', agentName: 'the agents' })
+    expect(config.agent).toBeUndefined()
+    const manager = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
+    expect(manager.postOffice.programs).toContainEqual({ name: 'airlock', tokenFile: '/secrets/programs/airlock', dms: true, channel: '800' })
+    for (const id of ['ada', 'bo']) expect(find(docs, 'ConfigMap', `agent-${id}`).data!['policy.md']).toContain('posts it through the office\'s own bot in <#800>')
+    // with one agent, only that one hears of airlock
+    const one = render(office)
+    expect(find(one, 'ConfigMap', 'agent-ada').data!['policy.md']).toContain('The one exception is airlock (from="airlock")')
+    expect(find(one, 'ConfigMap', 'agent-bo').data!['policy.md']).not.toContain('airlock')
+    expect(() => render({ ...office, programs: { airlock: { ...rest, agent: 'ada', channel: '800' } } })).toThrow(/both set/)
+    expect(() => render({ ...office, programs: { airlock: rest } })).toThrow(/set channel/)
+    expect(() => render({ ...office, programs: { airlock: { ...rest, channel: '700' } } })).toThrow(/bot.opsChannel too/)
+  })
+
   test('refused without what it needs: an agent that exists, the office bot, admins, a login', () => {
     const al = office.programs.airlock
     expect(() => render({ ...office, programs: { airlock: { ...al, agent: 'cy' } } })).toThrow(/there is no agent "cy"/)

@@ -279,13 +279,13 @@ export class Actions {
     await this.who.checkAuthors(messages)
     const byId = new Map(messages.map(m => [m.id, m]))
     const lines = messages.map(m => {
-      const kind = this.who.kindOf(m.authorId, m.webhook)
+      const kind = this.who.kindOf(m.authorId, m.webhook, m.channelId)
       const who = kind === 'self' ? 'you' : `${m.authorName} (${roleWord(kind)})`
       if (kind === 'stranger') {
         return `[${new Date(m.createdAt).toISOString()}] (someone outside the team; text withheld)  (id: ${m.id})`
       }
       let reply = ''
-      const targetIsStranger = m.replyToAuthorId ? this.who.kindOf(m.replyToAuthorId, byId.get(m.replyToId ?? '')?.webhook) === 'stranger' : false
+      const targetIsStranger = m.replyToAuthorId ? this.who.kindOf(m.replyToAuthorId, byId.get(m.replyToId ?? '')?.webhook, m.channelId) === 'stranger' : false
       if (m.replyToId && targetIsStranger) reply = ' ↩ someone outside the team'
       else if (m.replyToId) {
         const target = byId.get(m.replyToId)

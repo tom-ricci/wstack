@@ -124,6 +124,7 @@ export class Core {
     const { config, store, transport, emit, now, log, watch, outbox } = this
     this.handover = new Handover({
       config, store, transport, emit, watch, outbox, channelOf, now, log,
+      who: this.who,
       previewer: options.previewer ?? null,
       report: options.report ?? null,
       passing: Boolean(options.passer),
@@ -305,7 +306,7 @@ export class Core {
   private record(msg: Msg, state: MessageState, dueAt: number | null, missed: boolean, channel?: ChannelInfo | null): Row | null {
     if (this.store.has(msg.id)) return null
     const info = channel === undefined ? this.store.channel(msg.channelId) : channel
-    const kind = this.who.kindOf(msg.authorId, msg.webhook)
+    const kind = this.who.kindOf(msg.authorId, msg.webhook, msg.channelId)
     this.store.insert(msg, kind, this.who.addressedOf(msg, info), state, dueAt, missed)
     this.store.sawMessage(msg.channelId, msg.id)
     return this.store.get(msg.id)
@@ -346,9 +347,10 @@ export class Core {
     if (this.store.has(msg.id)) return
     const channel = await this.channelOf(msg.channelId)
     if (!msg.webhook) await this.who.checkRoles(msg.authorId, msg.authorIsBot)
-    const kind = this.who.kindOf(msg.authorId, msg.webhook)
-    // a webhook is no one to name or count on the team: its id is not a user's
-    if (kind !== 'stranger' && kind !== 'self' && !msg.webhook) this.roster.set(msg.authorId, msg.authorName)
+    const kind = this.who.kindOf(msg.authorId, msg.webhook, msg.channelId)
+    // a webhook is no one to name or count on the team: its id is not a user's. nor is the office
+    // bot, when a program posts through it
+    if (kind !== 'stranger' && kind !== 'self' && !msg.webhook && !this.who.programOf(msg.authorId, msg.channelId)) this.roster.set(msg.authorId, msg.authorName)
     const addressed = this.who.addressedOf(msg, channel)
     const now = this.now()
     const missed = options.missed ?? false
