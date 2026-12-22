@@ -26,16 +26,23 @@ export const FILE_LIMITS = {
   imagePixels: 1568,
   /** Largest image the model is given. */
   imageBytes: 5 * 1024 * 1024,
-  /** How much of a voice memo is transcribed. */
-  audioSeconds: 600,
-  /** How long one file may take to convert, and a voice memo, which is transcribed in pieces. */
+  /**
+   * A voice memo is transcribed whole, however long it is, and an agent is shown all of it: this
+   * is over three hours of talk, there so no file can fill an agent's context. The router is
+   * shown what fits in totalChars.
+   */
+  audioChars: 200_000,
+  /** How long one file may take to convert. */
   perFileMs: 20_000,
-  audioMs: 45_000,
-  /** How long all of a message's files may take; what is left then gets no preview. */
+  /** How long all of a message's files may take, but for its voice memos; what is left then gets no preview. */
   messageMs: 90_000,
   /** The message's own text, as the model is shown it. */
   messageChars: 4000,
 }
+
+/** How often the converter says it is still at work, and how long it may be silent before it is given up on. */
+export const ALIVE_MS = 5000
+export const SILENT_MS = 60_000
 
 /** A file on a message, as the router is told of it. `url` is where the harness fetches it, and is not sent on. */
 export type AttachmentInfo = { id?: string; name: string; type: string; size: number; url?: string }
@@ -50,7 +57,7 @@ export type ImageIn = { type: string; data: string }
 export type Preview = {
   /** The file's place among the message's attachments. */
   index: number
-  /** Text (MarkItDown) or a transcript (whisper), cut to previewChars; `chars` is how long it was. */
+  /** Text (MarkItDown), cut to previewChars, or a transcript (whisper), to audioChars; `chars` is how long it was. */
   text?: string
   chars?: number
   /** A voice memo's length, in seconds. */
@@ -59,7 +66,7 @@ export type Preview = {
   image?: ImageIn
   /** Why there is no preview. */
   error?: string
-  /** What the reader should know of the preview, such as a transcript cut short by the time. */
+  /** What the reader should know of the preview, such as a transcript that stops early. */
   note?: string
 }
 
@@ -186,11 +193,14 @@ export function attachmentBlock(attachments: AttachmentInfo[], previews: Preview
       return lines.push(`${head}: no preview: only ${FILE_LIMITS.images} images are shown`)
     }
     if (preview.text === undefined) return lines.push(`${head}${shown ? ': ' + shown : ''}`)
-    if (chars >= FILE_LIMITS.totalChars) return lines.push(`${head}${shown ? ': ' + shown + ';' : ':'} no preview: budget`)
-    const room = Math.min(FILE_LIMITS.previewChars, FILE_LIMITS.totalChars - chars)
+    // what someone said is their message: an agent has all of it, outside the budget
+    const whole = forAgent && kind === 'audio'
+    if (!whole && chars >= FILE_LIMITS.totalChars) return lines.push(`${head}${shown ? ': ' + shown + ';' : ':'} no preview: budget`)
+    const left = FILE_LIMITS.totalChars - chars
+    const room = whole ? FILE_LIMITS.audioChars : kind === 'audio' ? left : Math.min(FILE_LIMITS.previewChars, left)
     const total = preview.chars ?? preview.text.length
     let text = preview.text.slice(0, room)
-    chars += text.length
+    if (!whole) chars += text.length
     if (total > text.length) text += `\n…truncated, ${total} chars total`
     lines.push(`${head}${shown ? ': ' + shown : ''}`, kind === 'audio' ? '  transcript (automatic, may contain errors):' : '  text (converted automatically):', ...quoted(text))
     if (preview.note) lines.push(`  (${preview.note.slice(0, 200)})`)
