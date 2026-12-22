@@ -19,7 +19,7 @@ The first release: an office of Claude Code agents on Discord, installed with on
   arrives with its context, and people see what became of theirs.
 - **The router** decides which agents a message is for, as a locked model service whose only way
   out is Anthropic's API through an egress proxy. It also reads long exchanges among agents, tells
-  them to stop when they are in a loop, and holds their messages there if they go on.
+  them to stop when they are in a loop, and holds their messages there if they go on after being told five times.
 - **Programs**: an idle nudge, a schedule of fixed messages, backups with restic, and airlock,
   which turns GitHub notifications into work an admin approves on a card, posted in a channel for
   the router to give to whichever agent fits, or sent to one agent.

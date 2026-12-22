@@ -179,7 +179,7 @@ describe('delivery', () => {
   const notices = (agent: Agent) => agent.got.filter(n => n.meta.kind === 'loop')
   const heardFrom = (agent: Agent) => agent.got.filter(n => !n.meta.kind)
 
-  test('a loop: the agents in it are told to stop, and if they go on nothing from agents wakes anyone there, until a person speaks', async () => {
+  test('a loop: the agents in it are told to stop, five times, and if they still go on nothing from agents wakes anyone there, until a person speaks', async () => {
     const shown: string[] = []
     const w = world(['agentA', 'agentB', 'agentC'], undefined, { judge: async text => (shown.push(text), '{"loop": true, "why": "They keep telling each other their count."}') })
     await w.start()
@@ -205,17 +205,26 @@ describe('delivery', () => {
     const before = heardFrom(a!).length
     await backAndForth(w, 1)
     expect(heardFrom(a!).length).toBe(before + 1)
-    // but they go on, and ten messages later that is the end of it
-    await backAndForth(w, 4)
+    expect(notices(a!)[0]!.content).not.toContain('of 5')
+    // but they go on, and are told again every thirty messages, five times in all
+    await backAndForth(w, 14)
     expect(shown).toHaveLength(2)
     expect(shown[1]).toContain('(Here the office told them: this looks like a loop, please stop.)')
-    expect(notices(a!)[1]!.content).toContain('nothing agents write there wakes another agent')
+    expect(notices(a!)[1]!.content).toContain('You have been told before (this is 2 of 5).')
+    await backAndForth(w, 45)
+    expect(notices(a!)).toHaveLength(5)
+    expect(notices(a!)[4]!.content).toContain('This is the last time you are told (5 of 5)')
+    expect(heardFrom(a!).length).toBe(before + 60)
+    // ten messages after the last, that is the end of it
+    await backAndForth(w, 5)
+    expect(shown).toHaveLength(6)
+    expect(notices(a!)[5]!.content).toContain('From now on nothing agents write there wakes another agent')
     const heard = heardFrom(a!).length
-    await backAndForth(w, 20)
+    await backAndForth(w, 5)
     w.server.post('agentC', GENERAL, '<@agentA> are you there?')
     await w.settle()
     expect(heardFrom(a!).length).toBe(heard)
-    expect(shown).toHaveLength(2)
+    expect(shown).toHaveLength(6)
     // a person speaking ends it
     w.clock.advance(1000)
     w.server.post(ADMIN, GENERAL, 'ok you two, enough')
@@ -237,13 +246,14 @@ describe('delivery', () => {
   })
 
   test('told once and back to work: a later loop is a first one again', async () => {
-    const says = [true, false, true]
+    const says = [true, true, false, true]
     const w = world(['agentA', 'agentB'], undefined, { judge: async () => JSON.stringify({ loop: says.shift(), why: 'x' }) })
     await w.start()
-    await backAndForth(w, 35, 60_000)
+    await backAndForth(w, 60, 60_000)
     expect(says).toHaveLength(0)
-    expect(notices(w.agents.agentA!)).toHaveLength(2)
-    expect(notices(w.agents.agentA!)[1]!.content).toContain('Please stop looping')
+    expect(notices(w.agents.agentA!)).toHaveLength(3)
+    expect(notices(w.agents.agentA!)[1]!.content).toContain('2 of 5')
+    expect(notices(w.agents.agentA!)[2]!.content).not.toContain('of 5')
   })
 
   test('without an answer from the model nothing is stopped, and it is asked again soon', async () => {

@@ -126,7 +126,8 @@ conversations.
 message), going by the last dozen. Every 30 agent messages in a row in one chat with no person
 speaking (`timing.loopCheckEvery`), the router's model also reads the exchange, up to its last 60
 messages, and says whether it is a loop that should be stopped ([loops.ts](../parts/router/loops.ts)).
-If it is, the agents in it are told to stop. If it still is ten messages later, nothing from agents
+If it is, the agents in it are told to stop, and told again at each look that finds them still at it,
+five times at most (`timing.loopWarnings`). If it still is ten messages after the last, nothing from agents
 wakes anyone there, mentions included, until a person speaks or the chat has been quiet for an hour
 (`timing.agentRunGapMs`), and the manager's bot tells the admins. Length alone never stops agents,
 and neither does a model that gives no answer.

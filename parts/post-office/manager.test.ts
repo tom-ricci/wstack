@@ -45,8 +45,8 @@ describe('what the admins ask the manager', () => {
       const logs = { note: (name: string, agent: string, attrs: object) => void notes.push([name, agent, attrs]) } as never
       const m = createManager({ agents, port: 0, model: 'x', decide: service.url.href } as never, runner, () => {}, { loop: v => void verdicts.push(v) }, logs)
       const messages = [{ id: 'm30', line: '10:00 Ada (agent): thanks' }]
-      await m.loop({ chat: 'c1', where: '#general', message: 'm30', at: 30, run: 30, since: 1, every: 30, messages })
-      expect(verdicts).toEqual([{ chat: 'c1', where: '#general', verdict: 'told', why: 'thanks', at: 30, since: 1 }])
+      await m.loop({ chat: 'c1', where: '#general', message: 'm30', at: 30, run: 30, since: 1, every: 30, warnings: 5, messages })
+      expect(verdicts).toEqual([{ chat: 'c1', where: '#general', verdict: 'told', why: 'thanks', at: 30, since: 1, warning: { n: 1, of: 5 } }])
       expect(notes).toEqual([['loop_check', '', expect.objectContaining({ chat_id: 'c1', message_id: 'm30', run: 30, verdict: 'told', why: 'thanks' })]])
     } finally {
       await service.stop(true)

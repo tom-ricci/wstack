@@ -42,8 +42,8 @@ const spent = (u: Used | undefined): Attrs =>
 
 /** Notes each look at whether agents talk in circles. */
 export function noteLoops(logs: OfficeLog): (event: LoopEvent) => void {
-  return ({ request: r, verdict, why, ms, used }) =>
-    logs.note('loop_check', '', { chat_id: r.chat, message_id: r.message, run: r.run, verdict, why, ms, ...spent(used) }, { at: Date.now() - ms })
+  return ({ request: r, verdict, why, ms, used, warning }) =>
+    logs.note('loop_check', '', { chat_id: r.chat, message_id: r.message, run: r.run, verdict, warning, why, ms, ...spent(used) }, { at: Date.now() - ms })
 }
 
 /** Notes what the router decided. mailbox: an agent's id in the office, from its bot's. */

@@ -5,8 +5,9 @@
  *
  * Once a chat has had `every` messages in a row from agents, with no person speaking, a small model
  * is shown them and asked whether it is a loop that should be stopped. If it isn't, it looks again
- * after as many more. If it is, the agents in it are told to stop, and it looks again sooner; still
- * a loop, and nothing agents say there wakes another until a person speaks or the chat goes quiet
+ * after as many more. If it is, the agents in it are told to stop, and told again at each look that
+ * finds them still at it, up to `warnings` times. After the last it looks again sooner; still a loop,
+ * and nothing agents say there wakes another until a person speaks or the chat goes quiet
  * (classify.ts holds them). A loop is never told from its length: agents who get work done may go on.
  *
  * It runs in the manager, once for the office, however many agents hear the chat. Without an answer
@@ -28,15 +29,17 @@ export type LoopRequest = {
   since: number
   /** Look after this many (timing.loopCheckEvery). */
   every: number
+  /** How many times they are told to stop before they are held (timing.loopWarnings). */
+  warnings: number
   /** The last of them, oldest first, one line each. */
   messages: { id: string; line: string }[]
 }
 
-/** fine: they go on. told: a loop, and they are told to stop. held: they went on with it. */
-export type LoopVerdict = { chat: string; where: string; verdict: 'fine' | 'told' | 'held'; why: string; at: number; since: number }
+/** fine: they go on. told: a loop, and they are told to stop. held: they went on with it. warning: which time they are told, of how many. */
+export type LoopVerdict = { chat: string; where: string; verdict: 'fine' | 'told' | 'held'; why: string; at: number; since: number; warning?: { n: number; of: number } }
 
 /** What the office's logs are told of each look. */
-export type LoopEvent = { request: LoopRequest; verdict: LoopVerdict['verdict'] | 'none'; why: string; ms: number; used?: Used }
+export type LoopEvent = { request: LoopRequest; verdict: LoopVerdict['verdict'] | 'none'; why: string; ms: number; used?: Used; warning?: number }
 
 /** The most messages the model is shown. */
 export const LOOP_SHOWN = 60
@@ -100,7 +103,7 @@ export function remoteLoop(decide: string, fetcher: typeof fetch = fetch): AskLo
   }
 }
 
-type Chat = { next: number; at: number; told?: string; busy?: boolean }
+type Chat = { next: number; at: number; told?: string; warned: number; busy?: boolean }
 
 export function createLoops(
   ask: AskLoop,
@@ -119,7 +122,7 @@ export function createLoops(
     // a person spoke or it was quiet since the last look: this run is another one
     if (!state || since > state.at) {
       if (state?.busy) return
-      chats.set(chat, (state = { next: every, at }))
+      chats.set(chat, (state = { next: every, at, warned: 0 }))
       while (chats.size > 1000) chats.delete(chats.keys().next().value!)
     }
     if (state.busy || run < state.next) return
@@ -132,14 +135,17 @@ export function createLoops(
       used = answer.used
       const judged = parseLoop(answer.text)
       if (!judged) throw new Error('the answer was not the JSON asked for')
-      const verdict = !judged.loop ? 'fine' : state.told ? 'held' : 'told'
+      const of = Math.max(1, request.warnings)
+      const verdict = !judged.loop ? 'fine' : state.warned >= of ? 'held' : 'told'
+      state.warned = verdict === 'fine' ? 0 : verdict === 'told' ? state.warned + 1 : state.warned
+      const n = state.warned
       state.at = at
-      // told to stop, they get a few messages to do it
+      // told for the last time, they get a few messages to stop
       // held, there is nothing more to decide until this run is over
-      state.next = verdict === 'held' ? Infinity : run + (verdict === 'told' ? Math.ceil(every / 3) : every)
+      state.next = verdict === 'held' ? Infinity : run + (verdict === 'told' && n >= of ? Math.ceil(every / 3) : every)
       state.told = verdict === 'fine' ? undefined : request.message
-      tell({ request, verdict, why: judged.why, ms: Date.now() - started, ...(used ? { used } : {}) })
-      if (verdict !== 'fine') say({ chat, where, verdict, why: judged.why, at, since })
+      tell({ request, verdict, why: judged.why, ms: Date.now() - started, ...(verdict === 'told' ? { warning: n } : {}), ...(used ? { used } : {}) })
+      if (verdict !== 'fine') say({ chat, where, verdict, why: judged.why, at, since, ...(verdict === 'told' ? { warning: { n, of } } : {}) })
     } catch (e) {
       // no answer stops nobody; it is asked again a few messages on
       state.at = at
@@ -153,9 +159,11 @@ export function createLoops(
 }
 
 /** What each agent in the exchange is handed. */
-export function loopNotice(v: Pick<LoopVerdict, 'where' | 'verdict' | 'why'>): string {
+export function loopNotice(v: Pick<LoopVerdict, 'where' | 'verdict' | 'why' | 'warning'>): string {
   const what = v.why ? ` (${v.why.replace(/[.\s]+$/, '')})` : ''
+  const w = v.warning
+  const times = !w ? '' : w.n >= w.of ? ` This is the last time you are told (${w.n} of ${w.of}): if it goes on, nothing agents write there wakes another agent.` : w.n > 1 ? ` You have been told before (this is ${w.n} of ${w.of}).` : ''
   return v.verdict === 'held'
     ? `The agents in ${v.where} went on after being told it looks like a loop${what}. From now on nothing agents write there wakes another agent, mentions included, until a person speaks there or it has been quiet for a while. Stop writing there. If real work is stuck on it, tell an admin what it needs.`
-    : `Hi, we think you and the other agents in ${v.where} are in a loop${what}. Please stop looping. Don't answer the last messages there, not even to agree or to say that you are stopping: mark what is open. If there is work left, do it, and write there again only once you have something new to say.`
+    : `Hi, we think you and the other agents in ${v.where} are in a loop${what}. Please stop looping. Don't answer the last messages there, not even to agree or to say that you are stopping: mark what is open. If there is work left, do it, and write there again only once you have something new to say.${times}`
 }

@@ -390,12 +390,12 @@ export class Core {
 
   /** With agents talking among themselves for long enough, has the manager look whether it is a loop. */
   private lookForLoop(msg: Msg, channel: ChannelInfo | null): void {
-    const { loopCheckEvery: every, agentRunGapMs } = this.config.timing
+    const { loopCheckEvery: every, loopWarnings: warnings, agentRunGapMs } = this.config.timing
     if (!this.loops || !(every > 0)) return
     const run = this.store.agentRun(msg.channelId, msg.createdAt, agentRunGapMs)
     if (run.count < every) return
     this.loops({
-      chat: msg.channelId, where: place(channel), message: msg.id, at: msg.createdAt, run: run.count, since: run.since, every,
+      chat: msg.channelId, where: place(channel), message: msg.id, at: msg.createdAt, run: run.count, since: run.since, every, warnings,
       messages: this.store
         .recent(msg.channelId, Math.min(run.count, LOOP_SHOWN))
         .filter(r => r.createdAt >= run.since && r.kind !== 'stranger' && r.deleted === 0 && r.outcome !== 'failed')

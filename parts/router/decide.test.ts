@@ -141,7 +141,7 @@ describe('the router service', () => {
 
 describe('a look at whether agents talk in circles', () => {
   const request = (run: number, more: Partial<LoopRequest> = {}): LoopRequest => ({
-    chat: 'c1', where: '#general', message: `m${run}`, at: run, run, since: 1, every: 30,
+    chat: 'c1', where: '#general', message: `m${run}`, at: run, run, since: 1, every: 30, warnings: 5,
     messages: Array.from({ length: Math.min(run, 80) }, (_, i) => ({ id: `m${run - Math.min(run, 80) + i + 1}`, line: `line ${run - Math.min(run, 80) + i + 1}.` })), ...more,
   })
 
@@ -173,7 +173,7 @@ describe('a look at whether agents talk in circles', () => {
     const events: LoopEvent[] = []
     const said: LoopVerdict[] = []
     await createLoops(remoteLoop('http://router.test', service), v => said.push(v), e => events.push(e))(request(30))
-    expect(said).toEqual([{ chat: 'c1', where: '#general', verdict: 'told', why: 'thanks', at: 30, since: 1 }])
+    expect(said).toEqual([{ chat: 'c1', where: '#general', verdict: 'told', why: 'thanks', at: 30, since: 1, warning: { n: 1, of: 5 } }])
     expect(events).toMatchObject([{ verdict: 'told', why: 'thanks', used }])
     await expect(judgeLoop({ port: 0, model: 'sonnet' }, {} as never, async () => '{"loop": true}')).rejects.toThrow('a prompt is needed')
     await expect(judgeLoop({ port: 0, model: 'sonnet' }, { prompt: 'x' }, async () => 'no idea')).rejects.toThrow('not the JSON')

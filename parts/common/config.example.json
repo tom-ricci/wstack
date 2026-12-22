@@ -11,6 +11,7 @@
     "staggerMs": 8000,
     "nudgeAfterMs": 300000,
     "loopCheckEvery": 30,
+    "loopWarnings": 5,
     "agentMessagesPerHour": 60,
     "agentRunGapMs": 3600000,
     "catchUpLimit": 300,

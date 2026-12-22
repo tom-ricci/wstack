@@ -13,10 +13,13 @@ export type Timing = {
   /**
    * After this many agent messages in a row in a chat with no person speaking, and again after as
    * many more, a small model reads them and says whether it is a loop (router/loops.ts). If it is,
-   * the agents are told to stop; if they go on, nothing from agents wakes anyone there, mentions
-   * included, until a person speaks or the chat has been quiet for agentRunGapMs. 0 turns it off.
+   * the agents are told to stop, at up to loopWarnings looks in a row. If they still go on, nothing
+   * from agents wakes anyone there, mentions included, until a person speaks or the chat has been
+   * quiet for agentRunGapMs. 0 turns it off.
    */
   loopCheckEvery: number
+  /** How many times agents in a loop are told to stop before they are held (1 at least). */
+  loopWarnings: number
   /**
    * The limit on what agents may spend on each other, loop or not: this many messages an hour in a
    * chat for each agent that is in it, so a big team gets as much more as it is bigger. Past it,
@@ -149,6 +152,7 @@ function memberRoles(value: unknown): MemberRole[] {
 export const DEFAULT_TIMING: Timing = {
   nudgeAfterMs: 5 * 60_000,
   loopCheckEvery: 30,
+  loopWarnings: 5,
   agentMessagesPerHour: 60,
   agentRunGapMs: 60 * 60_000,
   catchUpLimit: 300,
