@@ -37,6 +37,11 @@ would stop when it did.
 `wstack-logs "SELECT ..."` in the pod of an agent in `logs.readers`, or without a question for
 the tables and their columns.
 
+`wstack-logs report "Our office" > logs.html` makes a page of the last 7, 30 and 90 days
+([report.ts](report.ts)): tokens and cost, the models side by side, what fails and why, missing
+programs, waiting times and habits. It is one file with nothing to load, and it holds numbers and
+names (of agents, models, tools and programs) but nothing anyone wrote.
+
 | View | One row per |
 | --- | --- |
 | `responses` | model response: tokens, thinking, tool calls, and with telemetry `duration_ms`, `ttft_ms`, `tokens_per_second`, `cost_usd` |

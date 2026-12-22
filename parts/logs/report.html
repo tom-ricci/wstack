@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Office logs</title>
+<meta name="claude:search" content="A dashboard of an office of AI agents, made from its logs: tokens and cost by day and model, speed, failed tool calls and why, programs the agents looked for and didn't have, how long people wait for an answer, and counts of the agents' habits. Switches between 7, 30 and 90 days.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{color-scheme:light dark;--page:light-dark(#fff,#0f1312);--ink:light-dark(#191919,#efefef);--soft:light-dark(#5f6361,#a3a8a6);--line:light-dark(#e4e7e5,#2c3230);--axis:light-dark(#c2c2c2,#474747);
+--band:light-dark(#00463c,#07302a);--track:light-dark(#eef1ef,#1c2220);
+--c1:light-dark(#257de0,#338ced);--c2:light-dark(#f47230,#e76624);--c3:light-dark(#00b894,#00a888);--c4:light-dark(#f2a600,#d28e05);--c5:light-dark(#ee7fac,#e24d8b);--other:light-dark(#a9adab,#6b706e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.in{max-width:1180px;margin:0 auto;padding-inline:20px}
+header{background:var(--band);color:#fff;padding-block:28px 30px}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.08;margin:18px 0 6px;font-weight:700;letter-spacing:-.02em;text-wrap:balance}
+header p{margin:0;color:#cfe3dd}
+nav{display:flex;gap:8px;flex-wrap:wrap}
+nav button{font:inherit;min-height:44px;padding:0 16px;border:1px solid #ffffff55;border-radius:22px;background:none;color:#fff;cursor:pointer}
+nav button[aria-pressed=true]{background:#fff;color:#00463c;border-color:#fff;font-weight:600}
+nav button:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--c1);outline-offset:2px}
+.figures{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px 24px;margin:26px 0 0}
+.figures div{border-top:1px solid #ffffff44;padding-top:10px}
+.figures b{display:block;font-size:28px;line-height:1.15;font-weight:650}
+.figures span{color:#cfe3dd;font-size:14px}
+section{padding-block:34px 6px}
+h2{font-size:22px;line-height:1.2;margin:0 0 4px}
+section>.in>p,.half>p{margin:0 0 16px;color:var(--soft);max-width:68ch}
+.halves{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:34px 48px}
+@media(max-width:820px){.halves{grid-template-columns:minmax(0,1fr)}}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px;color:var(--soft);margin:0 0 8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:7px}
+svg{display:block;width:100%;height:270px;overflow:visible}
+svg text{font:12px system-ui,-apple-system,"Segoe UI",sans-serif;fill:var(--soft)}
+.bar{display:grid;grid-template-columns:minmax(0,11.5em) minmax(0,1fr) 3.6em;gap:12px;align-items:center;min-height:30px;padding-block:3px;font-size:15px;border-radius:4px}
+.bar>span:first-child{overflow-wrap:anywhere;line-height:1.25}
+.bar u{display:block;height:14px;border-radius:0 4px 4px 0;background:var(--c1);min-width:2px}
+.bar:hover u,.bar:focus u{filter:brightness(1.15)}
+.bar>span:last-child,td:not(:first-child),th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{font-weight:500;color:var(--soft);font-size:13px;vertical-align:bottom}
+th,td{text-align:left;padding:8px 0 8px 18px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{padding-left:0}
+details{margin-top:10px;color:var(--soft)}summary{cursor:pointer;min-height:32px;font-size:14px}
+.counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:22px 32px}
+.counts b{display:block;font-size:30px;line-height:1.15;font-weight:650}.counts span{color:var(--soft);font-size:15px;display:block;max-width:26ch}
+.none{color:var(--soft)}
+#tip{position:fixed;z-index:9;pointer-events:none;background:var(--ink);color:var(--page);border-radius:8px;padding:8px 11px;font-size:14px;line-height:1.4;max-width:300px;box-shadow:0 4px 18px #0004}
+#tip b{font-weight:650}#tip i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:7px;vertical-align:middle}
+footer{color:var(--soft);font-size:14px;padding-block:34px 44px}
+</style>
+</head>
+<body>
+<header><div class="in">
+  <nav id="ranges" aria-label="Range"></nav>
+  <h1 id="title"></h1>
+  <p id="sub"></p>
+  <div class="figures" id="figures"></div>
+</div></header>
+<main>
+<section><div class="in">
+  <h2>Tokens written each day</h2><p>Output tokens by model, thinking included. Days are in UTC.</p>
+  <div class="legend" id="legend"></div><svg id="days" role="img" aria-label="Output tokens each day, by model"></svg>
+  <details><summary>As a table</summary><div class="scroll" id="days-table"></div></details>
+</div></section>
+<section><div class="in">
+  <h2>How the models compare</h2><p>Speed is tokens per second once the answer starts. Speed, first token and cost need the harness's telemetry, which only covers sessions since the logs were turned on.</p>
+  <div class="scroll" id="models"></div>
+</div></section>
+<section><div class="in halves">
+  <div class="half"><h2>Programs they looked for and didn't have</h2><p>Times a command failed to find a program it named.</p><div id="missing"></div></div>
+  <div class="half"><h2>Packages fetched from nixpkgs</h2><p>The ones at the top could be baked into the agents' image.</p><div id="packages"></div></div>
+</div></section>
+<section><div class="in halves">
+  <div class="half"><h2>Why tool calls failed</h2><p>Sorted by what the error said. A failure hidden behind a pipe counts as a success, as it did for the agent.</p><div id="why"></div></div>
+  <div class="half"><h2>Tools</h2><p>Typical and slow (95th percentile) times.</p><div class="scroll" id="tools"></div></div>
+</div></section>
+<section><div class="in">
+  <h2>Agents</h2><p>A turn is one thing asked of an agent, and a step is one response in it.</p>
+  <div class="scroll" id="agents"></div>
+</div></section>
+<section><div class="in halves">
+  <div class="half"><h2>How long people wait</h2><p>From a person's message until the agent was handed it, and until the agent settled it with a reply or a mark. Messages sent while an agent was away are left out.</p><div class="scroll" id="waits"></div></div>
+  <div class="half"><h2>Whom the router wakes</h2><p id="router"></p><div id="woken"></div></div>
+</div></section>
+<section><div class="in">
+  <h2>Habits</h2><p>Counted in their commands, and in what they write between them.</p>
+  <div class="counts" id="habits"></div>
+</div></section>
+</main>
+<footer><div class="in" id="foot"></div></footer>
+<div id="tip" hidden></div>
+<script type="application/json" id="data">"DATA"</script>
+<script>
+{
+const data = JSON.parse(document.getElementById('data').textContent)
+const $ = id => document.getElementById(id)
+const el = (tag, text, props = {}) => Object.assign(document.createElement(tag), text === undefined ? {} : { textContent: text }, props)
+const svg = (tag, attrs, text) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; return e }
+const has = v => v !== null && v !== undefined && !Number.isNaN(v)
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+const num = v => !has(v) ? '–' : v < 10000 ? Math.round(v).toLocaleString('en') : compact.format(v)
+const pct = v => !has(v) ? '–' : `${(v * 100).toFixed(v < 0.1 ? 1 : 0)}%`
+const usd = v => !has(v) ? '–' : v >= 1000 ? `$${compact.format(v)}` : `$${v.toFixed(v < 100 ? 2 : 0)}`
+const time = ms => !has(ms) ? '–' : ms < 1000 ? `${Math.round(ms)} ms` : ms < 60e3 ? `${(ms / 1000).toFixed(1)} s` : ms < 3600e3 ? `${Math.round(ms / 60e3)} min` : `${(ms / 3600e3).toFixed(1)} h`
+const model = m => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
+const day = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+
+// a model keeps its colour whatever the range: the five that wrote the most in the longest one
+const widest = data.ranges.at(-1).answers.models
+const known = widest.slice(0, 5).map(m => m.model)
+const colour = m => known.includes(m) ? `var(--c${known.indexOf(m) + 1})` : 'var(--other)'
+
+const tip = $('tip')
+const hint = (target, lines) => {
+  const show = (x, y) => {
+    tip.replaceChildren(...lines().map(([value, name, c]) => { const d = el('div'); if (c) { const i = el('i'); i.style.background = c; d.append(i) } d.append(el('b', value), ` ${name}`); return d }))
+    tip.hidden = false
+    const w = tip.offsetWidth, h = tip.offsetHeight
+    tip.style.left = `${Math.max(8, Math.min(x + 14, innerWidth - w - 8))}px`
+    tip.style.top = `${y - h - 12 < 8 ? y + 18 : y - h - 12}px`
+  }
+  target.addEventListener('pointermove', e => show(e.clientX, e.clientY))
+  target.addEventListener('focus', () => { const r = target.getBoundingClientRect(); show(r.left + r.width / 2, r.top) })
+  for (const gone of ['pointerleave', 'blur']) target.addEventListener(gone, () => { tip.hidden = true })
+}
+const nothing = into => into.replaceChildren(el('p', 'Nothing in this range yet.', { className: 'none' }))
+const bars = (into, rows, unit) => {
+  if (!rows.length) return nothing(into)
+  const most = Math.max(...rows.map(r => r.times))
+  into.replaceChildren(...rows.map(r => {
+    const row = el('div', undefined, { className: 'bar', tabIndex: 0 }), track = el('span'), bar = el('u')
+    bar.style.width = `${r.times / most * 100}%`
+    track.append(bar)
+    row.append(el('span', r.name), track, el('span', num(r.times)))
+    hint(row, () => [[num(r.times), unit(r.times)], ...(r.agents?.length ? [['', `by ${r.agents.join(', ')}`]] : [])])
+    return row
+  }))
+}
+const table = (into, heads, rows) => {
+  if (!rows.length) return nothing(into)
+  const t = el('table'), head = el('tr'), body = el('tbody'), top = el('thead')
+  head.append(...heads.map(h => el('th', h)))
+  top.append(head)
+  body.append(...rows.map(cells => { const tr = el('tr'); tr.append(...cells.map(c => el('td', c))); return tr }))
+  t.append(top, body)
+  into.replaceChildren(t)
+}
+
+let now = data.ranges[1] ?? data.ranges[0]
+const nice = max => { const p = 10 ** Math.floor(Math.log10(max || 1)); return [1, 1.2, 1.6, 2, 3, 4, 6, 8, 10].map(m => m * p).find(v => v >= max) }
+function drawDays() {
+  const s = $('days'), W = s.clientWidth, H = 270, left = 46, bottom = 26, top = 8
+  const byDay = new Map(), end = new Date(data.made.slice(0, 10) + 'T00:00:00Z')
+  for (let i = now.days - 1; i >= 0; i--) byDay.set(new Date(end - i * 864e5).toISOString().slice(0, 10), new Map())
+  let others = false
+  for (const r of now.answers.days) {
+    const name = known.includes(r.model) ? r.model : 'other'
+    others ||= name === 'other'
+    const d = byDay.get(r.day)
+    if (d) d.set(name, (d.get(name) ?? 0) + r.output)
+  }
+  const names = [...known.filter(k => now.answers.days.some(r => r.model === k)), ...(others ? ['other'] : [])]
+  $('legend').replaceChildren(...names.map(n => { const l = el('span'), i = el('i'); i.style.background = colour(n); l.append(i, n === 'other' ? 'other models' : model(n)); return l }))
+  const totals = [...byDay.values()].map(d => [...d.values()].reduce((a, b) => a + b, 0))
+  const most = nice(Math.max(...totals, 1)), y = v => top + (H - top - bottom) * (1 - v / most)
+  const slot = (W - left) / byDay.size, w = Math.min(24, Math.max(2, slot - 2))
+  s.replaceChildren()
+  for (const t of [0, .25, .5, .75, 1]) {
+    s.append(svg('line', { x1: left, x2: W, y1: y(t * most), y2: y(t * most), stroke: t ? 'var(--line)' : 'var(--axis)' }))
+    s.append(svg('text', { x: left - 8, y: y(t * most) + 4, 'text-anchor': 'end' }, t ? compact.format(t * most) : '0'))
+  }
+  const every = Math.max(1, Math.ceil(byDay.size / Math.max(2, Math.floor((W - left) / 78))))
+  ;[...byDay].forEach(([d, parts], i) => {
+    const x = left + slot * i + (slot - w) / 2, last = names.filter(n => parts.get(n)).at(-1), g = svg('g', { tabindex: totals[i] ? 0 : -1 })
+    let base = 0
+    for (const n of names) {
+      const v = parts.get(n)
+      if (!v) continue
+      const y0 = y(base), y1 = y(base + v), h = Math.max(1, y0 - y1 - (n === last ? 0 : 2)), r = n === last ? Math.min(4, w / 2, h) : 0, t = y0 - h
+      g.append(svg('path', { d: `M${x} ${y0}V${t + r}Q${x} ${t} ${x + r} ${t}H${x + w - r}Q${x + w} ${t} ${x + w} ${t + r}V${y0}Z`, fill: colour(n) }))
+      base += v
+    }
+    g.append(svg('rect', { x: left + slot * i, y: top, width: slot, height: H - top - bottom, fill: 'transparent' }))
+    hint(g, () => [[num(totals[i]), `on ${day(d)}`], ...names.filter(n => parts.get(n)).map(n => [num(parts.get(n)), n === 'other' ? 'other models' : model(n), colour(n)])])
+    s.append(g)
+    if ((byDay.size - 1 - i) % every === 0) s.append(svg('text', { x: Math.min(W - 18, x + w / 2), y: H - 6, 'text-anchor': 'middle' }, day(d)))
+  })
+  table($('days-table'), ['Day', ...names.map(n => n === 'other' ? 'other' : model(n)), 'All'], [...byDay].map(([d, parts], i) => [day(d), ...names.map(n => num(parts.get(n) ?? 0)), num(totals[i])]).reverse())
+}
+
+function draw() {
+  const a = now.answers, t = a.totals[0] ?? {}, c = a.calls[0] ?? {}, r = a.router[0] ?? {}, h = a.habits[0] ?? {}, w = a.words[0] ?? {}
+  $('ranges').replaceChildren(...data.ranges.map(x => { const b = el('button', `Last ${x.days} days`, { type: 'button' }); b.setAttribute('aria-pressed', x === now); b.onclick = () => { now = x; draw() }; return b }))
+  $('title').textContent = `${num(t.output ?? 0)} tokens written in ${now.days} days`
+  $('sub').textContent = `${data.name ? `${data.name}: ` : ''}${num(t.responses ?? 0)} responses from ${t.agents ?? 0} agent${t.agents === 1 ? '' : 's'}, after reading ${num(t.input ?? 0)} tokens`
+  const figures = [
+    [usd(t.cost), !t.priced ? 'at API prices: no telemetry yet' : t.priced < t.responses * .98 ? `at API prices, for the ${pct(t.priced / t.responses)} of responses with telemetry` : 'at API prices'],
+    [has(t.speed) ? `${num(t.speed)}/s` : '–', 'typical speed, in tokens'],
+    [t.input ? pct(t.cached / t.input) : '–', 'of what they read came from the cache'],
+    [num(c.calls ?? 0), 'tool calls'],
+    [c.calls ? pct(c.failed / c.calls) : '–', 'of tool calls failed'],
+  ]
+  $('figures').replaceChildren(...figures.map(([v, l]) => { const d = el('div'); d.append(el('b', v), el('span', l)); return d }))
+  drawDays()
+  table($('models'), ['Model', 'Responses', 'Written', 'Tokens/s', 'First token', 'With thinking', 'Tools side by side', 'API price'],
+    a.models.map(m => [model(m.model), num(m.responses), num(m.output), num(m.speed), time(m.first_ms), pct(m.thinks), pct(m.parallel), usd(m.cost)]))
+  bars($('missing'), a.missing, n => n === 1 ? 'time' : 'times')
+  bars($('packages'), a.packages, n => n === 1 ? 'command' : 'commands')
+  bars($('why'), a.why, n => n === 1 ? 'call' : 'calls')
+  table($('tools'), ['Tool', 'Calls', 'Failed', 'Typical', 'Slow'], a.tools.map(x => [x.name.replace(/^mcp__/, '').replace(/^plugin_/, '').replace('__', ' '), num(x.calls), pct(x.failing), time(x.p50), time(x.p95)]))
+  table($('agents'), ['Agent', 'Responses', 'Written', 'API price', 'Tool calls', 'Failed', 'Turns', 'Steps a turn'],
+    a.agents.map(x => [x.agent, num(x.responses), num(x.output), usd(x.cost), num(x.calls), pct(x.failing), num(x.turns), num(x.steps)]))
+  table($('waits'), ['Agent', 'Messages', 'Handed over', 'Settled', 'Slowest tenth'], a.waits.map(x => [x.agent, num(x.messages), time(x.waited), time(x.answered), time(x.slow)]))
+  $('router').textContent = r.decisions
+    ? `It was asked about ${num(r.decisions)} messages and took ${time(r.ms)} for a typical one, at ${usd(r.cost)} in API prices for all of them. It woke nobody for ${num(r.nobody)}, noticed agents talking in circles ${num(r.loops)} time${r.loops === 1 ? '' : 's'}, and gave no answer ${num(r.fallbacks)} time${r.fallbacks === 1 ? '' : 's'}.`
+    : 'How often each agent was picked for a message that named nobody.'
+  bars($('woken'), a.woken, n => n === 1 ? 'message' : 'messages')
+  const share = v => h.commands ? pct(v / h.commands) : '–'
+  const habits = [
+    [share(h.cut), 'of commands are piped into head or tail'],
+    [`${num(h.grep ?? 0)} to ${num(h.rg ?? 0)}`, 'grep against ripgrep, in commands'],
+    [h.commits ? (h.statuses / h.commits).toFixed(1) : '–', 'git status checks for every commit'],
+    [num(h.sleeps ?? 0), 'commands that sleep'],
+    [share(h.hushed), 'of commands send something to /dev/null'],
+    [num(h.shrugs ?? 0), 'commands that shrug off a failure with || true'],
+    [num(h.length), 'characters in a typical command'],
+    [num(h.longest), 'characters in the longest one'],
+    [num(w.right ?? 0), 'times someone was “absolutely right”'],
+    [num(w.honest ?? 0), 'uses of “honest”, “honestly” and the like'],
+    [num(w.sorry ?? 0), 'times sorry'],
+    [num(w.mistakes ?? 0), 'times “my mistake” or “I was wrong”'],
+    [num(w.catches ?? 0), 'times “good catch”'],
+    [num(w.dashes ?? 0), 'em dashes'],
+  ]
+  $('habits').replaceChildren(...habits.map(([v, l]) => { const d = el('div'); d.append(el('b', v), el('span', l)); return d }))
+}
+$('foot').textContent = `Made ${new Date(data.made).toLocaleString('en', { dateStyle: 'medium', timeStyle: 'short' })} from the office's logs. API prices are what the same tokens would cost on the API; a subscription is not billed that way.`
+draw()
+const resized = new ResizeObserver(() => drawDays())
+resized.observe($('days'))
+}
+</script>
+</body>
+</html>

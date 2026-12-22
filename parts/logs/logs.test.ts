@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { Clickhouse } from './clickhouse.ts'
 import { Collector } from './logs.ts'
+import { answers, QUESTIONS } from './report.ts'
 import { DERIVED } from './rows.ts'
 
 const quiet = () => {}
@@ -131,6 +132,20 @@ describe.skipIf(!url)('the store', () => {
     expect((await collector.fetch(post('/office', 'office', { events: [{ name: 'decision', agent, id: agent, at: Date.now(), attrs }] }))).status).toBe(200)
     expect(await ask('SELECT decided, woke, named, ms, input_tokens, cost_usd FROM wstack.decisions WHERE message_id = $agent')).toEqual([{ decided: 1, woke: ['ada', 'bo'], named: [], ms: 2100, input_tokens: 900, cost_usd: 0.01 }])
   })
+
+  test('the report has an answer to each of its questions', async () => {
+    const inWstack = new URL(url!)
+    inWstack.searchParams.set('database', 'wstack')
+    const reader = new Clickhouse({ url: inWstack.href, user: process.env.WSTACK_TEST_STORE_USER ?? 'default', password: process.env.WSTACK_TEST_STORE_PASSWORD ?? '' })
+    // everything above happened at about this time
+    const { ranges } = await answers(reader, '', new Date(time(3600)))
+    const week = ranges[0]!.answers
+    expect(week.agents!.find(a => a.agent === agent)).toMatchObject({ responses: 2, output: 57, calls: 1, failing: 1, turns: 1 })
+    expect(week.missing!.find(p => p.name === 'helm')!.agents).toContain(agent)
+    expect(week.why!.find(w => w.name === 'A program was missing')!.agents).toContain(agent)
+    expect(week.waits!.find(w => w.agent === agent)).toMatchObject({ messages: 1, waited: 1500, answered: 9000 })
+    expect(Object.keys(week)).toEqual(Object.keys(QUESTIONS))
+  }, 60_000)
 
   test('the rows can be made again from the raw lines', async () => {
     await store.run(`DELETE FROM wstack.blocks WHERE agent = '${agent}'`)

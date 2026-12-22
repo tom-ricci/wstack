@@ -179,6 +179,7 @@ already in the agents' homes and the post office's record goes in on the first s
 ```sh
 kubectl -n wstack exec -it agent-ada-0 -- wstack-logs "SELECT model, count() AS responses, round(avg(tokens_per_second)) AS speed FROM responses GROUP BY model"
 kubectl -n wstack exec -it agent-ada-0 -- wstack-logs "SELECT program, count() AS times FROM missing_programs WHERE asked_for GROUP BY program ORDER BY times DESC"
+kubectl -n wstack exec agent-ada-0 -- wstack-logs report > logs.html   # a page of charts
 ```
 
 [parts/logs](../parts/logs/README.md) has the tables, more questions, and what is left out. Read
