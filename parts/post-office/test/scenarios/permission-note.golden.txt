@@ -1,0 +1,14 @@
+# What an admin writes with their answer to a permission prompt reaches the agent as a message of its own; without a note there is none, and nobody else's press counts.
+00:00 permission prompt (abcde) to Sam: Bash: Run: rm -rf build [rm -rf build]
+00:00 Robin presses Allow on abcde, and writes: go ahead
+00:01 Ada shows as online "Available"
+00:01 Sam presses Deny on abcde, and writes: Move it to build.old instead.
+00:01 → Ada's permission abcde: denied
+00:01 → Ada is handed:
+    <channel source="discord" kind="permission_note" sender="Sam" sender_role="admin" user_id="sam" decision="denied">
+    Sam denied your request to use Bash, and wrote:
+    Move it to build.old instead.
+    </channel>
+00:02 permission prompt (fghij) to Sam: Bash: Run: mv build build.old [mv build build.old]
+00:02 Sam presses Allow on fghij
+00:02 → Ada's permission fghij: allowed

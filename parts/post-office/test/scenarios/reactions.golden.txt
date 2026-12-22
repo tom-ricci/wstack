@@ -1,0 +1,21 @@
+# A person's reaction to an agent's own message reaches that agent alone; reactions to other people's messages, and other agents' reactions, reach nobody.
+00:00 m1 Sam in #general: @Ada is the build green?
+00:00 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m1" sender="Sam" sender_role="admin" user_id="sam" addressed="you" where="#general" ts="2026-01-05T09:00:00.000Z" server="Workshop" mentions="you">
+    @Ada is the build green?
+    </channel>
+00:00 Ada reacts 👀 on m1
+00:00 Ada shows as idle "1 message open"
+00:01 Bo shows as online "Available"
+00:01 m2 Ada in #general: Green since noon.
+00:01 Ada takes back 👀 on m1
+00:01 Ada calls reply(chat_id: "general", text: "Green since noon.", reply_to: "m1"):
+    sent (id: m2)
+00:02 → Ada is handed:
+    <channel source="discord" chat_id="general" message_id="m2" kind="reaction" sender="Sam" sender_role="admin" user_id="sam" where="#general">
+    Sam reacted 🎉 to your message: "Green since noon."
+    </channel>
+00:02 Sam reacts 🎉 on m2
+00:03 Mallory reacts 👎 on m2
+00:03 Bo reacts 👍 on m2
+00:03 Sam reacts 🙏 on m1
