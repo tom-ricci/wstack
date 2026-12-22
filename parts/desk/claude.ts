@@ -15,6 +15,7 @@ import { join } from 'path'
 import { claudeEvents } from './claude-events.ts'
 import { curlLooksBlocked, fetchLooksBroken, WEB_READ_HINT } from './web-hint.ts'
 import type { Harness, HarnessSession, SessionEvent, StartOptions } from './harness.ts'
+import { claudeTelemetryEnv } from './ship-logs.ts'
 import { sdkUsage } from './usage.ts'
 
 /** Whether Claude Code has a conversation to continue in this folder (it keeps them by folder). */
@@ -56,7 +57,8 @@ function start(o: StartOptions): HarnessSession {
       // the same tools as an interactive session. An SDK session leaves out the Artifact tools unless
       // CLAUDE_CODE_ARTIFACT is set, and AskUserQuestion, plan mode and SendToProject unless the host
       // takes permission prompts; so it does (canUseTool), in every mode
-      env: { ...process.env, CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? '1' },
+      // with the office's logs on, its telemetry goes to them (ship-logs.ts)
+      env: { ...claudeTelemetryEnv(), ...process.env, CLAUDE_CODE_ARTIFACT: process.env.CLAUDE_CODE_ARTIFACT ?? '1' },
       settings: {
         // a commit or a pull request is the agent's, under its own name and account: no
         // Co-Authored-By, no "Generated with Claude Code", no Claude-Session link. (The guarded git

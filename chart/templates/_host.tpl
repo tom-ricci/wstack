@@ -39,6 +39,10 @@ agent's own when it has it, the office's when not (key by key: an agent's false 
 wstack/coworkers: {{ $h.coworkers | quote }}
 wstack/lan: {{ $h.lan | quote }}
 wstack/blind: {{ $h.blind | quote }}
+{{- $logs := .root.Values.logs | default dict }}
+{{- if and $logs.enabled (has $h.id ($logs.readers | default list)) }}
+wstack/reads-logs: "true"
+{{- end }}
 {{- end }}
 
 {{/* The agent pod's own fields: its priority, its user namespace (with docker), its runtime (with a GPU). */}}

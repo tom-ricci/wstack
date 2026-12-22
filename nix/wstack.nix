@@ -1,6 +1,6 @@
 /**
   wstack, packaged: the workspace's sources (parts/ and programs/) with node_modules beside them,
-  at $out/lib/wstack, and wstack, wstack-desk, wstack-say and idle-nudge in $out/bin.
+  at $out/lib/wstack, and wstack, wstack-desk, wstack-say, wstack-logs and idle-nudge in $out/bin.
 
   The npm dependencies are a fixed-output derivation of bun.lock: when bun.lock changes, depsHash
   has to change with it. Build once with lib.fakeHash and take the hash nix prints.
@@ -89,6 +89,7 @@ runCommand "wstack" { passthru = { inherit deps; }; } ''
   chmod +x $out/bin/wstack
   ${tool "wstack-desk" "parts/desk/host.ts"}
   ${tool "wstack-say" "parts/desk/say.ts"}
+  ${tool "wstack-logs" "parts/desk/logs-query.ts"}
   ${tool "wstack-codex-tools" "parts/desk/codex/tools.ts"}
   ${tool "wstack-codex-hook" "parts/desk/codex/hook.ts"}
   ${tool "wstack-blind-run" "parts/blind/run.ts"}

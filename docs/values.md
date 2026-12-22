@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -326,6 +326,21 @@ Type: object.
 | `blind.resources` | object |  | a run pod's resources, as an agent's: none by default |
 | `blind.resources.cpu` | string \| number |  | a cpu cap, e.g. "4" or 500m |
 | `blind.resources.memory` | string |  | a memory cap, e.g. 8Gi |
+
+## logs
+
+the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, in a ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails and why, which programs agents reach for and don't have. What an agent's home already holds goes in on the first start. They hold everything the agents see and say, private conversations and any secret one printed among it (well-known kinds of credentials are taken out, which isn't all of them), so nobody reads them but whoever runs the cluster and the agents in readers
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `logs.enabled` | boolean | `false` | keep every agent's transcripts and telemetry in a store of the office's own |
+| `logs.readers` | list of string | `[]` | ids of the agents that may read everyone's logs, with wstack-logs |
+| `logs.storage` | string | `50Gi` | the store's volume: ten busy agents make about 5 GB a year |
+| `logs.image` | string | `"docker.io/clickhouse/clickhouse-server:26.12.3.7@sha256:c52c6d004b4aa8e198b915b142604d6cd1f54a7507c8f506b8b22432b9c56507"` | the store's image (ClickHouse) |
+| `logs.resources` | object | `{ requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 2Gi } }` | what the store and the collector may use (raw Kubernetes resources). They give way to the office's essential parts on a full node, and catch up afterwards |
+| `logs.collectorResources` | object | `{ requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 1Gi } }` | what the collector may use (raw Kubernetes resources) |
 
 ## env
 

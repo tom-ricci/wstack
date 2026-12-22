@@ -1,0 +1,356 @@
+{{- $logs := .Values.logs | default dict -}}
+{{- if $logs.enabled }}
+{{- $ns := .Release.Namespace -}}
+{{- $existing := lookup "v1" "Secret" $ns "logs" -}}
+{{- $old := ($existing.data | default dict) -}}
+{{- $ids := list }}{{ range .Values.agents }}{{ $ids = append $ids .id }}{{ end -}}
+{{- range $logs.readers }}{{ if not (has . $ids) }}{{ fail (printf "logs.readers: there is no agent %s" .) }}{{ end }}{{ end -}}
+# the office's logs (parts/logs): what every agent's session writes down, kept in ClickHouse. The
+# agents reach only the collector, each with a token of its own, and it alone writes to the store.
+# The agents in logs.readers may also ask the store, as a user that can only read.
+# The tokens and the store's two passwords are made here, and kept across upgrades
+apiVersion: v1
+kind: Secret
+metadata:
+  name: logs
+  namespace: {{ $ns }}
+type: Opaque
+data:
+  # not an agent's id: ids have no dot
+  store.collector: {{ get $old "store.collector" | default (randAlphaNum 40 | b64enc) }}
+  store.reader: {{ get $old "store.reader" | default (randAlphaNum 40 | b64enc) }}
+  {{- range $ids }}
+  {{ . }}: {{ get $old . | default (randAlphaNum 40 | b64enc) }}
+  {{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: logs-store
+  namespace: {{ $ns }}
+data:
+  # small: an office's logs are little for ClickHouse, which by default takes most of the machine
+  # and logs a great deal about itself
+  config.xml: |
+    <clickhouse>
+      <logger><level>warning</level><console>1</console><log remove="1"/><errorlog remove="1"/></logger>
+      <listen_host replace="replace">0.0.0.0</listen_host>
+      <max_server_memory_usage_to_ram_ratio>0.8</max_server_memory_usage_to_ram_ratio>
+      <mark_cache_size>67108864</mark_cache_size>
+      <uncompressed_cache_size>0</uncompressed_cache_size>
+      <max_concurrent_queries>40</max_concurrent_queries>
+      <background_pool_size>4</background_pool_size>
+      <merge_tree>
+        <number_of_free_entries_in_pool_to_execute_mutation>2</number_of_free_entries_in_pool_to_execute_mutation>
+        <number_of_free_entries_in_pool_to_lower_max_size_of_merge>2</number_of_free_entries_in_pool_to_lower_max_size_of_merge>
+        <number_of_free_entries_in_pool_to_execute_optimize_entire_partition>2</number_of_free_entries_in_pool_to_execute_optimize_entire_partition>
+      </merge_tree>
+      {{- range list "query_log" "query_thread_log" "query_views_log" "query_metric_log" "part_log" "trace_log" "text_log" "metric_log" "asynchronous_metric_log" "asynchronous_insert_log" "processors_profile_log" "latency_log" "error_log" "opentelemetry_span_log" "session_log" "background_schedule_pool_log" }}
+      <{{ . }} remove="1"/>
+      {{- end }}
+    </clickhouse>
+  # no default user: the collector, which owns the one database, and the readers, who only read it
+  # (nor can they reach files or the network from a query: that needs grants they don't have)
+  users.xml: |
+    <clickhouse>
+      <profiles>
+        <reader>
+          <readonly>2</readonly>
+          <max_execution_time>120</max_execution_time>
+        </reader>
+      </profiles>
+      <users>
+        <default remove="remove"/>
+        <collector>
+          <password from_env="COLLECTOR_PASSWORD"/>
+          <networks><ip>::/0</ip></networks>
+          <profile>default</profile>
+          <quota>default</quota>
+          <grants><query>GRANT ALL ON wstack.*</query></grants>
+        </collector>
+        <reader>
+          <password from_env="READER_PASSWORD"/>
+          <networks><ip>::/0</ip></networks>
+          <profile>reader</profile>
+          <quota>default</quota>
+          <grants><query>GRANT SELECT ON wstack.*</query></grants>
+        </reader>
+      </users>
+    </clickhouse>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: logs-store
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "logs-store") | nindent 4 }}
+spec:
+  serviceName: logs-store
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "logs-store") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "logs-store") | nindent 8 }}
+      annotations:
+        # raise it when the config above changes, to restart the store with it
+        wstack/config: "1"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # like the agents: when a node is full, the logs give way before the office does. What isn't
+      # kept meanwhile is sent once the store is back
+      priorityClassName: wstack-agent
+      securityContext:
+        runAsUser: 65531
+        runAsGroup: 65531
+        runAsNonRoot: true
+        fsGroup: 65531
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: clickhouse
+          image: {{ $logs.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: [/usr/bin/clickhouse, server, --config-file=/etc/clickhouse-server/config.xml]
+          env:
+            - name: COLLECTOR_PASSWORD
+              valueFrom: { secretKeyRef: { name: logs, key: store.collector } }
+            - name: READER_PASSWORD
+              valueFrom: { secretKeyRef: { name: logs, key: store.reader } }
+          ports:
+            - containerPort: 8123
+          readinessProbe:
+            httpGet:
+              path: /ping
+              port: 8123
+            periodSeconds: 5
+          resources:
+            {{- toYaml $logs.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: logs-store
+              mountPath: /var/lib/clickhouse
+            - name: config
+              mountPath: /etc/clickhouse-server/config.d/wstack.xml
+              subPath: config.xml
+              readOnly: true
+            - name: config
+              mountPath: /etc/clickhouse-server/users.d/wstack.xml
+              subPath: users.xml
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: logs-store
+  volumeClaimTemplates:
+    - metadata:
+        name: logs-store
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ $logs.storage | default "50Gi" }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: logs-store
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "logs-store") | nindent 4 }}
+  ports:
+    - port: 8123
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: logs
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wstack.labels" (dict "role" "logs") | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "wstack.labels" (dict "role" "logs") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wstack.labels" (dict "role" "logs") | nindent 8 }}
+      annotations:
+        # it reads the agents' tokens when it starts: a new agent restarts it
+        checksum/agents: {{ join "," $ids | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      priorityClassName: wstack-agent
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        fsGroup: 65532
+      containers:
+        - name: logs
+          image: {{ include "wstack.image" (dict "root" $ "part" "program" "image" .Values.programImage) | quote }}
+          imagePullPolicy: {{ include "wstack.pullPolicy" $ }}
+          command: [bun, /opt/wstack/parts/logs/logs.ts]
+          env:
+            - name: WSTACK_LOGS_STORE
+              value: http://logs-store.{{ $ns }}.svc:8123
+            - name: WSTACK_LOGS_STORE_PASSWORD
+              valueFrom: { secretKeyRef: { name: logs, key: store.collector } }
+            - name: WSTACK_LOGS_TOKENS
+              value: /secrets/agents
+            - name: HOME
+              value: /tmp
+          ports:
+            - containerPort: 8770
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8770
+            periodSeconds: 5
+          resources:
+            {{- toYaml $logs.collectorResources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: tokens
+              mountPath: /secrets/agents
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tokens
+          secret:
+            secretName: logs
+            defaultMode: 288 # 0440
+            items:
+              {{- range $ids }}
+              - key: {{ . }}
+                path: {{ . }}
+              {{- else }} []
+              {{- end }}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: logs
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "logs") | nindent 4 }}
+  ports:
+    - port: 8770
+---
+# the collector: the agents reach it, and it reaches the store
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: logs
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: logs
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/role: agent
+      ports:
+        - port: 8770
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: logs-store
+      ports:
+        - port: 8123
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+---
+# the store: the collector and the readers reach it, and it reaches nothing
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: logs-store
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: logs-store
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              wstack/role: logs
+        - podSelector:
+            matchLabels:
+              wstack/role: agent
+              wstack/reads-logs: "true"
+      ports:
+        - port: 8123
+  egress: []
+---
+# every agent's way to the collector
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-logs
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: agent
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: logs
+      ports:
+        - port: 8770
+---
+# the readers' way to the store
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agents-read-logs
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: agent
+      wstack/reads-logs: "true"
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: logs-store
+      ports:
+        - port: 8123
+{{- end }}
