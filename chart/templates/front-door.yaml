@@ -10,7 +10,9 @@
   "publicUrl" ($fd.publicUrl | default "")
   "client" "/opt/wstack/dist/wstack.mjs"
 -}}
-{{- if $fd.keysSecret }}{{ $_ := set $config "keysFile" "/keys/keys.json" }}{{ end -}}
+{{- $_ := set $config "keysFile" (ternary (list "/config/keys.json" "/keys/keys.json") (list "/config/keys.json") (not (empty $fd.keysSecret))) -}}
+{{- $keys := list -}}
+{{- range $name, $hash := ($fd.keys | default dict) }}{{ $keys = append $keys (dict "name" $name "hash" $hash) }}{{ end -}}
 # the front door (parts/front-door): agents outside the office open lines to its agents with a key.
 # A program of the post office: it holds the keys and its program token, nothing else of the office's
 apiVersion: v1
@@ -20,6 +22,9 @@ metadata:
   namespace: {{ $ns }}
 data:
   front-door.json: {{ toPrettyJson $config | quote }}
+  # frontDoor.keys, by hash. The door reads it again when it changes, so it isn't in the checksum
+  # that restarts the pod
+  keys.json: {{ toPrettyJson $keys | quote }}
 ---
 # the keys made with `wstack door keys add` (by hash). Kept when the release is uninstalled
 apiVersion: v1

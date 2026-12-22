@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { Lines } from '@wstack/post-office/lines.ts'
 import { createApp } from './frontdoor.ts'
-import { Keys, hashKey, newKey, readKeysFile } from './keys.ts'
+import { followKeysFiles, Keys, hashKey, newKey, readKeysFile } from './keys.ts'
 import type { Line } from './protocol.ts'
 
 // the door in front of a post office's lines (no agents' sessions here: what an agent writes is
@@ -89,6 +89,42 @@ describe('the front door', () => {
     expect(keys.list().map(k => [k.name, k.source])).toEqual([['from sops', 'file'], ['hashed', 'file'], ['laptop', 'api']])
     expect(keys.revoke('laptop')).toBe('revoked')
     expect((await as(made)('GET', '/v1/me')).status).toBe(401)
+  })
+
+  test('a changed keys file is read again: new keys work, dropped ones stop, and a broken file changes nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'door-'))
+    const [chart, secret] = [join(dir, 'chart.json'), join(dir, 'secret.json')]
+    const [a, b, c] = [newKey(), newKey(), newKey()]
+    const { keys, as } = door()
+    const made = keys.add('made here')
+    writeFileSync(chart, '[]')
+    writeFileSync(secret, JSON.stringify([{ name: 'a', key: a }]))
+    const said: string[] = []
+    const look = followKeysFiles([chart, secret], keys, l => said.push(l))
+    const works = async () => (await Promise.all([a, b, c, made].map(async k => (await as(k)('GET', '/v1/me')).status === 200)))
+    expect(await works()).toEqual([true, false, false, true])
+    look()
+    expect(said).toEqual([])
+
+    writeFileSync(chart, JSON.stringify([{ name: 'b', hash: hashKey(b) }, { name: 'c', hash: hashKey(c) }]))
+    writeFileSync(secret, '[]')
+    look()
+    expect(await works()).toEqual([false, true, true, true])
+    expect(said).toEqual(['the keys files changed: 2 keys from them now'])
+
+    writeFileSync(chart, '[{ "name": "b"')
+    look()
+    look()
+    expect(await works()).toEqual([false, true, true, true])
+    expect(said).toHaveLength(2)
+    expect(said[1]).toContain("can't be used, so the keys from before stay")
+    // the hash of something too short to be a key opens nothing
+    writeFileSync(chart, JSON.stringify([{ name: 'short', hash: hashKey('sbk_') }]))
+    look()
+    expect((await as('sbk_')('GET', '/v1/me')).status).toBe(401)
+    // at the start a bad file is an error
+    writeFileSync(chart, '[{ "name": "b"')
+    expect(() => followKeysFiles([chart], keys, () => {})).toThrow()
   })
 
   test('the limits: 60 messages an hour per key', async () => {

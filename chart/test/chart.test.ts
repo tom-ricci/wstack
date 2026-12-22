@@ -149,7 +149,7 @@ describe.skipIf(!helm)('the Helm chart', () => {
   test('the front door: a program pod of its own, with a token, its keys, and one port', () => {
     const docs = render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://door.test', keysSecret: 'door-keys' } })
     const config = JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!)
-    expect(config).toEqual({ port: 8780, host: '0.0.0.0', db: '/data/keys.sqlite', publicUrl: 'https://door.test', client: '/opt/wstack/dist/wstack.mjs', keysFile: '/keys/keys.json' })
+    expect(config).toEqual({ port: 8780, host: '0.0.0.0', db: '/data/keys.sqlite', publicUrl: 'https://door.test', client: '/opt/wstack/dist/wstack.mjs', keysFile: ['/config/keys.json', '/keys/keys.json'] })
     const pod = find(docs, 'Deployment', 'front-door').spec.template.spec
     expect(pod.automountServiceAccountToken).toBe(false)
     expect(pod.containers[0].env.find((e: any) => e.name === 'WSTACK_PROGRAM_TOKEN').valueFrom.secretKeyRef).toEqual({ name: 'programs', key: 'front-door' })
@@ -193,7 +193,18 @@ describe.skipIf(!helm)('the Helm chart', () => {
         ports: [{ port: 8780 }],
       },
     ])
-    expect(JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!).keysFile).toBeUndefined()
+    expect(JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!).keysFile).toEqual(['/config/keys.json'])
+  })
+
+  test("the front door's keys from the values: by hash, and a change doesn't restart it", () => {
+    const door = (keys?: object) => render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://door.test', ...(keys ? { keys } : {}) } })
+    const hash = 'ab'.repeat(32)
+    const [without, one] = [door(), door({ 'laptop claude': hash })]
+    expect(JSON.parse(find(without, 'ConfigMap', 'front-door').data!['keys.json']!)).toEqual([])
+    expect(JSON.parse(find(one, 'ConfigMap', 'front-door').data!['keys.json']!)).toEqual([{ name: 'laptop claude', hash }])
+    expect(find(one, 'Deployment', 'front-door').spec).toEqual(find(without, 'Deployment', 'front-door').spec)
+    // the key itself has no place there
+    expect(() => door({ laptop: `sbk_${'a'.repeat(40)}` })).toThrow()
   })
 
   test("the manager's bot: its own token, the team's admins and servers", () => {

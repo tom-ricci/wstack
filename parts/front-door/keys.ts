@@ -41,6 +41,29 @@ export function readKeysFile(path: string): FileKey[] {
   })
 }
 
+/**
+ * Reads the keys files, and again whenever one changes (the kubelet puts a changed Secret or
+ * ConfigMap in the pod within a minute or two). At the start a bad file is an error; later the keys
+ * from before stay until it is right again. Returns what looks at them once more, for the timer.
+ */
+export function followKeysFiles(paths: string[], keys: Keys, log: (line: string) => void): () => void {
+  const read = () => paths.map(p => readFileSync(p, 'utf8')).join('\0')
+  let last = read()
+  keys.setFileKeys(paths.flatMap(readKeysFile))
+  return () => {
+    try {
+      const now = read()
+      if (now === last) return
+      last = now
+      const all = paths.flatMap(readKeysFile)
+      keys.setFileKeys(all)
+      log(`the keys files changed: ${all.length} keys from them now`)
+    } catch (e) {
+      log(`the keys files changed, but can't be used, so the keys from before stay: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+}
+
 type KeyRow = { hash: string; name: string; created: string }
 
 export class Keys {
@@ -51,11 +74,18 @@ export class Keys {
     this.db = new Database(path, { create: true, strict: true })
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;')
     this.db.exec('CREATE TABLE IF NOT EXISTS keys (hash TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created TEXT NOT NULL)')
-    for (const key of fileKeys) this.fileKeys.set(key.hash, key)
+    this.setFileKeys(fileKeys)
+  }
+
+  /** The keys the host hands in now, in place of the ones before: one no longer among them is revoked. */
+  setFileKeys(fileKeys: FileKey[]): void {
+    this.fileKeys = new Map(fileKeys.map(key => [key.hash, key]))
   }
 
   /** Whose a key is, or null for an unknown or revoked one. */
   whoIs(key: string): string | null {
+    // a hash can be of anything, a key made wrong (sbk_ and nothing after it) too
+    if (!KEY.test(key)) return null
     const hash = hashKey(key)
     const file = this.fileKeys.get(hash)
     if (file) return file.name
