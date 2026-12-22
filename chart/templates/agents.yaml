@@ -77,7 +77,8 @@ spec:
             - name: IS_SANDBOX
               value: "1"
             {{- include "wstack.agentEnv" (dict "root" $ "agent" $agent) | nindent 12 }}
-            # how the agent sits on the machine (_host.tpl): DOCKER_HOST, the GPU's capabilities
+            # how the agent sits on the machine (_host.tpl): DOCKER_HOST, its desktop, the GPU's
+            # capabilities
             {{- with include "wstack.hostEnv" (dict "root" $ "agent" $agent) }}
             {{- . | trim | nindent 12 }}
             {{- end }}
@@ -107,7 +108,7 @@ spec:
             {{- with concat ($values.volumeMounts | default list) ($agent.volumeMounts | default list) }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-            # how the agent sits on the machine (_host.tpl): the docker socket
+            # how the agent sits on the machine (_host.tpl): the docker socket, the desktop's
             {{- with include "wstack.hostMounts" (dict "root" $ "agent" $agent) }}
             {{- . | trim | nindent 12 }}
             {{- end }}
@@ -117,6 +118,10 @@ spec:
               drop: [ALL]
         # how the agent sits on the machine (_host.tpl): its docker daemon
         {{- with include "wstack.dockerSidecar" (dict "root" $ "agent" $agent) }}
+        {{- . | trim | nindent 8 }}
+        {{- end }}
+        # and its desktop
+        {{- with include "wstack.desktopSidecar" (dict "root" $ "agent" $agent) }}
         {{- . | trim | nindent 8 }}
         {{- end }}
       volumes:
@@ -134,7 +139,8 @@ spec:
         {{- with concat ($values.volumes | default list) ($agent.volumes | default list) }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-        # how the agent sits on the machine (_host.tpl): the docker daemon's folders
+        # how the agent sits on the machine (_host.tpl): the docker daemon's folders,
+        # the desktop's
         {{- with include "wstack.hostVolumes" (dict "root" $ "agent" $agent) }}
         {{- . | trim | nindent 8 }}
         {{- end }}

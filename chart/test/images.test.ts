@@ -35,7 +35,7 @@ const office = {
   servers: ['900'],
   bot: { enabled: true },
   agents: [
-    { id: 'ada', botId: '101' },
+    { id: 'ada', botId: '101', desktop: true },
     { id: 'bo', botId: '102', image: 'registry.example/bo:7' },
   ],
   programs: {
@@ -54,6 +54,7 @@ describe.skipIf(!helm)('the images', () => {
     const at = (part: string) => `ghcr.io/tom-ricci/wstack-${part}:${appVersion}`
     expect(all).toEqual({
       'agent-ada/agent': at('agent'),
+      'agent-ada/desktop': at('desktop'),
       // an agent's own image wins
       'agent-bo/agent': 'registry.example/bo:7',
       'manager/manager': at('manager'),

@@ -119,6 +119,51 @@ describe.skipIf(!helm)('how the agents sit on the machine', () => {
     expect(env(agentContainer(docs, 'bo')).DOCKER_HOST).toBeUndefined()
   })
 
+  test('desktop: a sidecar as locked down as the agent, found on localhost and by its sockets', () => {
+    const plain = render(office)
+    expect(pod(plain, 'ada').shareProcessNamespace).toBeUndefined()
+    expect(env(agentContainer(plain, 'ada')).WAYLAND_DISPLAY).toBeUndefined()
+
+    // on for the office, off for bo
+    const docs = render(withAgents({}, { desktop: false }, { desktop: { enabled: true, resources: { memory: '3Gi' } } }))
+    expect(pod(docs, 'bo').containers.map((c: any) => c.name)).toEqual(['agent'])
+    expect(pod(docs, 'bo').shareProcessNamespace).toBeUndefined()
+    const ada = pod(docs, 'ada')
+    // agent-desktop reads who an app is from its process id
+    expect(ada.shareProcessNamespace).toBe(true)
+    const desktop = ada.containers.find((c: any) => c.name === 'desktop')
+    expect(desktop.image).toBe('wstack-desktop:latest')
+    expect(desktop.securityContext).toEqual({ allowPrivilegeEscalation: false, capabilities: { drop: ['ALL'] } })
+    expect(desktop.resources).toEqual({ requests: { cpu: '10m', memory: '64Mi' }, limits: { memory: '3Gi' } })
+    expect(env(desktop)).toEqual({ WSTACK_DESKTOP_RESOLUTION: '1280x720', WSTACK_DESKTOP_PORT: '8792', WSTACK_DESKTOP_CDP_PORT: '9333' })
+    // the browser's profile is in the agent's home
+    expect(desktop.volumeMounts).toContainEqual({ name: 'home', mountPath: '/home/claude' })
+    expect(desktop.volumeMounts).toContainEqual({ name: 'desktop', mountPath: '/run/desktop' })
+    expect(ada.volumes).toContainEqual({ name: 'desktop-shm', emptyDir: { medium: 'Memory', sizeLimit: '512Mi' } })
+    const agent = agentContainer(docs, 'ada')
+    expect(agent.volumeMounts).toContainEqual({ name: 'desktop', mountPath: '/run/desktop' })
+    expect(env(agent)).toMatchObject({
+      XDG_RUNTIME_DIR: '/run/desktop/session',
+      DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/desktop/session/bus',
+      WAYLAND_DISPLAY: 'wayland-1',
+      AGENT_BROWSER_CONFIG: '/run/desktop/agent-browser.json',
+      SCREEN_RELAY_URL: 'http://127.0.0.1:8792',
+    })
+    // only an agent that has one is told about it
+    const told = (id: string) => find(docs, 'ConfigMap', `agent-${id}`).data!['policy.md']
+    expect(told('ada')).toContain('agent-browser')
+    expect(told('bo')).not.toContain('agent-browser')
+
+    // an agent's own, key by key, or just true
+    const own = render(withAgents({ desktop: { enabled: true, resolution: '1600x900', resources: { cpu: '2' } } }, { desktop: true }, { desktop: { resources: { memory: '3Gi' } } }))
+    const sidecar = (id: string) => pod(own, id).containers.find((c: any) => c.name === 'desktop')
+    expect(env(sidecar('ada')).WSTACK_DESKTOP_RESOLUTION).toBe('1600x900')
+    expect(sidecar('ada').resources.limits).toEqual({ cpu: '2', memory: '3Gi' })
+    expect(env(sidecar('bo')).WSTACK_DESKTOP_RESOLUTION).toBe('1280x720')
+    // sway and the encoder want an even size
+    expect(() => render(withAgents({ desktop: { enabled: true, resolution: '1281x720' } }))).toThrow()
+  })
+
   test("docker's runc takes the cgroup path out of a container's config, whichever form the bundle comes in", () => {
     const docs = render(withAgents({ docker: true }))
     const dir = mkdtempSync(join(tmpdir(), 'docker-runc-'))

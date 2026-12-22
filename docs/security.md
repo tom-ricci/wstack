@@ -9,6 +9,7 @@ are Kubernetes objects the chart makes, so `helm template` shows every one of th
 - [The locked model services](#the-locked-model-services)
 - [airlock's approvals](#airlocks-approvals)
 - [Docker in a user namespace](#docker-in-a-user-namespace)
+- [An agent's desktop](#an-agents-desktop)
 - [Secrets](#secrets)
 - [What is not covered](#what-is-not-covered)
 - [Reporting a vulnerability](#reporting-a-vulnerability)
@@ -137,6 +138,22 @@ namespace only (dockerd makes namespaces, mounts and its own network). Its conta
 cgroup of their own (the daemon's runc leaves it out, since the pod's user namespace isn't given
 its cgroup), so a container's own limits are refused, but the pod's limits hold for all of them. Its images and containers go with the pod. The node needs Linux 6.3+, idmapped
 mounts on its filesystems, and containerd 2.0+.
+
+## An agent's desktop
+
+An agent with `desktop` gets a browser and a screen in a second container of its pod, as the
+agent's own user with no privileges. Take the two as one: they share the home, the network and the
+processes, so the container is there for its image, not as a wall.
+
+- **The agent can use every login in the browser,** and read its cookies from the profile in its
+  home, which backups of the home hold too (encrypted). Sign it in only to accounts it may act as.
+- **A page is a stranger's text,** like any other an agent reads. What stands between a page and an
+  account is the agent's instructions: anything that posts, sends, deletes, pays or changes
+  settings needs an admin's OK first. Nothing in code enforces that.
+- **Nothing outside the pod reaches it.** screen-relay and Chromium's DevTools listen on localhost
+  only. They ask for no token there, so whatever runs in the pod can use them.
+- **Chromium saves no passwords** (a managed policy), and keeps its own sandbox where the node
+  lets it have user namespaces.
 
 ## Secrets
 

@@ -1,5 +1,5 @@
 {{/*
-How an agent sits on the machine: its devices, its docker, its network, the ports it serves and
+How an agent sits on the machine: its devices, its docker, its desktop, its network, the ports it serves and
 what it may use. agents.yaml includes these in blocks of their own.
 */}}
 
@@ -19,6 +19,12 @@ agent's own when it has it, the office's when not (key by key: an agent's false 
 {{- range $k := list "coworkers" "lan" }}{{ $_ := set $out $k (ternary (index $an $k) (index $on $k) (hasKey $an $k) | default false) }}{{ end -}}
 {{- $_ := set $out "docker" (ternary $a.docker $v.docker (hasKey $a "docker") | default false) -}}
 {{- $_ := set $out "blind" (ternary $a.blind ($v.blind | default dict).enabled (hasKey $a "blind") | default false) -}}
+{{- /* desktop: key by key like the rest, and an agent's plain true or false is its enabled */ -}}
+{{- $desk := $v.desktop | default dict -}}
+{{- $own := ternary (dict "enabled" $a.desktop) ($a.desktop | default dict) (kindIs "bool" $a.desktop) -}}
+{{- $_ := set $out "desktop" (ternary $own.enabled $desk.enabled (hasKey $own "enabled") | default false) -}}
+{{- $_ := set $out "desktopResolution" ($own.resolution | default $desk.resolution) -}}
+{{- $_ := set $out "desktopResources" (merge (dict) ($own.resources | default dict) ($desk.resources | default dict)) -}}
 {{- $or := $v.resources | default dict -}}
 {{- $ar := $a.resources | default dict -}}
 {{- range $k := list "cpu" "memory" }}{{ with ternary (index $ar $k) (index $or $k) (hasKey $ar $k) }}{{ $_ := set $out $k (toString .) }}{{ end }}{{ end -}}
@@ -53,6 +59,10 @@ priorityClassName: wstack-agent
 # a user namespace of the pod's own: root in it (the docker daemon's) is nobody on the node
 hostUsers: false
 {{- end }}
+{{- if $h.desktop }}
+# agent-desktop asks the desktop's apps who they are by their process ids, so it has to see them
+shareProcessNamespace: true
+{{- end }}
 {{- if $h.gpu }}{{ with ((.root.Values.devicePlugins | default dict).gpu | default dict).runtimeClassName }}
 runtimeClassName: {{ . }}
 {{- end }}{{ end }}
@@ -64,6 +74,20 @@ runtimeClassName: {{ . }}
 {{- if $h.docker }}
 - name: DOCKER_HOST
   value: unix:///run/docker/docker.sock
+{{- end }}
+{{- if $h.desktop }}
+# its desktop (parts/desktop): what agent-browser, agent-desktop and screen-relay find it by, and any
+# program with a window
+- name: XDG_RUNTIME_DIR
+  value: /run/desktop/session
+- name: DBUS_SESSION_BUS_ADDRESS
+  value: unix:path=/run/desktop/session/bus
+- name: WAYLAND_DISPLAY
+  value: wayland-1
+- name: AGENT_BROWSER_CONFIG
+  value: /run/desktop/agent-browser.json
+- name: SCREEN_RELAY_URL
+  value: http://127.0.0.1:{{ .root.Values.desktop.port }}
 {{- end }}
 {{- $env := merge (dict) (.agent.env | default dict) (.root.Values.env | default dict) -}}
 {{- if and $h.gpu (not (hasKey $env "NVIDIA_DRIVER_CAPABILITIES")) }}
@@ -125,6 +149,11 @@ ports:
 - name: docker-socket
   mountPath: /run/docker
 {{- end }}
+{{- if $h.desktop }}
+# the desktop's sockets
+- name: desktop
+  mountPath: /run/desktop
+{{- end }}
 {{- end }}
 
 {{/*
@@ -175,6 +204,42 @@ to the agent's group (1500), so only the agent uses it.
 {{- end }}
 {{- end }}
 
+{{/*
+The desktop beside the agent (a list item, maybe none): parts/desktop's image, as the agent's own
+user and as locked down as the agent. The two share the pod's network, so the browser's DevTools
+and screen-relay are on localhost for the agent and for nobody else; a folder for the sockets; and
+the home, where the browser's profile and downloads are.
+*/}}
+{{- define "wstack.desktopSidecar" -}}
+{{- $h := include "wstack.host" . | fromJson -}}
+{{- if $h.desktop }}
+{{- $desk := .root.Values.desktop }}
+- name: desktop
+  image: {{ include "wstack.image" (dict "root" .root "part" "desktop" "image" $desk.image) | quote }}
+  imagePullPolicy: {{ include "wstack.pullPolicy" .root }}
+  env:
+    - name: WSTACK_DESKTOP_RESOLUTION
+      value: {{ $h.desktopResolution | quote }}
+    - name: WSTACK_DESKTOP_PORT
+      value: {{ $desk.port | quote }}
+    - name: WSTACK_DESKTOP_CDP_PORT
+      value: {{ $desk.browserPort | quote }}
+  {{- include "wstack.agentResources" (dict "host" $h.desktopResources "devices" false) | nindent 2 }}
+  volumeMounts:
+    - name: desktop
+      mountPath: /run/desktop
+    # Chromium's shared memory: a container gets 64 MB, which big pages run out of
+    - name: desktop-shm
+      mountPath: /dev/shm
+    - name: home
+      mountPath: /home/claude
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop: [ALL]
+{{- end }}
+{{- end }}
+
 {{/* The volumes the machine's parts need (list items, maybe none). */}}
 {{- define "wstack.hostVolumes" -}}
 {{- $h := include "wstack.host" . | fromJson -}}
@@ -188,6 +253,14 @@ to the agent's group (1500), so only the agent uses it.
     name: docker-runc
     # 0755, written in decimal: YAML parsers differ on a leading 0
     defaultMode: 493
+{{- end }}
+{{- if $h.desktop }}
+- name: desktop
+  emptyDir: {}
+- name: desktop-shm
+  emptyDir:
+    medium: Memory
+    sizeLimit: 512Mi
 {{- end }}
 {{- end }}
 

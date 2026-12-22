@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`desktop`](#desktop) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -530,6 +530,7 @@ Each entry needs `id`.
 | `agents[].devices.kvm` | boolean |  | /dev/kvm (shared) |
 | `agents[].devices.gpu` | boolean |  | a time slice of an NVIDIA GPU |
 | `agents[].docker` | boolean |  | a docker daemon of the agent's own, in place of the office's docker |
+| `agents[].desktop` | any |  | a desktop of the agent's own: true or false, or key by key over the office's desktop |
 | `agents[].blind` | boolean |  | this agent may start blind research runs, over the office's blind.enabled |
 | `agents[].network.coworkers` | boolean |  | reach, and be reached by, the other agents with coworkers on |
 | `agents[].network.lan` | boolean |  | reach private addresses (10/8, 172.16/12, 192.168/16) |
@@ -540,7 +541,7 @@ Each entry needs `id`.
 | `agents[].ports[].protocol` | "TCP" \| "UDP" |  | TCP if not said |
 | `agents[].ports[].from` | list of string |  | the addresses (CIDRs) let in |
 
-How the agents sit on the machine: their devices, docker, network, the ports they serve and what they may use. Each agent can have its own `devices`, `docker`, `network` and `resources`, which win over these key by key, and its own `ports`:
+How the agents sit on the machine: their devices, docker, desktop, network, the ports they serve and what they may use. Each agent can have its own `devices`, `docker`, `desktop`, `network` and `resources`, which win over these key by key, and its own `ports`:
 
 ```yaml
 - { id: ada, ..., devices: { gpu: true }, docker: true, network: { lan: true },
@@ -585,6 +586,23 @@ Type: boolean. Default: `false`.
 the docker daemon's image (a docker:dind)
 
 Type: string. Default: `"docker.io/library/docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b"`.
+
+## desktop
+
+a desktop of the agent's own, beside it in its pod: a real Chromium on a screen nobody has to look at, for sites that need a browser or a login, and any other program with a window. It drives them with agent-browser, agent-desktop and screen-relay from its shell. The browser's profile is in the agent's home, so logins last. An agent's own is { enabled, resolution, resources }, or just true
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `desktop.enabled` | boolean | `false` | give every agent a desktop |
+| `desktop.image` | string | `""` | wstack-desktop (big: a browser and fonts) |
+| `desktop.resolution` | string | `1280x720` | the screen's size |
+| `desktop.resources` | object |  | caps for each desktop, e.g. { cpu: "2", memory: 3Gi }. None by default, like the agents' |
+| `desktop.resources.cpu` | string \| number |  | a cpu cap, e.g. "4" or 500m |
+| `desktop.resources.memory` | string |  | a memory cap, e.g. 8Gi |
+| `desktop.port` | integer | `8792` | where they listen, on the pod's localhost: screen-relay, and Chromium's DevTools |
+| `desktop.browserPort` | integer | `9333` | the port of Chromium's DevTools, on the pod's localhost |
 
 ## network
 

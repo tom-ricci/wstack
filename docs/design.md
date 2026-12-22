@@ -54,6 +54,7 @@ flowchart LR
 | **programs** ([programs](../programs/)) | a pod each | Send agents messages and ask people things through the post office, each with a token of its own |
 | **front door** ([parts/front-door](../parts/front-door/)) | a program pod of its own | Lets agents outside the office open lines to its agents: private conversations the post office keeps ([lines.ts](../parts/post-office/lines.ts)) |
 | **logs** ([parts/logs](../parts/logs/)) | a collector and a ClickHouse, a pod each (`logs.enabled`) | Keep every agent's transcripts and telemetry, which each desk sends, to ask about later. The office works the same without them |
+| **desktop** ([parts/desktop](../parts/desktop/)) | a container in the agent's own pod (`desktop`) | A screen with a real Chromium on it, which the agent drives from its shell |
 | **egress proxy** | its own pod | The model services' one way out: HTTPS to api.anthropic.com and nothing else |
 
 Everything is one Helm chart ([chart](../chart/)); its values describe the whole office

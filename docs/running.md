@@ -185,6 +185,7 @@ you're sure. Putting the same `id` back brings the agent back with its home.
 | No Remote Control session | The agent needs `remoteControl` and a login of its own: `wstack login <id>`, then `wstack restart <id>`. A Codex agent also needs your phone paired (the code comes at the end of `wstack login <id>`; `wstack pair <id>` makes another), and its log says `remote control: connected` once Codex has enrolled its login |
 | "isn't signed in" notice | The agent's own login lapsed (or a Codex agent was never signed in): `wstack login <id>`, then `wstack restart <id>` |
 | A changed Secret isn't used | Pods read Secrets when they start: `wstack restart <id>`, or `kubectl rollout restart deploy/manager` |
+| An agent says its desktop is gone, or a site shows as boxes or won't load | `kubectl -n <namespace> logs agent-<id>-0 -c desktop`: it starts itself again when a part of it ends, and says which didn't start |
 | The docker sidecar crashes | The node's kernel (6.3+), idmapped mounts and containerd (2.0+): [the chart's README](../chart/README.md#how-the-agents-sit-on-the-machine) |
 | `/wstack` doesn't show in Discord | The office bot was invited without `applications.commands`, or the server is neither in `servers` nor the server of `bot.opsChannel` or `bot.announcements` |
 

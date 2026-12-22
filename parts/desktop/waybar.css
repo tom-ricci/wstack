@@ -1,0 +1,5 @@
+* { font-family: "Noto Sans", sans-serif; font-size: 12px; min-height: 0; border: none; border-radius: 0; }
+window#waybar { background: #20242c; color: #e6e8ec; }
+#workspaces button { padding: 0 10px; color: #aab0bb; }
+#workspaces button.focused { color: #ffffff; background: #39404d; }
+#window, #clock, #tray { padding: 0 10px; }
