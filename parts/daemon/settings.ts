@@ -51,10 +51,11 @@ export function problems(s: Settings): string[] {
   if (!list(s.agents)) found.push('agents: a list of agents\' ids is needed')
   if (s.chats !== undefined && !['off', 'own', 'all'].includes(s.chats)) found.push('chats: off, own or all')
   const check = s.check ?? {}
-  for (const key of Object.keys(check)) if (!['allow', 'deny', 'rules', 'model', 'timeout'].includes(key)) found.push(`no setting ${JSON.stringify(`check.${key}`)}`)
+  for (const key of Object.keys(check)) if (!['allow', 'deny', 'rules', 'unsure', 'model', 'timeout'].includes(key)) found.push(`no setting ${JSON.stringify(`check.${key}`)}`)
   if (!list(check.allow)) found.push('check.allow: a list of commands is needed')
   if (!list(check.deny)) found.push('check.deny: a list of commands is needed')
   if (check.rules !== undefined && typeof check.rules !== 'string') found.push('check.rules: text is needed')
+  if (check.unsure !== undefined && !['ask', 'refuse'].includes(check.unsure)) found.push('check.unsure: ask or refuse')
   return found
 }
 

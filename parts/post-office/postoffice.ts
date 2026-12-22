@@ -113,7 +113,7 @@ export const LOCAL_NOTE =
 
 /** Told to the agent once a computer has joined (computers.ts). */
 export const COMPUTERS_NOTE =
-  "\n\nPeople in this office let agents work on their own computers, through the wstack command in your shell: `wstack on` lists the computers and their projects, and `wstack on <computer> run -C <project> --reason \"why\" -- <command>` runs a command in one, with its output and exit code; `wstack on <computer> chat -C <project> \"...\"` starts a Claude Code conversation there, or goes on with one (`wstack on help` has the rest). The computer decides about each request by its owner's rules. A refusal is the owner's: don't look for another way to the same thing, ask them."
+  "\n\nPeople in this office let agents work on their own computers, through the wstack command in your shell: `wstack on` lists the computers and their projects, and `wstack on <computer> run -C <project> --reason \"why\" -- <command>` runs a command in one, with its output and exit code; `wstack on <computer> chat -C <project> \"...\"` starts a Claude Code conversation there, or goes on with one (`wstack on help` has the rest). The computer decides about each request by its owner's rules: say it again more simply when it tells you to, and an admin is asked if that doesn't help. Any other refusal is the owner's: don't look for another way to the same thing, ask them."
 
 /** How far back an admin's words go along with what an agent asks of a computer, and how many. */
 const ADMIN_WORDS = { ms: 24 * 3_600_000, messages: 5, characters: 2000 }

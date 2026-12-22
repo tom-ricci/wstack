@@ -49,6 +49,7 @@ so it can come from dotfiles:
 | `check.allow` | commands that run without asking the model. `git log *` matches `git log` with any arguments, as long as the line is one simple command: no `;`, `&`, `\|`, `<`, `>`, `$`, backquotes, brackets, backslashes or line breaks. A line written out in full matches exactly itself |
 | `check.deny` | commands that never run, found anywhere in the line. Deny wins over allow |
 | `check.rules` | the owner's rules for the model, in words |
+| `check.unsure` | when the model isn't sure: `ask` (if not said) lets the office's admins decide in the end, `refuse` doesn't |
 | `check.model`, `check.timeout` | the model Claude Code asks (`sonnet`) and the seconds it gets (60) |
 | `chats` | Claude Code conversations: `off` (if not said), `own` for the ones agents started here, `all` for the owner's too. See [Conversations](#conversations) |
 | `url`, `keyFile` | the door, and a file with the key, when they come from somewhere other than `authenticate` |
@@ -65,15 +66,30 @@ with no tools, settings, hooks or MCP servers). It goes by the rules of Claude C
 the agent's reason, marked as a claim, and what the office's admins said to that agent in the last
 day, from the post office's own record. Only the admins' words can authorize something.
 
-Its answer is run, refuse or unsure. Only run runs. When it is unsure or gives no answer (Claude Code
-isn't signed in, or it took too long), the command is refused, and the agent is told to ask the owner.
+Its answer is run, refuse or unsure. Only run runs. When it gives no answer (Claude Code isn't signed
+in, or it took too long), the command is refused.
+
+When it is unsure, the command doesn't run and the agent is told to do it again in a simpler, safer
+form. After five such tries in a row on that computer (ten minutes without one start them over), the
+next one goes to the office's admins on a card with the whole command, and waits for them:
+
+- **Allow once** sends it back to the computer, where it goes through all of the above again with the
+  admin's word. That word settles it if the model is still unsure. It doesn't lift `check.deny`, or a
+  refusal by the model.
+- **Deny**, with a reason if they like, is a refusal.
+- Unanswered for a day, or stopped by its agent, the card is taken back. If the computer is asleep when
+  it is allowed, the command doesn't run later: the agent has to ask again.
+
+A command that a card can't show as it is (over 2500 characters, or with characters that don't show)
+isn't put on one. An agent that stopped waiting gets a message with what came of it. The office's admins
+may be other people than the computer's owner: `"unsure": "refuse"` leaves them out.
 
 Know what this is. A command that runs, runs as the owner, with everything the owner can read. The
 check guards against an agent that is wrong or was talked into something. It is not a sandbox: the
 lists match a command's text (`git -C x push` is not `git push *`), a project's folder is where a
 command starts and not a fence, and a model can be mistaken. The computer also trusts the office for
-two things, which agent asks and what its admins said, so whoever runs the office's manager could
-forge both. The agents, projects and rules stay the computer's own either way.
+two things, which agent asks and what its admins said (a card's answer too), so whoever runs the
+office's manager could forge both. The agents, projects and rules stay the computer's own either way.
 
 ## Conversations
 

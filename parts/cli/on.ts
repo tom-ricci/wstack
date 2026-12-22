@@ -35,9 +35,11 @@ export const HELP = `work on a person's own computer, where its owner lets you (
   In a conversation, Claude Code works in auto mode, and knows the message is an agent's: it does
   nothing there that would need its owner's word, unless your admins said so to you.
 
-  The computer decides, by its owner's rules: say what the command is for with --reason. A refusal
-  (exit 126) is the owner's: ask them rather than look for another way. 125: it couldn't be run or
-  the computer went away; 124: it was stopped, or took too long.
+  The computer decides, by its owner's rules: say what the command is for with --reason. When its
+  check isn't sure, you are told to do it again more simply; after five such tries an admin is asked
+  on a card, and the command waits for their answer. Any other refusal (exit 126) is the owner's: ask
+  them rather than look for another way. 125: it couldn't be run or the computer went away; 124: it
+  was stopped, or took too long.
 `
 
 type Send = (call: AgentCall) => Promise<unknown>
@@ -94,6 +96,7 @@ export async function main(argv: string[], io: Io = {}): Promise<number> {
     let offset = 0
     let chat: string | undefined
     let away = false
+    let asking = false
     let failures = 0
     for (;;) {
       let job: JobView
@@ -109,6 +112,8 @@ export async function main(argv: string[], io: Io = {}): Promise<number> {
       if (job.kind === 'chat' && job.chat && job.chat !== chat) note(`conversation ${(chat = job.chat)}`)
       if (job.away && !away) note(`${computer} is out of reach just now; still waiting`)
       away = job.away === true
+      if (job.status === 'asking' && !asking) note(`the check on ${computer} isn't sure (${job.why}), so an admin is asked on a card. It waits for them, maybe for hours: if you are cut off, a message tells you what came of it`)
+      asking = job.status === 'asking'
       if (job.output) out(job.output)
       offset = job.offset
       if (!ENDED.includes(job.status)) continue

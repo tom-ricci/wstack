@@ -7,6 +7,7 @@ import { createApp } from '@wstack/front-door/frontdoor.ts'
 import { Keys } from '@wstack/front-door/keys.ts'
 import type { AdminWords } from '@wstack/front-door/protocol.ts'
 import { Computers } from '@wstack/post-office/computers.ts'
+import { People, type Card } from '@wstack/post-office/people.ts'
 import { jsonLines, type ChatsSetting } from './chats.ts'
 import { Check, type CheckSettings } from './check.ts'
 import { Daemon } from './daemon.ts'
@@ -28,12 +29,24 @@ const until = async (check: () => boolean, ms = 8000) => {
   }
 }
 
-async function office(o: { chats?: ChatsSetting; check?: CheckSettings; agents?: string[]; verdict?: (command: string) => string | Promise<string> } = {}) {
+async function office(o: { noBot?: boolean; chats?: ChatsSetting; check?: CheckSettings; agents?: string[]; verdict?: (command: string) => string | Promise<string> } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'daemon-'))
   mkdirSync(join(dir, 'site', 'docs'), { recursive: true })
   let clock = 0
   const told: { agent: string; text: string }[] = []
-  const computers = new Computers({ db: join(dir, 'computers.sqlite'), tell: (agent, text) => void told.push({ agent, text }), now: () => Date.now() + clock })
+  // the admins' cards, as the office bot shows them
+  const cards = new Map<string, Card>()
+  const people: People = new People({
+    db: join(dir, 'people.sqlite'), admins: ['1'], program: () => null, noBot: o.noBot,
+    onAnswer: (program, _spec, question) => void computers.answered(program, question),
+  })
+  people.attach({
+    postCard: async (_to, c) => (cards.set(c.id, c), { channel: 'dm', message: c.id }),
+    editCard: async (_ref, c) => void cards.set(c.id, c),
+    dm: async () => [], typing: async () => {}, say: async () => '',
+  })
+  const answer = (choice: string, text?: string) => people.press([...cards.values()].findLast(c => c.status === 'open')!.id, choice, { id: '1', name: 'Sam' }, text)
+  const computers: Computers = new Computers({ db: join(dir, 'computers.sqlite'), people, tell: (agent, text) => void told.push({ agent, text }), now: () => Date.now() + clock })
   const keys = new Keys(join(dir, 'keys.sqlite'))
   let down = false
   const app = createApp(
@@ -83,7 +96,7 @@ async function office(o: { chats?: ChatsSetting; check?: CheckSettings; agents?:
     return { code, ...shown }
   }
   return {
-    dir, computers, log, asked, told, ada: as('ada', 'Ada'), bo: as('bo', 'Bo'), start, ...first,
+    dir, computers, log, asked, told, cards, answer, ada: as('ada', 'Ada'), bo: as('bo', 'Bo'), start, ...first,
     pause: (p: boolean) => (paused = p), later: (ms: number) => (clock += ms), cut: (d: boolean) => (down = d), adminSays: (text: string) => (admin = [{ by: 'Sam', text, at: 1 }]),
   }
 }
@@ -118,7 +131,7 @@ describe('a command on a computer', () => {
   })
 
   test('a refusal says why, and nothing ran', async () => {
-    const { ada, bo, dir, log } = await office({ check: { deny: ['touch bad'] }, verdict: c => (c.includes('odd') ? 'unsure' : 'refuse') })
+    const { ada, bo, dir, log } = await office({ check: { deny: ['touch bad'], unsure: 'refuse' }, verdict: c => (c.includes('odd') ? 'unsure' : 'refuse') })
     expect(await ada(...run('touch bad'))).toMatchObject({ code: 126, out: '', notes: expect.stringContaining('maple refused: this computer never runs "touch bad"') })
     expect((await ada(...run('touch worse'))).notes).toContain('said the model')
     expect((await ada(...run('touch odd'))).notes).toContain("wasn't sure")
@@ -267,6 +280,147 @@ describe('a command on a computer', () => {
     expect((await ada('nope', 'run', '-C', 'site', '--', 'ls')).notes).toContain('there are maple')
     expect((await ada('maple', 'run', '-C', 'other', '--', 'ls')).notes).toContain('there are site')
     expect((await ada('maple', 'run', '-C', 'site/nope', '--', 'ls')).notes).toContain('no folder nope in site')
+  })
+})
+
+describe("what a computer's check isn't sure about", () => {
+  const touch = (n: number) => run(`touch odd${n}`)
+  /** Five tries that went back to Ada; the next is a card. */
+  async function tried(o: Parameters<typeof office>[0] = {}) {
+    const it = await office({ verdict: () => 'unsure', ...o })
+    for (let n = 1; n <= 5; n++) {
+      const r = await it.ada(...touch(n))
+      expect(r.code).toBe(126)
+      expect(r.notes).toContain(`this was try ${n} of 5`)
+      expect(r.notes).toContain(n < 5 ? 'after 5 tries an admin is asked' : 'ask for it once more')
+    }
+    expect(it.cards.size).toBe(0)
+    return it
+  }
+  const open = (it: Awaited<ReturnType<typeof office>>, n = 1) => until(() => [...it.cards.values()].filter(c => c.status === 'open').length === n)
+
+  test('goes back to the agent five times, then an admin sees all of it and allows it, once', async () => {
+    const it = await tried()
+    const r = it.ada(...run('touch odd6\necho made', '--reason', 'to `see` it'))
+    await open(it)
+    const [card] = it.cards.values()
+    expect(card).toMatchObject({ title: 'Ada wants to run this on maple', body: "The check on maple isn't sure about it: said the model\n**In** site\n```\ntouch odd6\necho made\n```\n**Ada says it is for:** to see it" })
+    expect(existsSync(join(it.dir, 'site', 'odd6'))).toBe(false)
+    await it.answer('allow')
+    expect(await r).toMatchObject({ code: 0, out: 'made\n', notes: expect.stringContaining("the check on maple isn't sure (said the model), so an admin is asked") })
+    expect(existsSync(join(it.dir, 'site', 'odd6'))).toBe(true)
+    expect(it.log.at(-2)).toMatchObject({ event: 'runs', by: 'admin', why: expect.stringContaining('Sam allowed it on a card') })
+    // Ada was there to hear it
+    expect(it.told).toEqual([])
+    // for this one time: the next is a first try again
+    expect((await it.ada(...run('touch odd6\necho made'))).notes).toContain('this was try 1 of 5')
+  })
+
+  test('an admin says no, and why; nothing ran', async () => {
+    const it = await tried()
+    const r = it.ada(...touch(6))
+    await open(it)
+    await it.answer('note', 'use the other folder')
+    expect(await r).toMatchObject({ code: 126, notes: expect.stringContaining("Sam said no: don't do it, or the same thing another way. They wrote: use the other folder") })
+    expect(existsSync(join(it.dir, 'site', 'odd6'))).toBe(false)
+  })
+
+  test('answered after the agent stopped waiting: a message tells it what came of it', async () => {
+    const it = await tried()
+    // an agent whose shell was cut off: it asked, and nobody waits
+    const { id } = (await it.computers.agent({ id: 'ada', name: 'Ada' }, () => [], { op: 'run', computer: 'maple', project: 'site', command: 'echo late' })) as { id: string }
+    await open(it)
+    await it.answer('allow')
+    await until(() => it.told.length > 0)
+    expect(it.told).toEqual([{ agent: 'ada', text: expect.stringMatching(new RegExp(`^${id} on maple \\(site\\) ended with 0[^]*late$`)) }])
+  })
+
+  test('the owner\'s own rules still come first when an admin has allowed it', async () => {
+    let verdict = 'unsure'
+    const it = await tried({ verdict: () => verdict })
+    const r = it.ada(...touch(6))
+    await open(it)
+    verdict = 'refuse'
+    await it.answer('allow')
+    expect(await r).toMatchObject({ code: 126, notes: expect.stringContaining('maple refused: said the model') })
+    expect(existsSync(join(it.dir, 'site', 'odd6'))).toBe(false)
+  })
+
+  test('the computer went to sleep meanwhile: it does not run when it is back', async () => {
+    const it = await tried()
+    const r = it.ada(...touch(6))
+    await open(it)
+    await it.daemon.stop()
+    it.later(3_600_000)
+    it.computers.sweep()
+    expect(it.computers.db.query("SELECT COUNT(*) AS n FROM jobs WHERE status = 'asking'").get()).toEqual({ n: 1 })
+    await it.answer('allow')
+    expect(await r).toMatchObject({ code: 125, notes: expect.stringContaining('Sam allowed it, but maple is offline now') })
+    it.start()
+    await until(() => it.computers.list()[0]!.online)
+    expect(existsSync(join(it.dir, 'site', 'odd6'))).toBe(false)
+  })
+
+  test('stopped by the agent, or unanswered for a day: the card is taken back', async () => {
+    const it = await tried()
+    const one = it.ada(...touch(6))
+    await open(it)
+    const job = () => (it.computers.db.query("SELECT id FROM jobs WHERE status = 'asking'").get() as { id: string }).id
+    await it.ada('maple', 'stop', job())
+    expect(await one).toMatchObject({ code: 124, notes: expect.stringContaining('Ada stopped it before an admin had answered') })
+    await open(it, 0)
+    const two = it.ada(...touch(7))
+    await open(it)
+    it.later(25 * 3_600_000)
+    it.computers.sweep()
+    expect(await two).toMatchObject({ code: 126, notes: expect.stringContaining('no admin answered the card in a day') })
+    await open(it, 0)
+    expect([...it.cards.values()].map(c => c.outcome)).toEqual([expect.stringContaining('Withdrawn: Ada stopped it'), expect.stringContaining('Withdrawn: the check')])
+  })
+
+  test('what a card could not show as it is, is not asked about', async () => {
+    const it = await tried()
+    for (const [command, why] of [['x'.repeat(2501), 'over 2500 characters'], ['echo ```', 'would end the box'], ['echo \u202e gpj.sh', 'do not show']] as const) {
+      expect(await it.ada(...run(command))).toMatchObject({ code: 126, notes: expect.stringContaining(why) })
+    }
+    expect(it.cards.size).toBe(0)
+    // shown plainly, it is asked about at once
+    const r = it.ada(...run('echo plain'))
+    await open(it)
+    await it.answer('allow')
+    expect((await r).out).toBe('plain\n')
+  })
+
+  test('asked for together, they are one try; a pause starts the tries over; one computer\'s agent at a time', async () => {
+    const it = await office({ verdict: () => new Promise(r => setTimeout(() => r('unsure'), 50)), agents: ['ada', 'bo'] })
+    const together = await Promise.all([1, 2, 3].map(n => it.ada(...touch(n))))
+    for (const r of together) expect(r.notes).toContain('this was try 1 of 5')
+    expect((await it.ada(...touch(4))).notes).toContain('this was try 2 of 5')
+    expect((await it.bo(...touch(5))).notes).toContain('this was try 1 of 5')
+    it.later(11 * 60_000)
+    // it says hello again, and is on by the later clock too
+    it.pause(true)
+    await until(() => it.computers.list()[0]!.paused)
+    it.pause(false)
+    await until(() => it.computers.list()[0]!.online && !it.computers.list()[0]!.paused)
+    expect((await it.ada(...touch(6))).notes).toContain('this was try 1 of 5')
+  })
+
+  test('an office with no bot to ask with refuses it in the end', async () => {
+    const it = await tried({ noBot: true })
+    expect(await it.ada(...touch(6))).toMatchObject({ code: 126, notes: expect.stringContaining("an admin couldn't be asked: this office has no bot") })
+  })
+
+  test('the news that it is unsure, sent twice, makes one card', async () => {
+    const it = await tried()
+    const r = it.ada(...touch(6))
+    await open(it)
+    const { id } = it.computers.db.query("SELECT id FROM jobs WHERE status = 'asking'").get() as { id: string }
+    const again = await it.computers.fetch(new Request(`http://po/computers/jobs/${id}?computer=maple`, { method: 'POST', body: JSON.stringify({ status: 'refused', why: 'x', unsure: true }) }), 'front-door')
+    expect(await again!.json()).toEqual({ ended: true })
+    expect(it.cards.size).toBe(1)
+    await it.answer('allow')
+    expect((await r).code).toBe(0)
   })
 })
 
