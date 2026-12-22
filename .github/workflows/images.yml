@@ -20,6 +20,16 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    # a store for the logs' own tests (parts/logs/logs.test.ts): the chart's image
+    services:
+      store:
+        image: clickhouse/clickhouse-server:26.12.3.7@sha256:c52c6d004b4aa8e198b915b142604d6cd1f54a7507c8f506b8b22432b9c56507
+        env: { CLICKHOUSE_USER: test, CLICKHOUSE_PASSWORD: test }
+        ports: ["8123:8123"]
+    env:
+      WSTACK_TEST_STORE: http://localhost:8123
+      WSTACK_TEST_STORE_USER: test
+      WSTACK_TEST_STORE_PASSWORD: test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5

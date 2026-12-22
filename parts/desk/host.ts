@@ -31,6 +31,7 @@ import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
 import { enableRemoteControl } from './remote-control.ts'
 import { channelTag, SessionHost } from './session-host.ts'
+import { LogShipper, logsConfig } from './ship-logs.ts'
 import { storedUsage, UsageWatch } from './usage.ts'
 import { Store } from '@wstack/common/store.ts'
 
@@ -124,6 +125,24 @@ Bun.serve({
   },
 })
 
+// the office's logs, when the chart has them on: the transcripts go to the collector (ship-logs.ts)
+const logsTo = logsConfig()
+const home = process.env.HOME ?? '/home/claude'
+const shipper = logsTo
+  ? new LogShipper({
+      ...logsTo,
+      folders: [
+        { harness: 'claude', dir: join(home, '.claude', 'projects') },
+        { harness: 'codex', dir: join(process.env.CODEX_HOME ?? join(home, '.codex'), 'sessions') },
+        // its blind runs' (blind.ts), which are agents of its own kind
+        { harness: process.env.WSTACK_HARNESS === 'codex' ? 'codex' : 'claude', dir: join(home, 'blind') },
+      ],
+      stateFile: join(config.stateDir, 'logs-sent.json'),
+      log,
+    })
+  : null
+shipper?.start()
+
 /** What runs the session: Claude Code, or Codex with WSTACK_HARNESS=codex. */
 const harness: Harness = process.env.WSTACK_HARNESS === 'codex' ? codex : claude
 const hasConversation = (cwd: string) => harness.hasConversation(cwd)
@@ -180,7 +199,7 @@ async function end(why: string): Promise<void> {
     await host.interrupt(session).catch(e => log(`stop: interrupt failed: ${e}`))
     session.close()
   }
-  await side.stop().catch(() => {})
+  await Promise.all([side.stop().catch(() => {}), shipper?.stop()])
   process.exit(0)
 }
 
@@ -320,6 +339,6 @@ try {
 // a shutdown's end() exits; otherwise the session ended by itself
 if (!stopping) {
   log('the session ended')
-  await side.stop()
+  await Promise.all([side.stop(), shipper?.stop()])
   process.exit(0)
 }

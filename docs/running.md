@@ -143,6 +143,21 @@ office are restored with `wstack-backup` in the backup pod, with every agent (or
 stopped first; see the backup program's README. Keep the restic password somewhere other than
 the office too, since without it the backups can't be read.
 
+## Logs
+
+With `logs.enabled`, the office keeps what every agent's session writes down (what it was sent,
+said, ran and got back, with tokens, speed, cost and errors) in a ClickHouse of its own. What is
+already in the agents' homes goes in on the first start. The agents in `logs.readers` ask it with
+`wstack-logs`, and so can you:
+
+```sh
+kubectl -n wstack exec -it agent-ada-0 -- wstack-logs "SELECT model, count() AS responses, round(avg(tokens_per_second)) AS speed FROM responses GROUP BY model"
+kubectl -n wstack exec -it agent-ada-0 -- wstack-logs "SELECT program, count() AS times FROM missing_programs WHERE asked_for GROUP BY program ORDER BY times DESC"
+```
+
+[parts/logs](../parts/logs/README.md) has the tables, more questions, and what is left out. Read
+[what the logs hold](security.md#what-is-not-covered) before naming a reader.
+
 ## Removing an agent, or the office
 
 Take an agent out of `agents` and upgrade. Its pod goes, but **its home is kept**

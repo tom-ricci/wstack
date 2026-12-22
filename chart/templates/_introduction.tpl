@@ -61,6 +61,12 @@ CLAUDE.md (/etc/claude-code/CLAUDE.md): (dict "root" $ "agent" $agent). Then the
 
 {{- $parts = append $parts "Your harness may come with tools and connections of its own (apps or connectors on the account it is signed in to, a built-in GitHub, mail or chat connection). Use what the office gives you first, unless an admin says otherwise. For GitHub that is `gh` and git, with the account the office set up for you: if it is missing or can't do something, say so rather than reach for a connection that acts as a person. For messages it is the office's own tools (reply, mark, pass and the rest). Where the office has nothing for the job, your harness's own tool is fine, but one that sends, posts or changes something in a person's name needs an admin to have asked for that." -}}
 
+{{- $logs := $values.logs | default dict }}{{ if $logs.enabled }}
+{{- $line := "The office keeps logs: your transcripts (what you are sent, what you say and run, and what comes back) go to a store the admins can read." -}}
+{{- if has $agent.id ($logs.readers | default list) }}{{ $line = printf "%s You may read everyone's, with `wstack-logs \"SELECT ...\"` (ClickHouse's SQL; without a question it lists the tables and views). They hold other agents' and people's private conversations, so use them for the work an admin asked for, and don't repeat what you read there to anyone else." $line }}{{ end -}}
+{{- $parts = append $parts $line -}}
+{{- end }}
+
 {{- $git := "Your git commits and tags are signed with a key of your own (~/.ssh/signing_ed25519). A push that would rewrite or delete a repository's default branch is refused." -}}
 {{- with $agent.secrets }}{{ $git = printf "%s Your secrets are files in /run/wstack/secrets: %s." $git (join ", " (keys . | sortAlpha)) }}{{ end -}}
 {{- $parts = append $parts $git -}}

@@ -40,6 +40,21 @@ mode over the office's.
 - name: CLAUDE_REMOTE_CONTROL_SESSION_NAME_PREFIX
   value: {{ $remote | quote }}
 {{- end }}
+{{- $logs := $values.logs | default dict }}
+{{- if $logs.enabled }}
+# the office's logs (logs.yaml): where its transcripts go (parts/desk/ship-logs.ts), as itself
+- name: WSTACK_LOGS_URL
+  value: http://logs.{{ .root.Release.Namespace }}.svc:8770
+- name: WSTACK_LOGS_TOKEN
+  valueFrom: { secretKeyRef: { name: logs, key: {{ $agent.id }} } }
+{{- if has $agent.id ($logs.readers | default list) }}
+# and it may read everyone's (wstack-logs)
+- name: WSTACK_LOGS_STORE
+  value: http://logs-store.{{ .root.Release.Namespace }}.svc:8123
+- name: WSTACK_LOGS_STORE_PASSWORD
+  valueFrom: { secretKeyRef: { name: logs, key: store.reader } }
+{{- end }}
+{{- end }}
 {{- if (include "wstack.host" (dict "root" .root "agent" $agent) | fromJson).blind }}
 # blind research runs (parts/desk/blind.ts): the tools, and the runs' gateway on the pod's address
 - name: WSTACK_BLIND

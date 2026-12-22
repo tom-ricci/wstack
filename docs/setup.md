@@ -130,8 +130,9 @@ or `/wstack login hal` in Discord, which gives the link, the code and a **Done**
 ## The Secrets
 
 The chart never takes a token in its values. It reads Secrets by name, in the office's
-namespace, and you make them. Two more (`links` and `programs`, the agents' and programs' tokens
-for the post office) are made and kept by the chart itself; don't make those.
+namespace, and you make them. Three more (`links` and `programs`, the agents' and programs' tokens
+for the post office, and `logs`, the logs' tokens and passwords) are made and kept by the chart
+itself; don't make those.
 
 | Secret | Keys | Read by | Needed |
 | --- | --- | --- | --- |

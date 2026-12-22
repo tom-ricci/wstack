@@ -230,6 +230,27 @@ blind:
   clusterCidrs: [10.42.0.0/16, 10.43.0.0/16]
   # a run pod's resources, as an agent's: none by default
   resources: {}
+# the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, in a
+# ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails
+# and why, which programs agents reach for and don't have. What an agent's home already holds goes
+# in on the first start. They hold everything the agents see and say, private conversations and any
+# secret one printed among it (well-known kinds of credentials are taken out, which isn't all of
+# them), so nobody reads them but whoever runs the cluster and the agents in readers
+logs:
+  enabled: false
+  # ids of the agents that may read everyone's logs, with wstack-logs
+  readers: []
+  # the store's volume: ten busy agents make about 5 GB a year
+  storage: 50Gi
+  image: docker.io/clickhouse/clickhouse-server:26.12.3.7@sha256:c52c6d004b4aa8e198b915b142604d6cd1f54a7507c8f506b8b22432b9c56507
+  # what the store and the collector may use (raw Kubernetes resources). They give way to the
+  # office's essential parts on a full node, and catch up afterwards
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 2Gi }
+  collectorResources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 1Gi }
 # settings every agent gets as environment variables (an agent's own env wins)
 env: {}
 # every agent's managed CLAUDE.md (/etc/claude-code/CLAUDE.md) starts with an introduction made

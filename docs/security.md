@@ -58,6 +58,8 @@ cluster (k3s has one); without one they do nothing.
 | **programs** (idle nudge, schedule) | their program token | the manager's port and DNS | nothing |
 | **airlock** | the watched account's GitHub token, its program token, its database | the manager, its intake, HTTPS on the internet | nothing |
 | **airlock's intake** | the Claude token, its one conversation | the egress proxy and DNS | only airlock |
+| **logs** (the collector) | a token per agent, to know whose lines it is sent; the store's writing password | the store on 8123, DNS | the agents, on 8770 |
+| **logs' store** (ClickHouse) | every agent's transcripts: what each was sent, said, ran and got back | nothing at all | the collector and the agents in `logs.readers`, on 8123 |
 | **backup** | the restic password and repository keys; every home, `/shared` and the post office's volume mounted | anywhere (its repository) | nothing |
 
 **Kubernetes credentials.** No agent, program or service gets any, and their pods mount no
@@ -166,6 +168,11 @@ mounts on its filesystems, and containerd 2.0+.
 - **The backup pod** can read and write every home; it runs as root with only the capabilities to
   read every file and put owners back (`DAC_READ_SEARCH`, `DAC_OVERRIDE`, `CHOWN`, `FOWNER`), and
   nothing reaches it. Whoever holds the restic password can read every backup.
+- **The logs hold what the agents saw** (`logs.enabled`, off by default): people's private
+  conversations with them, private code, and any secret one printed. Well-known kinds of
+  credentials are taken out before a line is kept, which is a net and not a promise. An agent
+  sends only as itself and reads nothing back; one in `logs.readers` reads everyone's, so a
+  steered reader can leak everyone's. Name few, or none.
 - **Cluster administrators** can read everything; an office is as safe as its cluster.
 
 ## Reporting a vulnerability

@@ -19,6 +19,7 @@
       "@wstack/router/*": ["./parts/router/*"],
       "@wstack/converter/*": ["./parts/converter/*"],
       "@wstack/front-door/*": ["./parts/front-door/*"],
+      "@wstack/logs/*": ["./parts/logs/*"],
       "@wstack/cli/*": ["./parts/cli/*"]
     }
   },
