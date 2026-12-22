@@ -247,6 +247,9 @@ and decisions from the conversation, files, next steps.
   end, to write a handoff (`handoffs/<id>.md`); past `timing.handoffNowAt` (90%) the turn is
   interrupted first. The desk then starts a fresh session that reads the note, told it is
   current. Compaction stays on as the safety net.
+- Only the desk and its session start again: the container stays, so what the agent has running
+  detached (a render, a server, its `agent-start.d` programs) goes on. The session's own background
+  agents and commands end with it.
 - Idle for 50 minutes with at least 200k tokens of context, the agent is asked for its handoff
   while the prompt cache is still warm (Claude Code's own idle compaction is turned off).
 - After a restart that didn't come from a handoff (a crash, a node restart), the desk resumes the

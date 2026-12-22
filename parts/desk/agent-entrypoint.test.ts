@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'bun:test'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'fs'
+import { afterEach, describe, expect, test } from 'bun:test'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 
@@ -170,4 +170,106 @@ describe.skipIf(!needs)("the agent's entrypoint", () => {
     expect(existsSync(join(home, '.claude', 'skills'))).toBe(false)
     expect(ran()).toContain(`${home}/desk\n`)
   })
+})
+
+// the entrypoint with the desk under it. The desk is a script the test gives: each start adds a line to
+// ~/starts, and $n is which start it is. Where bwrap can make one (some CI runners forbid that), the
+// entrypoint is the first process of a pid namespace, as in a pod
+const BWRAP = Bun.which('bwrap')
+const ownPids = BWRAP !== null && Bun.spawnSync([BWRAP, '--dev-bind', '/', '/', '--unshare-pid', 'true']).exitCode === 0
+
+const cleanups: (() => void)[] = []
+afterEach(() => {
+  while (cleanups.length) cleanups.pop()!()
+})
+
+function container(host: string) {
+  const { root, home, run, etc } = office()
+  const bin = join(root, 'bin')
+  writeFileSync(join(root, 'host.sh'), `echo start >> "$HOME/starts"; n=$(wc -l < "$HOME/starts")\n${host}\n`)
+  writeFileSync(join(bin, 'bun'), `#!/bin/sh\ncase "$1" in */host.ts) exec sh ${root}/host.sh ;; *) exec ${process.execPath} "$@" ;; esac\n`)
+  mkdirSync(join(home, '.config', 'agent-start.d'), { recursive: true })
+  writeFileSync(join(home, '.config', 'agent-start.d', 'watch'), '#!/bin/sh\necho watching >> "$HOME/watching"\nexec sleep 60\n')
+  chmodSync(join(home, '.config', 'agent-start.d', 'watch'), 0o755)
+  const proc = Bun.spawn([...(ownPids ? [BWRAP!, '--dev-bind', '/', '/', '--unshare-pid', '--as-pid-1', '--die-with-parent', '--info-fd', '3'] : []), 'sh', script], {
+    cwd: root,
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: home, GIT_CONFIG_NOSYSTEM: '1', WSTACK_RUN_DIR: run, WSTACK_ETC_DIR: etc, WSTACK_AGENT_ID: 'ada' },
+    stdio: ['ignore', 'ignore', 'inherit', Bun.file(join(root, 'info.json'))],
+    // a group of its own, to end whatever the container would have
+    detached: true,
+  })
+  cleanups.push(() => {
+    try {
+      process.kill(-proc.pid, 'SIGKILL')
+    } catch {}
+  })
+  const read = (name: string) => (existsSync(join(home, name)) ? readFileSync(join(home, name), 'utf8') : '')
+  const until = async (name: string, text: string) => {
+    for (let i = 0; i < 400 && !read(name).includes(text); i++) await Bun.sleep(25)
+    expect(read(name)).toContain(text)
+  }
+  const first = () => (ownPids ? (JSON.parse(readFileSync(join(root, 'info.json'), 'utf8'))['child-pid'] as number) : proc.pid)
+  /** Signals the container's first process, as Kubernetes does. */
+  const signal = (name: NodeJS.Signals) => process.kill(first(), name)
+  /** The states of what the first process has under it: Z has ended, and wasn't reaped. */
+  const states = () =>
+    readdirSync('/proc').filter(p => /^\d+$/.test(p)).flatMap(p => {
+      try {
+        const stat = readFileSync(`/proc/${p}/stat`, 'utf8')
+        const [state, parent] = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+        return Number(parent) === first() ? [state!] : []
+      } catch {
+        return []
+      }
+    })
+  return { proc, read, until, signal, states }
+}
+
+describe.skipIf(!needs)("the agent's entrypoint, with the desk under it", () => {
+  test('a handoff (75) starts the desk again, and what runs in the container goes on', async () => {
+    const { proc, read, until, signal, states } = container(`
+      if [ "$n" = 1 ]; then
+        echo "kept=\${WSTACK_KEPT_RUNNING:-}" > "$HOME/first"
+        # a job of the agent's, left without a parent, and one that ends as soon as it is
+        (sleep 60 & echo $! > "$HOME/job")
+        (sleep 0.1 &)
+        exit 75
+      fi
+      kill -0 "$(cat "$HOME/job")" && echo job >> "$HOME/second"
+      sleep 0.5
+      echo "kept=\${WSTACK_KEPT_RUNNING:-}" >> "$HOME/second"
+      trap 'exit 0' TERM
+      while :; do sleep 0.1; done`)
+    await until('second', 'kept=')
+    expect(read('first')).toBe('kept=\n')
+    expect(read('second')).toBe('job\nkept=1\n')
+    // the desk and the watcher, and as the first process the job too: all alive, and nothing unreaped
+    expect(states()).toHaveLength(ownPids ? 3 : 2)
+    expect(states()).not.toContain('Z')
+    // the agent-start.d programs run on: not started a second time
+    expect(read('watching')).toBe('watching\n')
+    signal('SIGTERM')
+    expect(await proc.exited).toBe(0)
+    expect(read('starts')).toBe('start\nstart\n')
+  }, 20_000)
+
+  test('SIGTERM reaches the desk once, which takes its time to end, and nothing starts after it', async () => {
+    const { proc, read, until, signal } = container(`
+      trap 'echo term >> "$HOME/signals"; sleep 1; echo handoff >> "$HOME/signals"; exit 75' TERM
+      echo ready > "$HOME/ready"
+      while :; do sleep 0.1; done`)
+    await until('ready', 'ready')
+    signal('SIGTERM')
+    await proc.exited
+    expect(read('signals')).toBe('term\nhandoff\n')
+    expect(read('starts')).toBe('start\n')
+  }, 20_000)
+
+  test('any other exit ends the container, with its code', async () => {
+    for (const code of [0, 1]) {
+      const { proc, read } = container(`exit ${code}`)
+      expect(await proc.exited).toBe(code)
+      expect(read('starts')).toBe('start\n')
+    }
+  }, 20_000)
 })

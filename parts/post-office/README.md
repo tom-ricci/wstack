@@ -270,7 +270,8 @@ the Message Content intent turned on.
    ```
 
    The host runs Claude Code headless through the Agent SDK, hands it messages, and runs its
-   tools. When the host exits (a fresh start, a deploy), whatever started it starts it again.
+   tools. When the host exits (a fresh start, a deploy; with 75, after a handoff),
+   whatever started it starts it again.
    Programs on the same machine reach the session with `parts/desk/say.ts`. The Helm chart in
    `chart/` and the images in `nix/` do all of this for an office.
 

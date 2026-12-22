@@ -88,7 +88,7 @@ export class Handoff {
       send(text: string): void
       /** Stop the turn the session is taking. */
       interrupt(): Promise<void>
-      /** End this process so that the container starts a fresh session. */
+      /** End this process so that a fresh session starts. */
       restart(reason: string): void
       /** End the session and this process: the pod is going away. */
       stop?(written: boolean): void

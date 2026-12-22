@@ -11,7 +11,7 @@
  *
  * The process is a supervisor: it fetches the task, sets up the harness to reach the model only
  * through the gateway, and runs the session in a child process (`--session`). A child that hands
- * off exits with RESTART and a fresh one starts from the note, as an agent's container does. When
+ * off exits with RESTART and a fresh one starts from the note, as an agent's desk does. When
  * the session ends, the supervisor sends the report (~/report.md, which the agent is asked to
  * write) and the transcript back through the gateway, and exits: the Job is done.
  */
@@ -22,11 +22,10 @@ import { claude } from '../desk/claude.ts'
 import { codexHarness } from '../desk/codex/codex.ts'
 import type { Harness, HarnessSession } from '../desk/harness.ts'
 import { Handoff } from '../desk/handoff.ts'
+import { RESTART } from '../desk/restart.ts'
 import { SessionHost } from '../desk/session-host.ts'
 import type { BlindRun } from './gateway.ts'
 
-/** A child's exit code that asks for a fresh session (a handoff was written). */
-export const RESTART = 75
 /** How many times a turn that failed (not for usage) is tried again before the run gives up. */
 const RETRIES = 3
 
