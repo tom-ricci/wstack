@@ -82,6 +82,29 @@ SELECT toDate(ts) AS day, count() AS decisions, round(quantile(0.5)(ms)) AS ms, 
 FROM decisions WHERE decided GROUP BY day ORDER BY day DESC;
 ```
 
+## Test cases from what happened
+
+The office gets things wrong in ways nobody thinks of beforehand. `wstack-logs sweep` finds such
+moments in the shared chats of the last seven days ([sweep.ts](sweep.ts)): several agents answered
+one question, nobody did, a person wrote in pieces, a message was passed on, an agent had to be
+reminded or couldn't answer. It prints each with what was said around it, what became of every
+message and what the router said, under the steps for writing a test from it: a family of the
+[live suite](../post-office/test/live/) or a [scenario](../post-office/test/scenarios/).
+
+What people wrote stays out of the repository. A case is written from the habit, with made-up names
+and content, and `git diff --cached | wstack-logs leaks` looks through it for five words in a row
+that someone wrote, senders' names, Discord ids and addresses, and fails if it finds any. It also
+shows words the office writes as names. That is a net, not a promise, so each case is a pull request
+for a person to review. DMs and lines are never swept, but the leak check does compare with them.
+
+An agent in `logs.readers` can do it every week, with a line in the chart's schedule:
+
+```yaml
+programs:
+  schedule:
+    - { agent: ada, at: "10:00", tz: Europe/Paris, days: [mon], text: "Run `wstack-logs sweep` and do what it says." }
+```
+
 ## What is left out
 
 Files sent as base64, the signatures of thinking blocks, who is signed in, and what looks like a
