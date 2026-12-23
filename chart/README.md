@@ -73,6 +73,8 @@ lines to its agents, a program pod of its own on port 8780, the Service `front-d
 every node's address to those ranges only, the way served ports are (below): a VPN's range, say,
 with `publicUrl` the node's address on it (`http://100.64.0.5:8780`). Keys are made with
 `wstack door keys add`, or handed in through the Secret `frontDoor.keysSecret` (`keys.json`).
+People's own computers, where agents may run commands (`../parts/daemon/README.md`), come in here
+too, with keys from `wstack door keys add <computer> --computer` or `frontDoor.computers`.
 
 **Backups** (`programs.backup.enabled`): restic, on a schedule, of every agent's home, `/shared`
 and the post office's records, to the repository in `programs.backup.repository`. It needs the
@@ -80,15 +82,16 @@ Secret named by `programs.backup.secret` (`backup` by default) with `RESTIC_PASS
 repository's keys. One pod mounts every volume, so it assumes a single node. Restoring an agent:
 `../programs/backup/README.md`.
 
-**airlock** (`programs.airlock`, needs the office bot and admins): GitHub notifications for one
-agent, through cards an admin approves. Two pods: `airlock`, with the account's token from the
+**airlock** (`programs.airlock`, needs the office bot and admins): GitHub notifications for
+the agents, through cards an admin approves: posted in a channel of its own for the router to give
+out (`channel`), or all to one agent (`agent`). Two pods: `airlock`, with the account's token from the
 Secret `airlock-github` (`GH_TOKEN`; another Secret with `programs.airlock.github.secret`), its
 program token and a small volume for its database; and `airlock-intake`, a locked model service
 like the router, with only the Claude login and a small volume for its conversation. Only
 airlock reaches the intake. See `programs/airlock/README.md`.
 
 **Agents moving in from elsewhere** keep what they had: an agent can have its own `image` (more
-tools baked in, `mkAgentImage`), `model`, `effort`, `fast`, `permissions` and `env` (over the office's), `policy` (over
+tools baked in, `mkAgentImage`), `model`, `effort`, `fast`, `permissions`, `permissionRetries` and `env` (over the office's), `policy` (over
 the office's), a `home` that already exists on the node (`home.hostPath`, owned by uid 1500, in
 place of a new volume), and more `volumes` and `volumeMounts` (raw Kubernetes). Every agent also
 runs the executables in its own `~/.config/agent-start.d` at each start.
@@ -156,6 +159,22 @@ containers go with the pod (an `emptyDir`). The node needs Linux 6.3 or later, a
 idmapped mounts (ext4, xfs, btrfs, tmpfs; ZFS from 2.2) under `/var/lib/kubelet` and the agents' homes, and
 containerd 2.0 or later (Kubernetes 1.33 or later; k3s has both).
 
+**Desktop** (`desktop: { enabled: false }`, an agent's own `desktop` wins: `true`, or key by key).
+The agent gets a screen with a real Chromium on it, in a second container of its pod (the
+`wstack-desktop` image, [parts/desktop](../parts/desktop/)): the agent's user, no privileges, no
+GPU. The two share the pod's network, so screen-relay (`desktop.port`) and Chromium's DevTools
+(`desktop.browserPort`) are on localhost, for the agent alone; a folder with the desktop's sockets
+(`/run/desktop`); and the home, which keeps the browser's profile
+(`~/.local/share/desktop/chromium`) and downloads. The pod also shares its process ids
+(`shareProcessNamespace`), which agent-desktop needs. One with a page or two open takes about 650
+MB, and heavy sites more; `desktop.resources` caps it. Chromium's own sandbox needs user namespaces,
+and where the node or the seccomp profile refuses them, Chromium runs without it and says so in the
+container's log.
+
+`desktop.publicUrl` (`https://desktop-{id}.example.com`) lets the admins in: a Service `desktop-<id>`
+to point a tunnel or an ingress at, `/wstack desktop <agent>` for a link that works once, and cards
+from the agent when a site needs a person ([running an office](../docs/running.md#an-agents-desktop)).
+
 **Network** (`network: { coworkers: true, lan: false }`). Every agent reaches the post office, DNS
 and the internet. With `coworkers`, it reaches the other agents with coworkers on, on any port,
 and they it. Without `lan`, it can't reach private addresses (10/8, 172.16/12, 192.168/16): not
@@ -193,7 +212,8 @@ the egress proxy, the device plugins) get exactly what `essentials` gives them (
 limits: Guaranteed, the last pods a node takes memory from) and the PriorityClass
 `wstack-essential`, so on a full node they push out an agent, never the other way round. Agents get
 `wstack-agent`, ask for next to nothing (10m of cpu, 64Mi), and have no limit unless `resources:
-{ cpu, memory }` gives one (each container of the pod: the agent, and its docker).
+{ cpu, memory }` gives one (each container of the pod: the agent, and its docker; its
+desktop has `desktop.resources`).
 
 Leave room for the node itself: by default the kubelet lets pods have all of it, and a busy agent
 can starve the system. Reserve some for the system and Kubernetes, and evict before memory runs

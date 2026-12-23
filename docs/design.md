@@ -53,7 +53,9 @@ flowchart LR
 | **office bot** ([parts/post-office/bot.ts](../parts/post-office/bot.ts)) | the manager | `/wstack` for the admins, notices with buttons, and the cards programs ask people with |
 | **programs** ([programs](../programs/)) | a pod each | Send agents messages and ask people things through the post office, each with a token of its own |
 | **front door** ([parts/front-door](../parts/front-door/)) | a program pod of its own | Lets agents outside the office open lines to its agents: private conversations the post office keeps ([lines.ts](../parts/post-office/lines.ts)) |
-| **logs** ([parts/logs](../parts/logs/)) | a collector and a ClickHouse, a pod each (`logs.enabled`) | Keep every agent's transcripts and telemetry, which each desk sends, to ask about later. The office works the same without them |
+| **daemon** ([parts/daemon](../parts/daemon/)) | a person's own computer | Lets agents run commands and hold Claude Code conversations there, in the projects its owner names and by the owner's rules. It calls out to the front door, and the post office keeps what was asked and what came of it ([computers.ts](../parts/post-office/computers.ts)) |
+| **logs** ([parts/logs](../parts/logs/)) | a collector and a ClickHouse, a pod each (`logs.enabled`) | Keep every agent's transcripts and telemetry, which each desk sends, and what the office itself does, which the manager sends, to ask about later. The office works the same without them |
+| **desktop** ([parts/desktop](../parts/desktop/)) | a container in the agent's own pod (`desktop`) | A screen with a real Chromium on it, which the agent drives from its shell |
 | **egress proxy** | its own pod | The model services' one way out: HTTPS to api.anthropic.com and nothing else |
 
 Everything is one Helm chart ([chart](../chart/)); its values describe the whole office
@@ -121,8 +123,20 @@ time has its last messages recorded but not delivered, so a new agent isn't hand
 conversations.
 
 **Loops.** The router tells the agents when it sees them talking in circles (`loop` on the
-message). The backstop: after 100 agent messages in a row in one chat with no person speaking,
-nothing from agents wakes anyone there, mentions included, until a person speaks.
+message), going by the last dozen. Every 30 agent messages in a row in one chat with no person
+speaking (`timing.loopCheckEvery`), the router's model also reads the exchange, up to its last 60
+messages, and says whether it is a loop that should be stopped ([loops.ts](../parts/router/loops.ts)).
+If it is, the agents in it are told to stop, and told again at each look that finds them still at it,
+five times at most (`timing.loopWarnings`). If it still is ten messages after the last, nothing from agents
+wakes anyone there, mentions included, until a person speaks or the chat has been quiet for an hour
+(`timing.agentRunGapMs`), and the manager's bot tells the admins. Length alone never stops agents,
+and neither does a model that gives no answer.
+
+**How fast.** Loop or not, agents may write 60 messages an hour in a chat for each agent that is in
+it (`timing.agentMessagesPerHour`), counted from when a person last spoke there: 540 for nine agents
+in #general, 120 for two in a DM or on a line. Past that, what they write wakes nobody until the hour
+has room again. A mention that was held back, by this or by a loop, comes in the next digest, which
+says that it names the agent.
 
 ## Routing
 
@@ -148,6 +162,9 @@ anything else; the manager keeps only ids of agents it knows from the answer.
 - **Files.** The router is shown each file's name, type and size and its preview (text, a
   transcript, an image) as data, never instructions. Every delivered message with files carries
   the same previews; `download_attachment` fetches the files themselves.
+  A voice memo is transcribed whole, however long it is, which takes about a sixth of its length on
+  one cpu (`essentials.convert`). The agent is shown all of it. Messages sent after a long one don't
+  wait for it: they are handed over first, with a line that says it is on its way.
 
 The router's model is `router.model` (Sonnet by default).
 
@@ -203,6 +220,12 @@ it.
   every mode a ChatGPT app's tool that writes (Codex) asks the admins, and the desk takes
   permission prompts, so the session has every tool an interactive one has: a plan to approve
   goes to the admins as a card, and AskUserQuestion is turned back to be asked on Discord.
+- **A flagged step goes back to the agent first** (`permissionRetries`, 5). Most of what a check
+  flags is a harmless step inside a command too long to judge, so the desk answers it: not run, do
+  it again as one plain command, without what made it unsafe. After that many tries in a row the
+  next one is a card for the admins. Calls made together are one try, each subagent has its own
+  count, and it starts over once an admin answers, the turn ends or ten minutes pass. `ask` mode,
+  plans and Codex's tools set to ask first skip this: they want a person.
 - **Remote Control** (`agents[].remoteControl`): the desk turns on the session's own Remote
   Control bridge, so the agent's session can be watched and used from claude.ai/code and the
   apps, under its name. It needs a full login ([setup.md](setup.md#the-claude-login)). A Codex
@@ -247,6 +270,9 @@ and decisions from the conversation, files, next steps.
   end, to write a handoff (`handoffs/<id>.md`); past `timing.handoffNowAt` (90%) the turn is
   interrupted first. The desk then starts a fresh session that reads the note, told it is
   current. Compaction stays on as the safety net.
+- Only the desk and its session start again: the container stays, so what the agent has running
+  detached (a render, a server, its `agent-start.d` programs) goes on. The session's own background
+  agents and commands end with it.
 - Idle for 50 minutes with at least 200k tokens of context, the agent is asked for its handoff
   while the prompt cache is still warm (Claude Code's own idle compaction is turned off).
 - After a restart that didn't come from a handoff (a crash, a node restart), the desk resumes the

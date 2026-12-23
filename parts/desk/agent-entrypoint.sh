@@ -1,10 +1,13 @@
 #!/bin/sh
 # Runs one agent: sets up its home for the day (git, gh, skills, its own start scripts), then the
 # desk hosts its session (parts/desk/host.ts): Claude Code through the Agent SDK, or Codex through
-# its app-server with WSTACK_HARNESS=codex. The container
-# lives as long as the host does, so the host exiting restarts the agent under the container's
-# restart policy. That is also how an agent gets a fresh conversation: the host leaves a marker
-# and exits, and the next start sees the marker.
+# its app-server with WSTACK_HARNESS=codex.
+#
+# This script stays the container's first process, with the host under it. After a handoff the host
+# exits with 75 (RESTART in parts/desk/restart.ts) and is started again here, so the container and
+# whatever the agent has running in it stay. Any other exit ends the container, which starts again
+# under its restart policy; a fresh conversation an admin asks for comes that way, by a marker the
+# host leaves for its next start.
 #
 # Expects (the chart sets them):
 #   WSTACK_CONFIG          path to this agent's wstack config (a mounted file)
@@ -19,6 +22,7 @@
 #   WSTACK_GIT_EMAIL       its git email
 #   WSTACK_GITHUB_LOGIN    optional: the GitHub account its token belongs to
 #   WSTACK_REMOTE_CONTROL  optional: its Remote Control name
+#   WSTACK_EXTRAS          optional: path to the skills and MCP servers the chart gives it (extras.ts)
 # and, when the chart mounts them, the GitHub token in /run/wstack/github/token.
 set -eu
 
@@ -126,10 +130,17 @@ fi
 # install, not cp: the image's copy is read-only (it is in the nix store), and cp would give the
 # home's copy its mode, so the next start couldn't write over it
 # (Claude Code reads skills from ~/.claude/skills, Codex from ~/.agents/skills)
+skills="$HOME/.claude/skills"
+[ "$harness" = codex ] && skills="$HOME/.agents/skills"
 if [ -f "$etc/skills/find-skills/SKILL.md" ]; then
-  skills="$HOME/.claude/skills"
-  [ "$harness" = codex ] && skills="$HOME/.agents/skills"
   install -D -m 0644 "$etc/skills/find-skills/SKILL.md" "$skills/find-skills/SKILL.md"
+fi
+
+# the chart's skills, over the ones the image has; one that can't be fetched stops nothing. It runs
+# without any too, to take out what the chart no longer lists
+if [ -n "${WSTACK_EXTRAS:-}" ] || [ -f "$state/skills.json" ]; then
+  mkdir -p "$skills"
+  bun "$here/extras.ts" "$skills" || echo "skills: could not put the chart's in place"
 fi
 
 # a refused request ends the turn with an error instead of opening a dialog nobody would answer
@@ -151,4 +162,25 @@ start_own() {
 }
 
 start_own
-exec bun /opt/wstack/parts/desk/host.ts
+
+# The host, again after each handoff. Kubernetes' SIGTERM comes to this process, and the host has to
+# get it to have the agent's handoff written. (^C at a terminal reaches the host by itself.) Being
+# the first process, the shell also reaps whatever ends without a parent.
+host=
+stopping=
+trap 'stopping=1; [ -z "$host" ] || kill -TERM "$host" 2>/dev/null || :' TERM
+trap 'stopping=1' INT
+while :; do
+  bun /opt/wstack/parts/desk/host.ts &
+  host=$!
+  # a signal that came just before the line above went to nobody
+  [ -z "$stopping" ] || kill -TERM "$host" 2>/dev/null || :
+  # a signal ends the wait, not the host: wait on
+  while :; do
+    code=0
+    wait "$host" || code=$?
+    kill -0 "$host" 2>/dev/null || break
+  done
+  if [ "$code" -ne 75 ] || [ -n "$stopping" ]; then exit "$code"; fi
+  export WSTACK_KEPT_RUNNING=1
+done

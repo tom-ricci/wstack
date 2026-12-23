@@ -17,6 +17,9 @@
  * way a handoff does: nothing new is handed over (the post office keeps it for the next pod), the
  * turn running finishes, the agent writes its handoff, and the process exits. The pod's grace
  * period, WSTACK_SHUTDOWN_SECONDS, bounds it all.
+ *
+ * A handoff ends this process with RESTART, and the entrypoint starts it again in the same container
+ * (restart.ts).
  */
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -25,11 +28,14 @@ import { configProblems, loadConfig } from '@wstack/common/config.ts'
 import { BLIND_TOOL_DEFS, BLIND_TOOLS, BlindDesk } from './blind.ts'
 import { claude } from './claude.ts'
 import { codex } from './codex/codex.ts'
+import { loadExtras, withSecrets } from './extras.ts'
 import { type Harness, type HarnessSession, permissionsOf } from './harness.ts'
 import { Handoff } from './handoff.ts'
 import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
+import { PermissionTries, retriesOf } from './permission-tries.ts'
 import { enableRemoteControl } from './remote-control.ts'
+import { childrenOf, ended, KEPT_RUNNING, RESTART } from './restart.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { LogShipper, logsConfig } from './ship-logs.ts'
 import { storedUsage, UsageWatch } from './usage.ts'
@@ -54,6 +60,8 @@ const store = new Store(join(config.stateDir, 'record.sqlite'))
 let session: HarnessSession | null = null
 /** The pod is shutting down (SIGTERM): nothing new is handed to the session. */
 let stopping = false
+/** A handoff is written: this process is ending, for the next session. */
+let restarting = false
 /** The pod's grace period after SIGTERM, which the handoff has to fit in (the chart sets it). */
 const SHUTDOWN_MS = Number(process.env.WSTACK_SHUTDOWN_SECONDS || 1260) * 1000
 
@@ -64,10 +72,10 @@ function startAfresh(reason: string): void {
   setTimeout(() => process.exit(0), 4000)
 }
 
-/** Hands a delivery to the session, unless the pod is shutting down (it then waits for the next). */
+/** Hands a delivery to the session, unless this process is ending (it then waits for the next). */
 function deliver(notification: Parameters<SessionHost['deliver']>[0]): boolean {
-  if (stopping) {
-    log(`shutting down: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
+  if (stopping || restarting) {
+    log(`${stopping ? 'shutting down' : 'restarting'}: not handing over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''}`)
     return false
   }
   const uuid = host.deliver(notification)
@@ -77,7 +85,7 @@ function deliver(notification: Parameters<SessionHost['deliver']>[0]): boolean {
 
 /** A program's message, as a local one. */
 function say(from: string, text: string): string | null {
-  if (stopping) return null
+  if (stopping || restarting) return null
   return host.send(channelTag('local', { from }, text), `local ${from}`.trim())
 }
 
@@ -96,6 +104,8 @@ const side: Side = linkedSide(config, store, log, {
 })
 const host = new SessionHost(side.facts, log)
 host.asker = request => side.askPermission(request)
+// ask mode wants a person for every step, however simple
+if (permissionsOf(process.env.WSTACK_PERMISSIONS) !== 'ask') host.tries = new PermissionTries(retriesOf(process.env.WSTACK_PERMISSION_RETRIES))
 host.onRead = messageId => side.markRead(messageId)
 
 // Remote Control, as an interactive session has with --remote-control: the CLI inside the session
@@ -107,7 +117,7 @@ async function remoteControl(): Promise<void> {
   if (on === false) setTimeout(() => void remoteControl(), 60_000)
 }
 
-// programs on this machine reach the session here (see say.ts)
+// programs on this machine reach the session here (see say.ts), and `wstack on` the people's computers
 const socketPath = join(config.stateDir, 'host.sock')
 rmSync(socketPath, { force: true })
 Bun.serve({
@@ -115,10 +125,17 @@ Bun.serve({
   async fetch(request) {
     const url = new URL(request.url)
     if (request.method === 'POST' && url.pathname === '/say') {
-      if (stopping) return Response.json({ error: 'shutting down: the session ends, and starts again in the next pod' }, { status: 409 })
+      if (stopping || restarting) return Response.json({ error: stopping ? 'shutting down: the session ends, and starts again in the next pod' : 'restarting after a handoff: try again in a minute' }, { status: 409 })
       const body = (await request.json().catch(() => ({}))) as { text?: string; from?: string }
       if (!body.text?.trim()) return Response.json({ error: 'nothing to say' }, { status: 400 })
       return Response.json({ uuid: say(body.from ?? 'local', body.text) })
+    }
+    if (request.method === 'POST' && url.pathname === '/computers') {
+      try {
+        return Response.json(await side.computers((await request.json()) as Parameters<Side['computers']>[0]))
+      } catch (e) {
+        return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 400 })
+      }
     }
     if (url.pathname === '/status') return Response.json(host.status())
     return new Response('not found', { status: 404 })
@@ -165,7 +182,8 @@ const handoff = config.features.handoff
         restart: reason => {
           log(`restarting: ${reason}`)
           markPlannedExit(config.stateDir)
-          setTimeout(() => process.exit(0), 2000)
+          restarting = true
+          void next()
         },
         stop: written => void end(written ? 'the handoff is written' : 'the handoff was not written in time'),
         log,
@@ -191,6 +209,25 @@ async function shutdown(signal: string): Promise<void> {
 }
 process.on('SIGTERM', () => void shutdown('SIGTERM'))
 process.on('SIGINT', () => void shutdown('SIGINT'))
+
+/**
+ * Ends the session and this process, for the next session to start in this container. The link goes
+ * first, so the post office keeps what comes from now on. The container no longer ends what is left
+ * of the session, so it is waited for.
+ */
+async function next(): Promise<void> {
+  // whatever hangs, the next session starts
+  setTimeout(() => process.exit(RESTART), 20_000)
+  const running = childrenOf(process.pid)
+  await side.stop().catch(() => {})
+  // without a note in time a turn may still be running: stopped first, its command ends with it
+  if (session) await Promise.race([host.interrupt(session).catch(e => log(`restart: interrupt failed: ${e}`)), Bun.sleep(3000)])
+  session?.close()
+  await ended(running, 10_000)
+  // after the session, so the last lines of its transcript are sent too
+  await shipper?.stop()
+  process.exit(RESTART)
+}
 
 /** Ends the session and this process, for the shutdown. */
 async function end(why: string): Promise<void> {
@@ -259,13 +296,14 @@ session = harness.start({
     list: () => (blind ? [...side.tools(), ...BLIND_TOOL_DEFS] : side.tools()),
     call: (name, args) => (blind && BLIND_TOOLS.has(name) ? blind.call(name, args) : side.call(name, args)),
   },
+  mcpServers: withSecrets(loadExtras().mcpServers, log),
   // the conversation goes on across restarts, unless the manager asked for a fresh one (or
   // there has never been one: continuing nothing is an error). An agent moving over from an
   // interactive session continues that one
   resume: resume || (!handoff && fresh === null && (store.getFact('hook_seen') !== null || hasConversation(process.cwd()))),
   permissions: permissionsOf(process.env.WSTACK_PERMISSIONS),
   handoffs: handoff !== null,
-  canUseTool: (toolName, input, signal, why) => host.canUseTool(toolName, input, signal, why),
+  canUseTool: (toolName, input, signal, ask) => host.canUseTool(toolName, input, signal, ask),
   onStop: (alreadyBlocked, crons) => {
     host.rememberCrons(crons)
     return side.stopGate(alreadyBlocked).catch(e => {
@@ -293,7 +331,8 @@ log('ready')
 if (resume) handoff!.askAfterResume()
 else {
   const handed = handoff?.startNotice()
-  if (handed) host.send(channelTag('local', { from: 'wstack' }, handed), 'local handoff')
+  const kept = process.env.WSTACK_KEPT_RUNNING ? `\n\n${KEPT_RUNNING}` : ''
+  if (handed) host.send(channelTag('local', { from: 'wstack' }, handed + kept), 'local handoff')
 }
 // the timers the agent had before this restart, which do not survive one headless. after any
 // restart, a requested fresh start too: its first Stop hook would otherwise overwrite the list
@@ -332,12 +371,12 @@ try {
     }
   }
 } catch (e) {
-  // closing the session for a shutdown ends it this way too
-  if (!stopping) throw e
+  // closing the session for a shutdown, or for the next one, ends it this way too
+  if (!stopping && !restarting) throw e
 }
 
-// a shutdown's end() exits; otherwise the session ended by itself
-if (!stopping) {
+// a shutdown's end() exits, and so does next(); otherwise the session ended by itself
+if (!stopping && !restarting) {
   log('the session ended')
   await Promise.all([side.stop(), shipper?.stop()])
   process.exit(0)

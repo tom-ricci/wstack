@@ -76,6 +76,27 @@ describe("airlock, end to end with a fake office", () => {
     expect(d.store.approvals()[0]!.status).toBe("sent");
   });
 
+  test("with a channel: the same messages are posted there, once each, and none go to one agent", async () => {
+    const gh = fakeGitHub(
+      [notification("t1", "owner/repo", "c1"), notification("t2", "owner/repo", "c2")],
+      { c1: comment(42, "owner", "Please look at the flaky test."), c2: comment(7, "someone", "Fix the typo?") },
+    );
+    const { d, office, cards } = setup([propose("Fix the typo.")], gh);
+    d.cfg.to = "channel";
+    await githubRound(d);
+    expect(office.posted).toHaveLength(1);
+    expect(office.posted[0]!.text).toContain("> Please look at the flaky test.");
+    office.decide([...office.asks.keys()][0]!, { choice: "approve", text: null, by: OWNER, at: "" });
+    office.failNext.add("post");
+    await cards().catch(() => {});
+    expect(office.posted).toHaveLength(1);
+    await cards();
+    await cards();
+    expect(office.posted).toHaveLength(2);
+    expect(office.posted[1]!.text).toStartWith("Approved work from airlock: an admin approved this on its card");
+    expect(office.said).toHaveLength(0);
+  });
+
   test("denied, or answered by someone not an admin: nothing reaches the agent", async () => {
     for (const answer of [
       { choice: "deny" as const, text: null, by: OWNER, at: "" },

@@ -10,7 +10,7 @@ import { isCallerId } from './lines.ts'
 import { isPerson, type Addressed, type ChannelInfo, type MessageState, type Msg, type SenderKind, type Transport } from '@wstack/common/types.ts'
 
 /** What every line the harness posts on an agent's behalf starts with. */
-const AUTOMATIC = /^\(automatic\)/
+export const AUTOMATIC = /^\(automatic\)/
 /** How long a message waits for the router's decision before every agent has it. */
 export const ROUTER_WAIT_MS = 15_000
 /** How long a check that someone holds a member role holds before it is asked again. */
@@ -38,7 +38,13 @@ export class Classifier {
     return this.transport.me().id
   }
 
-  kindOf(authorId: string, webhook = false): SenderKind {
+  /** The program that posted this, through the office bot in the channel set for it. Null: none did. */
+  programOf(authorId: string, channelId: string): string | null {
+    return this.config.programPosts?.find(p => p.author === authorId && p.channel === channelId)?.program ?? null
+  }
+
+  /** channelId: where they said it, which decides for a program's posts alone. */
+  kindOf(authorId: string, webhook = false, channelId?: string): SenderKind {
     if (authorId === this.selfId) return 'self'
     if (this.config.agents.includes(authorId)) return 'agent'
     // the post office gives a caller on a line an id of this shape, and no one else (lines.ts)
@@ -50,6 +56,8 @@ export class Classifier {
     // a webhook in a channel listened in was made there by someone who runs the server: what it
     // posts counts as a member's message, and can wake an agent
     if (webhook) return 'member'
+    // so does what a program posts through the office bot, in its own channel
+    if (channelId !== undefined && this.programOf(authorId, channelId)) return 'member'
     return 'stranger'
   }
 
@@ -133,11 +141,34 @@ export class Classifier {
   /** Whether a missed message would be handed to the session on its own, not just kept as context. */
   wouldDeliver(msg: Msg, channel: ChannelInfo | null): boolean {
     if (msg.system) return false
-    const kind = this.kindOf(msg.authorId, msg.webhook)
+    const kind = this.kindOf(msg.authorId, msg.webhook, msg.channelId)
     const addressed = this.addressedOf(msg, channel)
     if (isPerson(kind)) return addressed !== 'someone_else'
     if (kind === 'cli') return channel?.kind === 'line'
     return kind === 'agent' && addressed === 'you' && channel?.kind !== 'dm'
+  }
+
+  /** How many of the office's agents are in a chat, this one among them; the post office knows. */
+  agentsIn: (channelId: string) => number = () => this.config.agents.length + 1
+
+  /** The agents here went on with a loop after they were told (loops.ts): `at` is the last message of it. */
+  holdLoop(channelId: string, at: number): void {
+    this.store.setFact(`loop:${channelId}`, String(at))
+  }
+
+  /**
+   * Whether what agents say in a chat wakes nobody just now: they are in a loop and were told so,
+   * or they are past the hour's limit (timing.agentMessagesPerHour, for each agent there). Counted
+   * from when the message was written, not from now: one read while catching up belongs to the run
+   * it was written in.
+   */
+  private agentsHeld(msg: Msg): boolean {
+    const { agentMessagesPerHour, agentRunGapMs } = this.config.timing
+    const run = this.store.agentRun(msg.channelId, msg.createdAt, agentRunGapMs)
+    if (run.count === 0) return false
+    if (run.since <= Number(this.store.getFact(`loop:${msg.channelId}`) ?? 0)) return true
+    // a line has one agent and its caller; two at least, or there would be nobody to talk to
+    return agentMessagesPerHour > 0 && run.lastHour >= agentMessagesPerHour * Math.max(2, this.agentsIn(msg.channelId))
   }
 
   /**
@@ -156,9 +187,9 @@ export class Classifier {
       state = 'recorded'
     } else if (kind === 'cli') {
       // a caller on its line: for this agent alone, and at once, unless the two have gone back and
-      // forth this long with no person anywhere in it (the backstop, as between agents)
+      // forth in a loop or too fast (as between agents)
       if (channel?.kind !== 'line') state = 'recorded'
-      else if (this.store.agentRun(msg.channelId) >= this.config.timing.maxAgentRun) state = 'context'
+      else if (this.agentsHeld(msg)) state = 'context'
       else {
         state = 'queued'
         dueAt = now
@@ -170,9 +201,10 @@ export class Classifier {
       // other agents they start turns, and when those fail too every agent ends up announcing
       // its failure to the others in a loop
       state = 'context'
-    } else if (kind === 'agent' && this.store.agentRun(msg.channelId) >= this.config.timing.maxAgentRun) {
-      // the backstop: agents have talked among themselves this long with no person speaking.
-      // nothing more from them wakes anyone, not even a mention, until a person speaks here
+    } else if (kind === 'agent' && this.agentsHeld(msg)) {
+      // a loop they didn't stop, or too many messages in an hour: nothing more from agents wakes
+      // anyone here, not even a mention, until a person speaks, or the chat has gone quiet for a
+      // while, or the hour has room again
       state = 'context'
     } else if (kind === 'agent' && has.router && !has.contextOnly) {
       // a fellow agent's message goes through the router, whoever it names: agents can wait the

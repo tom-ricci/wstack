@@ -16,10 +16,12 @@
  * when it starts, since Codex runs no hook nobody has trusted.
  */
 
+import { randomUUID } from 'crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import type { ExtraServer } from '../extras.ts'
 import type { Harness, HarnessSession, Permissions, SessionEvent, StartOptions } from '../harness.ts'
-import type { UserMessage } from '../session-host.ts'
+import { channelTag, type UserMessage } from '../session-host.ts'
 import type { Usage } from '../usage.ts'
 import { curlLooksBlocked, WEB_READ_HINT } from '../web-hint.ts'
 import { Rpc, RpcError, spawnAppServer, type Transport } from './rpc.ts'
@@ -93,6 +95,19 @@ export function threadPermissions(mode: Permissions): { approvalPolicy?: string;
   }
 }
 
+/**
+ * The chart's MCP servers as a thread's config. Codex asks about an MCP tool that writes even with no
+ * sandbox, so with bypass, where nothing asks, their tools are approved ahead.
+ */
+export function codexServers(servers: Record<string, ExtraServer>, mode: Permissions): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(servers).map(([name, s]) => [
+      `mcp_servers.${name}`,
+      { ...('url' in s ? { url: s.url, ...(s.headers ? { http_headers: s.headers } : {}) } : s), ...(mode === 'bypass' ? { default_tools_approval_mode: 'approve' } : {}) },
+    ]),
+  )
+}
+
 /** The plan's windows as usage.ts knows them: the shorter one is the five-hour window, the longer the week. */
 export function codexUsage(r: RateLimits | null | undefined): Usage {
   const windows = [r?.primary, r?.secondary].filter((w): w is NonNullable<Window> => !!w)
@@ -147,6 +162,13 @@ class EventQueue {
   }
 }
 
+/**
+ * How a turn fails when Codex takes up a new login in the middle of it (wstack login, while the
+ * thread runs): Codex drops the rules on which hosts it may reach, which belong to the account, and
+ * has none until it next reads its configuration, which the turn itself doesn't do.
+ */
+const LOGIN_CHANGED = /application network (policy is unavailable|permission was revoked)/
+
 export function codexHarness(options: CodexOptions = {}): Harness {
   const dir = () => options.stateDir ?? stateDir()
   return {
@@ -178,6 +200,8 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
   let tokens: TokenUsage | null = null
   let limits: RateLimits | null = null
   let limited = false
+  /** The last turn was started again after LOGIN_CHANGED. */
+  let restarted = false
   /** Remote Control's last status, when it is on (see pairDevice). */
   let remote: RemoteStatus | null = null
   /** Called once the thread is ready. */
@@ -236,6 +260,13 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         if (active === turn.id) active = null
         const info = turn.error?.codexErrorInfo
         const error = turn.error ? `${turn.status}: ${turn.error.message}${typeof info === 'string' ? ` (${info})` : ''}` : turn.status
+        if (!active && !restarted && LOGIN_CHANGED.test(turn.error?.message ?? '')) {
+          restarted = true
+          log(`turn ended: ${error}; the login changed under it, so it starts again`)
+          void again(error)
+          break
+        }
+        restarted = false
         emit({ type: 'turn-end', ok: turn.status === 'completed', ...(turn.status === 'completed' ? {} : { error }), ...(info === 'usageLimitExceeded' ? { limit: true } : {}) })
         log(`turn ended: ${turn.status}`)
         // what waited for this turn to end starts the next
@@ -262,7 +293,14 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
     }
   }
 
-  rpc.onRequest = (method, p) => answerRequest(method, p, o.canUseTool)
+  // Codex tells the model only that a step was declined, so what it should do about it goes in as a
+  // message of its own
+  rpc.onRequest = (method, p) =>
+    answerRequest(method, p, async (...asked) => {
+      const answer = await o.canUseTool(...asked)
+      if (answer.behavior === 'deny' && answer.retry) void send(note(answer.message))
+      return answer
+    })
 
   /** Hands a message over: it starts a turn, or goes into the one running. */
   async function send(m: UserMessage): Promise<void> {
@@ -284,6 +322,22 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
     }
   }
 
+  /** Goes on with what a turn left undone: what it was given is in the thread already. */
+  async function again(error: string): Promise<void> {
+    // Codex makes its policy again whenever it reads its configuration
+    await rpc.request('config/read', {}).catch(e => o.log(`codex: config/read: ${e}`))
+    // a message that came meanwhile started a turn, or starts it now
+    if (active) return
+    if (waiting.length) return send(waiting.shift()!)
+    try {
+      const r = await rpc.request<{ turn: { id: string } }>('turn/start', { threadId, input: [] })
+      active ??= r.turn.id
+    } catch (e) {
+      log(`could not start the turn again (${e instanceof Error ? e.message : e})`)
+      emit({ type: 'turn-end', ok: false, error })
+    }
+  }
+
   async function begin(): Promise<void> {
     // Remote Control's methods are in the app-server's experimental API, asked for only when it's on
     const capabilities = options.remoteControl ? { experimentalApi: true } : null
@@ -302,6 +356,7 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         // the thread's config sets these too (checked against the real app-server in codex.test.ts)
         ...(options.subagents ? { 'agents.max_concurrent_threads_per_session': options.subagents } : {}),
         ...(options.subagentDepth ? { 'agents.max_depth': options.subagentDepth } : {}),
+        ...codexServers(o.mcpServers ?? {}, o.permissions),
       },
     }
     const saved = savedThread(options.stateDir)
@@ -404,6 +459,11 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
   }
 }
 
+/** Something the desk tells the agent, as a message. */
+const note = (text: string): UserMessage => ({
+  type: 'user', uuid: randomUUID(), message: { role: 'user', content: channelTag('local', { from: 'wstack' }, text) }, parent_tool_use_id: null, priority: 'next',
+})
+
 /**
  * What Codex asks the desk: approvals go to the admins as cards (a ChatGPT app's write among them),
  * questions for a person back to Discord.
@@ -429,7 +489,8 @@ export async function answerRequest(method: string, p: any, canUseTool: StartOpt
       if (meta.codex_approval_kind !== 'mcp_tool_call') return { action: 'decline', content: null, _meta: null }
       const tool = `${meta.connector_name ?? p.serverName}: ${meta.tool_name ?? 'a tool'}`
       const why = meta.source === 'connector' ? 'a ChatGPT app tool that writes' : 'an MCP tool set to ask first'
-      const answer = await canUseTool(tool, meta.tool_params ?? {}, new AbortController().signal, why)
+      // set to ask a person, whatever it would do
+      const answer = await canUseTool(tool, meta.tool_params ?? {}, new AbortController().signal, { why, person: true })
       return { action: answer.behavior === 'allow' ? 'accept' : 'decline', content: answer.behavior === 'allow' ? {} : null, _meta: null }
     }
     case 'item/permissions/requestApproval': {

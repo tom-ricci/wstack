@@ -165,6 +165,7 @@ Every call takes `Authorization: Bearer <program token>`; bodies are JSON.
 | `DELETE /ask/:id` `{ note? }` | Withdraws a card that is no longer needed: it says so, and its buttons go |
 | `GET /events?after=<cursor>&timeout=50` | This program's events after the cursor: `{ events, cursor }`. Without `after`, only what comes from now on |
 | `POST /dm` `{ user?, text, replyTo? }` | Messages an admin (the first one, if not said); long text is split |
+| `POST /post` `{ text, key }` | Posts in the program's own channel, for the router to give to an agent (below): `{ message }`. The same key posts once. 403 for a program without a channel |
 | `POST /dm/typing` `{ user? }` | Shows the bot typing in that DM, for a few seconds |
 | `GET /dm/file?seq=<event>&n=<i>` | A DM's attachment, passed through (a program reaches nothing but the manager) |
 
@@ -208,6 +209,13 @@ program answers with `POST /dm`, replying to `dm.message`. When no such program 
 has waited on its events in the last minute and a half, the bot tells the admin so (a program that
 comes back still gets the message).
 
+**Posts.** A program whose entry says `channel` posts there with `POST /post`, through the office
+bot, and the message then goes the way a person's does: the router picks who is woken, any of them
+can pass it on, and its outcome shows on it. The mailboxes count what the office bot posts in that
+channel as a member's message and hand it over with `program="<name>"`; the bot's messages anywhere
+else stay a stranger's. So the channel has to be the program's alone. A text over 2000 characters is
+cut short in the message, with the whole of it in the attached `message.md`.
+
 A program reaches this API on the manager's port 8765, like `POST /say`:
 `WSTACK_POST_OFFICE` and `WSTACK_PROGRAM_TOKEN` in its environment, as the chart sets them. Tests
 use `test/office.ts`, an office bot that posts into the fake server (`parts/common/fake.ts`).
@@ -217,7 +225,7 @@ use `test/office.ts`, an office bot that posts into the fake server (`parts/comm
 A line ([lines.ts](lines.ts)) is a private conversation between a caller outside the office (an
 agent on someone's laptop) and one agent. To the agent it is a chat like a DM: each mailbox's
 transport is its Discord one and its lines together (`Mux`), the caller's messages come from a sender
-of their own kind, `cli` (a peer like an agent: never an approval, and under the same loop backstop),
+of their own kind, `cli` (a peer like an agent: never an approval, and under the same loop check and hourly limit),
 and the agent answers with `reply` or `mark`. Its reactions become the caller's message's outcome
 (seen, done, no reply needed). Nothing on a line goes to Discord; lines are kept in
 `lines.sqlite` beside the mailboxes, and admins read them on the admin socket (`GET /lines`,
@@ -262,7 +270,8 @@ the Message Content intent turned on.
    ```
 
    The host runs Claude Code headless through the Agent SDK, hands it messages, and runs its
-   tools. When the host exits (a fresh start, a deploy), whatever started it starts it again.
+   tools. When the host exits (a fresh start, a deploy; with 75, after a handoff),
+   whatever started it starts it again.
    Programs on the same machine reach the session with `parts/desk/say.ts`. The Helm chart in
    `chart/` and the images in `nix/` do all of this for an office.
 
@@ -275,18 +284,23 @@ bun test                                             # the core, against an in-m
 The scenarios in `test/scenarios` script the people and the other agents on a timeline, and
 check the transcript of the room against a golden file.
 
+[`test/live`](test/live/README.md) has real agents and the real router answer people in a room like
+that, and scores who replied. It uses your plan, so it only runs when you ask for it.
+
 ## Layout
 
 | File | What |
 | --- | --- |
 | `manager.ts` | The manager: the post office, the router's state, the supervisor, the admin socket, the office bot |
 | `postoffice.ts` | The mailboxes, the agents' links, and `POST /say` and `GET /agents` for programs |
+| `computers.ts` | People's own computers: what agents ask of them, handed to the daemon there, and what came of it |
 | `lines.ts` | Lines with agents outside the office: their record, the programs' API, and each agent's lines as a transport |
 | `core.ts` | What happens to a message between Discord and the session; `classify.ts`, `handover.ts`, `watch.ts`, `outbox.ts` and `actions.ts` are its pieces. No discord.js, no Claude Code |
 | `tools.ts` | The agent's tools and what it is told about them |
 | `agent.ts` | A mailbox's side of the manager: the router, passing, previews, deploys' orders |
 | `discord.ts` | The Discord transport (discord.js) |
 | `bot.ts`, `people.ts` | The office bot, and programs asking people through it |
+| `desktops.ts` | An agent's cards about its desktop: a login or a decision, and an OK before it posts |
 | `server-layout.ts` | How the office bot compares the chart with a server and applies the changes |
 | `senders.ts` | Link and program tokens, and who they name |
 | `announce.ts`, `admin-call.ts` | Patch notes, and one call to the admin socket |

@@ -30,7 +30,7 @@ Everything CI runs on a pull request ([.github/workflows/images.yml](.github/wor
 bun test                                    # every part's and program's tests, the chart's (with helm on PATH)
 bunx tsc --noEmit                           # types
 helm lint chart -f examples/values.yaml     # the chart
-nix build .#agent-image --no-link           # an image (agent, manager, router, convert, program, backup, proxy)
+nix build .#agent-image --no-link           # an image (agent, desktop, manager, router, convert, program, backup, proxy)
 ```
 
 - **The chart's tests** (`chart/test/*.test.ts`) render it with `helm template` and check what
@@ -39,6 +39,10 @@ nix build .#agent-image --no-link           # an image (agent, manager, router, 
   Discord and compare what people and agents would see with a golden file. A change meant to
   change that shows up as a diff: `UPDATE_GOLDEN=1 bun test parts/post-office/test/scenarios.test.ts`
   rewrites them, and reading the diff is the review ([how](parts/post-office/test/scenarios/README.md)).
+- **The live suite** (`parts/post-office/test/live/`) asks real agents and the real router the same
+  kinds of things and scores who answers. CI doesn't run it, since it uses your plan; run it after a
+  change to the router's instructions, what agents are told, or the timing
+  ([how](parts/post-office/test/live/README.md)).
 - **The values reference** ([docs/values.md](docs/values.md)) is made from
   `chart/values.schema.json` and the comments in `chart/values.yaml`. After changing either, run
   `bun scripts/values-doc.ts`; a test fails while it is stale.
@@ -52,7 +56,7 @@ nix build .#agent-image --no-link           # an image (agent, manager, router, 
 | --- | --- |
 | `chart/` | The Helm chart: everything an office does is a setting here. `values.yaml` comments and `values.schema.json` describe every value |
 | `chart/test/` | Tests that render the chart |
-| `parts/<part>/` | The office's parts: `post-office`, `desk`, `router`, `converter`, `front-door`, `cli`, and `common` (what they share). Each has its README and its tests beside the code |
+| `parts/<part>/` | The office's parts: `post-office`, `desk`, `desktop`, `router`, `converter`, `front-door`, `cli`, `daemon` (a person's own computer), and `common` (what they share). Each has its README and its tests beside the code |
 | `programs/<program>/` | `idle-nudge`, `schedule`, `backup`, `airlock` |
 | `nix/` | The package (`wstack.nix`) and the images (`images.nix`, with `mkAgentImage`) |
 | `examples/values.yaml` | A whole office to copy |

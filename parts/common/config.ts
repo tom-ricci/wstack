@@ -11,11 +11,27 @@ export type Timing = {
   /** How long a message from a person may sit without an outcome before the agent is reminded. */
   nudgeAfterMs: number
   /**
-   * The backstop for agents talking in circles (the router is the first line: it tells them when it
-   * sees a loop). After this many agent messages in a row in a chat with no person speaking, nothing
-   * more from agents wakes anyone there, mentions included, until a person speaks.
+   * After this many agent messages in a row in a chat with no person speaking, and again after as
+   * many more, a small model reads them and says whether it is a loop (router/loops.ts). If it is,
+   * the agents are told to stop, at up to loopWarnings looks in a row. If they still go on, nothing
+   * from agents wakes anyone there, mentions included, until a person speaks or the chat has been
+   * quiet for agentRunGapMs. 0 turns it off.
    */
-  maxAgentRun: number
+  loopCheckEvery: number
+  /** How many times agents in a loop are told to stop before they are held (1 at least). */
+  loopWarnings: number
+  /**
+   * The limit on what agents may spend on each other, loop or not: this many messages an hour in a
+   * chat for each agent that is in it, so a big team gets as much more as it is bigger. Past it,
+   * messages from agents wake nobody and come in the next digest; it counts from when a person last
+   * spoke there. 0 turns it off.
+   */
+  agentMessagesPerHour: number
+  /**
+   * How long a chat must be quiet for its run of agent messages to end. Agents going in circles
+   * don't pause this long; without it, days of ordinary work add up to a run. 0 turns this off.
+   */
+  agentRunGapMs: number
   /** Most messages fetched per channel when catching up after downtime. */
   catchUpLimit: number
   /** Most earlier messages shown as context with one delivery. */
@@ -97,6 +113,12 @@ export type Config = {
    * asks for one it does not have cannot log in. Off unless set.
    */
   intents: { members: boolean; presence: boolean }
+  /**
+   * Programs that post in a channel through the office bot (POST /post, people.ts): the bot's user
+   * id, the program and its channel. What the bot posts there is that program's message, and can
+   * wake an agent; anywhere else the bot is nobody. The manager fills this in, not the file.
+   */
+  programPosts?: ProgramPosts[]
   /** The address of a shared router (see router.ts), if one decides who is woken. Without it, agents take turns. */
   router?: string
   /**
@@ -116,6 +138,9 @@ export type Config = {
   linkToken?: string
 }
 
+/** A program that posts in `channel` as the office bot (`author`). */
+export type ProgramPosts = { author: string; program: string; channel: string }
+
 /** A role in a server: role and server ids. */
 export type MemberRole = { server: string; role: string }
 
@@ -126,7 +151,10 @@ function memberRoles(value: unknown): MemberRole[] {
 
 export const DEFAULT_TIMING: Timing = {
   nudgeAfterMs: 5 * 60_000,
-  maxAgentRun: 100,
+  loopCheckEvery: 30,
+  loopWarnings: 5,
+  agentMessagesPerHour: 60,
+  agentRunGapMs: 60 * 60_000,
   catchUpLimit: 300,
   contextLimit: 15,
   digestMs: 3 * 60_000,

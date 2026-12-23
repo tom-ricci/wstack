@@ -2,9 +2,9 @@
  * The admin verbs of the wstack CLI. Whoever holds a kubeconfig for the office's namespace is its
  * admin, so these go through kubectl and nothing else:
  *
- * - what the manager does (status, restart, fresh, stop, start, say, login, pair, signing-keys) is asked
- *   of its admin socket, by running admin-call.ts in the manager's container (kubectl exec): no
- *   port is opened for it and no secret is needed
+ * - what the manager does (status, restart, fresh, stop, start, say, login, pair, desktop, signing-keys)
+ *   is asked of its admin socket, by running admin-call.ts in the manager's container (kubectl exec):
+ *   no port is opened for it and no secret is needed
  * - an agent's log is its pod's (kubectl logs)
  * - a restore is the backup program's: `wstack-backup restore <id> --from <date>` in the backup
  *   Deployment's container (see README.md)
@@ -242,6 +242,15 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
       return 0
     }
 
+    case 'desktop': {
+      const id = agentId(words, 'wstack desktop <id>')
+      const r = await office<{ action: string; name?: string; url?: string; expiresAt?: number }>(a, 'POST', '/desktop', { agent: id })
+      if (!r.url) throw new Failure(`${id}: ${r.action}`)
+      const until = r.expiresAt ? ` until ${new Date(r.expiresAt).toLocaleTimeString()}` : ''
+      show(r, `This opens ${r.name ?? id}'s desktop once, for whoever has it, with its mouse and keyboard${until}:\n\n  ${r.url}`)
+      return 0
+    }
+
     case 'signing-keys': {
       const keys = await office<{ id: string; name: string; key: string | null; error?: string }[]>(a, 'GET', '/signing-keys')
       // each line is one for git's allowed_signers file: the agent's id, then its key
@@ -269,14 +278,15 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
       // the front door's keys, made and revoked in its pod: whoever may exec there is an admin
       const [sub, ...name] = words
       const who = name.join(' ')
-      if (!((sub === 'add' || sub === 'revoke') && who) && sub !== 'list') throw new Usage('wstack door keys list | add <name> | revoke <name>')
-      const r = await a.kube.run([...where(a), 'exec', DOOR.deployment, '-c', DOOR.container, '--', ...DOOR.command, sub, ...(who ? [who] : [])])
+      const computer = flags.computer === true
+      if (!((sub === 'add' || sub === 'revoke') && who) && sub !== 'list') throw new Usage('wstack door keys list | add <name> [--computer] | revoke <name> [--computer]')
+      const r = await a.kube.run([...where(a), 'exec', DOOR.deployment, '-c', DOOR.container, '--', ...DOOR.command, sub, ...(who ? [who] : []), ...(computer ? ['--computer'] : [])])
       if (r.code !== 0) throw new Failure((r.stderr || r.stdout).trim() || `kubectl exec failed (${r.code})`)
       const out = r.stdout.trim()
-      if (sub === 'add') show({ name: who, key: out }, `key for ${who}, shown only this once:\n${out}\n\nthey run: wstack door authenticate ${out} --url <the door's address>`)
+      if (sub === 'add') show({ name: who, key: out }, `key for ${who}, shown only this once:\n${out}\n\n${computer ? 'on that computer' : 'they run'}: wstack ${computer ? 'daemon' : 'door'} authenticate ${out} --url <the door's address>`)
       else if (sub === 'list') {
-        const keys = JSON.parse(out || '[]') as { name: string; created: string; source: string }[]
-        show(keys, keys.map(k => `${k.name}  ${k.source === 'file' ? 'from the keys file' : k.created}`).join('\n') || 'no keys')
+        const keys = JSON.parse(out || '[]') as { name: string; kind?: string; created: string; source: string }[]
+        show(keys, keys.map(k => `${k.name}${k.kind === 'computer' ? ' (a computer)' : ''}  ${k.source === 'file' ? 'from the keys file' : k.created}`).join('\n') || 'no keys')
       } else show({ revoked: who }, out)
       return 0
     }

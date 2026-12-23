@@ -4,8 +4,10 @@ import { readFileSync } from "node:fs";
 
 /** The file as the chart writes it (chart/templates/airlock.yaml). */
 export interface ConfigFile {
-  /** The agent approved work goes to (its id in the office). */
-  agent: string;
+  /** The agent approved work goes to (its id in the office), when it all goes to one. */
+  agent?: string;
+  /** In place of `agent`: work goes to airlock's channel, and the router gives it to whichever agent fits. */
+  channel?: string;
   /** How people call that agent; used in the intake's words and on cards. */
   agentName?: string;
   /** Where airlock keeps its database. */
@@ -27,7 +29,9 @@ export interface ConfigFile {
 }
 
 export interface Config {
-  agent: string;
+  /** Where work goes: one agent, or airlock's channel (the post office knows which). */
+  to: { agent: string } | "channel";
+  /** Who that is, in words. */
   agentName: string;
   dataDir: string;
   intakeUrl: string;
@@ -57,7 +61,8 @@ export function repoAllowed(cfg: Pick<Config, "repoAllowlist">, fullName: string
 
 export function parseConfig(raw: ConfigFile): Config {
   const problems: string[] = [];
-  if (!raw.agent) problems.push("agent is not set");
+  if (!raw.agent && !raw.channel) problems.push("neither agent nor channel is set");
+  if (raw.agent && raw.channel) problems.push("agent and channel are both set: work goes to one of them");
   if (!raw.dataDir) problems.push("dataDir is not set");
   if (!raw.intake) problems.push("intake is not set");
   if (!raw.github?.login) problems.push("github.login is not set");
@@ -65,8 +70,8 @@ export function parseConfig(raw: ConfigFile): Config {
   if (problems.length) throw new Error(`airlock: ${problems.join("; ")}`);
   const repos = raw.github.repos?.length ? raw.github.repos : [`${raw.github.login}/*`];
   return {
-    agent: raw.agent,
-    agentName: raw.agentName || raw.agent,
+    to: raw.agent ? { agent: raw.agent } : "channel",
+    agentName: raw.agentName || raw.agent || "the agents",
     dataDir: raw.dataDir,
     intakeUrl: raw.intake,
     botLogin: raw.github.login,

@@ -116,6 +116,57 @@ export class Store {
     this.db.close()
   }
 
+  // the office's logs (post-office/office-log.ts)
+
+  /**
+   * Keeps the ids of the messages that change until they are sent to the logs. The database does it
+   * itself, so no change is missed. Turned on, everything in the record is to be sent; off, nothing.
+   */
+  keepUnsent(on: boolean): void {
+    const kept = this.db.query("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'unsent_changed'").get() !== null
+    if (on === kept) return
+    this.db.transaction(() => {
+      if (!on) return this.db.exec('DROP TRIGGER unsent_new; DROP TRIGGER unsent_changed; DROP TABLE unsent')
+      // each change gets a number of its own: one that comes while the last is being sent stays
+      const note = 'BEGIN DELETE FROM unsent WHERE id = NEW.id; INSERT INTO unsent (id) VALUES (NEW.id); END'
+      this.db.exec(`
+        CREATE TABLE unsent (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE);
+        CREATE TRIGGER unsent_new AFTER INSERT ON messages ${note};
+        CREATE TRIGGER unsent_changed AFTER UPDATE ON messages ${note};
+        INSERT INTO unsent (id) SELECT id FROM messages ORDER BY created_at, id;
+      `)
+    })()
+  }
+
+  /**
+   * Messages that changed since they were last sent, oldest change first, as the logs keep them.
+   * What a stranger wrote, or someone deleted, is left out: that it was there is enough.
+   */
+  unsent(limit: number) {
+    const rows = this.db
+      .query(`SELECT seq, ${COLUMNS.replace(/^id/, 'messages.id AS id')}, info FROM unsent JOIN messages ON messages.id = unsent.id LEFT JOIN channels ON channels.id = channel_id ORDER BY seq LIMIT ?`)
+      .all(limit) as (Row & { seq: number; info: string | null })[]
+    return rows.map(r => {
+      const channel = JSON.parse(r.info ?? 'null') as ChannelInfo | null
+      const files = JSON.parse(r.attachments) as Msg['attachments']
+      const hidden = r.kind === 'stranger' || r.deleted === 1
+      return {
+        seq: r.seq,
+        message: {
+          id: r.id, chatId: r.channelId, chat: channel?.name ?? '', chatKind: channel?.kind ?? '', parent: channel?.parentName ?? '', senderId: r.authorId, sender: r.authorName,
+          senderKind: r.kind, addressed: r.addressed, text: hidden ? '' : r.content, replyTo: r.replyToId, files: hidden ? [] : files.map(f => f.name), at: r.createdAt, editedAt: r.editedAt,
+          state: r.state, deliveredAt: r.deliveredAt, outcome: r.outcome, outcomeAt: r.outcomeAt, missed: r.missed, nudges: r.nudges, shown: r.shown, deleted: r.deleted,
+        },
+      }
+    })
+  }
+
+  /** These changes are in the logs. */
+  sent(seqs: number[]): void {
+    const done = this.db.query('DELETE FROM unsent WHERE seq = ?')
+    this.db.transaction(() => seqs.forEach(seq => done.run(seq)))()
+  }
+
   // messages
 
   has(id: string): boolean {
@@ -239,6 +290,17 @@ export class Store {
       .all(limit) as Row[]
   }
 
+  /** What admins said to this agent since then, as they were handed to it: the newest few, oldest first. */
+  adminWords(since: number, limit: number): Row[] {
+    const rows = this.db
+      .query(
+        `SELECT ${COLUMNS} FROM messages WHERE kind = 'admin' AND deleted = 0 AND delivered_at IS NOT NULL AND created_at >= ?
+         ORDER BY created_at DESC, id DESC LIMIT ?`,
+      )
+      .all(since, limit) as Row[]
+    return rows.reverse()
+  }
+
   search(text: string, channelId: string | undefined, limit: number): Row[] {
     const like = `%${text.replace(/[\\%_]/g, c => '\\' + c)}%`
     const where = channelId ? 'AND channel_id = ?' : ''
@@ -249,15 +311,23 @@ export class Store {
     return (channelId ? query.all(like, channelId, limit) : query.all(like, limit)) as Row[]
   }
 
-  /** How many agent messages in a row end this channel's record (no person speaking between). */
-  agentRun(channelId: string): number {
+  /**
+   * The agent messages in a row that end this channel's record, as of a message written at `at`: no
+   * person speaking between, and no quiet of gapMs or longer (0: however long the quiet). count: how
+   * many; since: when the first was written; lastHour: how many of them in the hour before `at`.
+   */
+  agentRun(channelId: string, at: number, gapMs: number): { count: number; since: number; lastHour: number } {
     const rows = this.db
-      .query('SELECT kind FROM messages WHERE channel_id = ? ORDER BY created_at DESC, id DESC LIMIT 200')
-      .all(channelId) as { kind: SenderKind }[]
-    let run = 0
+      .query('SELECT kind, created_at AS createdAt FROM messages WHERE channel_id = ? ORDER BY created_at DESC, id DESC LIMIT 5000')
+      .iterate(channelId) as Iterable<{ kind: SenderKind; createdAt: number }>
+    const run = { count: 0, since: at, lastHour: 0 }
     for (const row of rows) {
       if (isPerson(row.kind)) break
-      if (row.kind === 'agent' || row.kind === 'cli' || row.kind === 'self') run++
+      if (row.kind !== 'agent' && row.kind !== 'cli' && row.kind !== 'self') continue
+      if (gapMs > 0 && run.since - row.createdAt >= gapMs) break
+      run.since = row.createdAt
+      run.count++
+      if (at - row.createdAt < 60 * 60_000) run.lastHour++
     }
     return run
   }

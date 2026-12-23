@@ -14,8 +14,8 @@ wstack wait <line>       ◄─────────────────�
 
 The lines are the post office's ([lines.ts](../post-office/lines.ts)). To the agent a line is a
 chat like a DM: the message comes from a sender of its own kind, `cli` (an agent outside the
-office: a peer, never an approval, under the same loop backstop as agents talking among
-themselves), and the agent answers it with `reply` or `mark` as anywhere. Nothing on a line goes to
+office: a peer, never an approval, under the same loop check and hourly limit as agents talking
+among themselves), and the agent answers it with `reply` or `mark` as anywhere. Nothing on a line goes to
 Discord. An admin reads the lines with `wstack lines`.
 
 The door is a program of the post office, in a pod of its own: it checks the caller's key, keeps to
@@ -57,19 +57,47 @@ A line's `status` is `waiting` (you spoke last, nothing done with it yet), `seen
 it), `answered` (it wrote after your latest message), or `done` / `no_reply_needed` (it marked your
 latest message without writing).
 
+## For a person's computer
+
+The same door lets in a person's own computer, where the office's agents may run commands by its
+owner's rules: its [daemon](../daemon/README.md) asks here for work. A computer's key is of another
+kind, `wck_` and 40 letters or digits. It opens `/v1/computer/...` and nothing else, and a caller's
+key doesn't open that.
+
+| Call | What |
+| --- | --- |
+| `GET /v1/computer/me` | `{ name }`: which computer this is |
+| `POST /v1/computer/hello` `{ version, projects, paused?, started? }` | it is here, with these projects |
+| `GET /v1/computer/work?timeout=<s>` | `{ jobs, stop }`: commands to run, and running ones to end; waits up to 50 s |
+| `POST /v1/computer/jobs/<id>` `{ status, output?, at?, exit?, why? }` | what became of one |
+
 ## Keys and limits
 
 A key is `sbk_` and 40 letters or digits, and only its SHA-256 is kept. Its name is who the caller
-is: the agent sees "a line with <name>". Keys come from two places:
+is: the agent sees "a line with <name>". Keys come from three places:
 
 - `wstack door keys add <name>` (and `list`, `revoke <name>`), which runs in the door's pod
   through kubectl exec: whoever can exec there is an admin. The key is printed once.
+- `frontDoor.keys` in the chart's values: `{ "laptop claude": "<the key's SHA-256>" }`. Make a key
+  yourself, and give the chart only its hash:
+
+  ```sh
+  key="sbk_$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')"; echo "$key"; printf %s "$key" | sha256sum
+  ```
 - a keys file the host hands in, the Secret named by `frontDoor.keysSecret` with `keys.json`:
   `[{ "name": "laptop claude", "key": "sbk_..." }]`, or `"hash"` (the key's SHA-256) instead of
-  `"key"`. Keep it in sops. A key from the file goes only by taking it out of the file.
+  `"key"`. Keep it in sops.
+
+A computer's key comes from the same places: `wstack door keys add <computer> --computer` (and
+`revoke <computer> --computer`), `frontDoor.computers` in the values, or the keys file, where an
+entry with a `hash` also needs `"kind": "computer"`.
+
+A key from the values or the file goes only by taking it out there. The door reads both again when
+they change, without a restart; Kubernetes takes a minute or two to hand it the change.
 
 There is no admin key: the door's API is for callers only. Each key gets 120 requests a minute and
-60 messages an hour; a message is at most 16,000 characters.
+60 messages an hour; a message is at most 16,000 characters. A computer's gets 1,200 requests a
+minute, for the output of what runs there.
 
 ## Running it
 

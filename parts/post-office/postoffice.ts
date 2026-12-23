@@ -23,12 +23,15 @@ import { notesAfter, type PatchNote } from './announce.ts'
 import type { Config } from '@wstack/common/config.ts'
 import { Core } from './core.ts'
 import { Mux, type Lines } from './lines.ts'
+import type { AgentCall, Computers } from './computers.ts'
 import { AgentLink, LinkServer, type Outbox } from '@wstack/common/link.ts'
 import { Senders } from './senders.ts'
 import { stopGate } from '@wstack/common/stopgate.ts'
 import { Store } from '@wstack/common/store.ts'
 import { callTool, instructions, toolList } from './tools.ts'
 import type { Web } from './web.ts'
+import { noLog, type Attrs, type OfficeLog } from './office-log.ts'
+import type { Desktops } from './desktops.ts'
 import type { Notification, PermissionRequest, SessionState, Transport, Upload } from '@wstack/common/types.ts'
 
 /** What the post office hands to an agent's session. */
@@ -71,12 +74,19 @@ export type PostOfficeOptions = {
   patchNotes?: PatchNote[]
   /** context.dev, for web_read (web.ts): without it, agents don't get the tool. */
   web?: Web
+  /** People's own computers, where agents may run commands (computers.ts). */
+  computers?: Computers
+  /** The agents' desktops (desktops.ts): the cards about them. Without it, agents don't get those tools. */
+  desktops?: Desktops
   /** Blind research runs (blind-jobs.ts), for the agents with them on (their ids). */
   blind?: { jobs: BlindJobs; agents: string[] }
   /** Told when an agent's link has been down this long (default 5 min): its session may need an admin. */
   onLongAway?: (mailbox: Mailbox, downForMs: number) => void
   longAwayMs?: number
-  log?: (line: string) => void
+  /** agent: whose mailbox the line is about, if it is about one. */
+  log?: (line: string, agent?: string) => void
+  /** The office's logs (office-log.ts), when they are on. */
+  logs?: OfficeLog & { follow(agent: string, store: Store): void }
 }
 
 /** The outbox kept on disk, so a restart of the post office loses nothing either. */
@@ -101,6 +111,13 @@ export class SqliteOutbox implements Outbox {
 export const LOCAL_NOTE =
   '\n\nA <channel source="local"> message comes from a program on your own machine (a watcher or start script), not from Discord: act on it as its text says; it needs no outcome on Discord.'
 
+/** Told to the agent once a computer has joined (computers.ts). */
+export const COMPUTERS_NOTE =
+  "\n\nPeople in this office let agents work on their own computers, through the wstack command in your shell: `wstack on` lists the computers and their projects, and `wstack on <computer> run -C <project> --reason \"why\" -- <command>` runs a command in one, with its output and exit code; `wstack on <computer> chat -C <project> \"...\"` starts a Claude Code conversation there, or goes on with one (`wstack on help` has the rest). The computer decides about each request by its owner's rules: say it again more simply when it tells you to, and an admin is asked if that doesn't help. Any other refusal is the owner's: don't look for another way to the same thing, ask them."
+
+/** How far back an admin's words go along with what an agent asks of a computer, and how many. */
+const ADMIN_WORDS = { ms: 24 * 3_600_000, messages: 5, characters: 2000 }
+
 export class Mailbox {
   readonly store: Store
   readonly core: Core
@@ -124,6 +141,13 @@ export class Mailbox {
   private readonly manager: ManagerService | null
   /** Blind runs' Jobs, when this agent has them on. */
   blind: BlindJobs | null = null
+  /** What was handed over and not taken yet, for the office's logs. */
+  private readonly untaken = new Map<number, { at: number; attrs: Attrs }>()
+  /** What the logs were last told of the session, and since when the link has been down. */
+  private saidSession = ''
+  private downSince: number | null = null
+  /** People's own computers, when the office has them. */
+  computers: Computers | null = null
 
   constructor(
     readonly id: string,
@@ -133,12 +157,19 @@ export class Mailbox {
     private readonly log: (line: string) => void,
     manager?: ManagerService,
     private readonly web: Web | null = null,
+    private readonly logs: OfficeLog = noLog,
+    private readonly desktops: Desktops | null = null,
   ) {
     mkdirSync(config.stateDir, { recursive: true, mode: 0o700 })
     this.store = new Store(join(config.stateDir, 'record.sqlite'))
     this.transport = transport
     this.link = new AgentLink(id, new SqliteOutbox(join(config.stateDir, 'outbox.sqlite')), log)
     const link = this.link
+    const acked = link.onAck
+    link.onAck = seq => {
+      acked?.(seq)
+      for (const [n, handed] of this.untaken) if (n <= seq) this.took(n, handed)
+    }
     this.manager = manager ?? null
     const startAfresh = (reason: string) => void link.call('start-afresh', { reason }).catch(e => log(`start afresh: ${e}`))
     this.core = new Core({
@@ -148,13 +179,31 @@ export class Mailbox {
       log,
       ...(this.manager ? routing(this.manager, () => transport.me().id, startAfresh, log) : {}),
       emit: notification => {
-        const seq = link.deliver({ notification } satisfies Delivery)
+        const { kind, message_id, chat_id } = notification.meta
+        const seq = this.deliver({ notification }, { kind: kind ?? 'message', message_id, chat_id })
         log(`handed over ${notification.meta.kind ?? 'message'} ${notification.meta.message_id ?? ''} as #${seq}${link.connected ? '' : ' (kept until the agent is back)'}`)
       },
       hold: () => this.hold(),
-      permissionAnswer: (requestId, allow) => void link.emit('permission-answer', { requestId, allow }),
+      permissionAnswer: (requestId, allow) => {
+        this.logs.note('permission_answered', this.id, { request_id: requestId, allowed: allow })
+        link.emit('permission-answer', { requestId, allow })
+      },
     })
     this.handle()
+  }
+
+  /** Hands the session something, kept until it takes it. attrs: what the logs say of it. */
+  deliver(delivery: Delivery, attrs: Attrs): number {
+    const seq = this.link.deliver(delivery)
+    const handed = { at: Date.now(), attrs: { ...attrs, linked: this.link.connected } }
+    this.untaken.set(seq, handed)
+    this.logs.note('handed_over', this.id, handed.attrs, { id: `${seq}`, at: handed.at })
+    return seq
+  }
+
+  private took(seq: number, { at, attrs }: { at: number; attrs: Attrs }): void {
+    this.untaken.delete(seq)
+    this.logs.note('handed_over', this.id, { ...attrs, taken_ms: Date.now() - at }, { id: `${seq}`, at })
   }
 
   private handle(): void {
@@ -169,19 +218,31 @@ export class Mailbox {
     const hello = () => ({
       agent: this.id,
       bot: this.transport.me(),
-      tools: toolList(config, this.manager !== null, this.web !== null),
-      instructions: instructions(config, this.manager !== null, this.web !== null) + LOCAL_NOTE,
+      tools: toolList(config, this.manager !== null, this.web !== null, this.desktops?.of(this.id) ?? null),
+      instructions: instructions(config, this.manager !== null, this.web !== null, this.desktops?.of(this.id) ?? null) + LOCAL_NOTE + (this.computers?.any() ? COMPUTERS_NOTE : ''),
     })
-    link.handle('tool', ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) =>
-      callTool(core, name, args, {
+    link.handle('tool', async ({ name, args, files }: { name: string; args?: Record<string, unknown>; files?: Upload[] }) => {
+      const at = Date.now()
+      const result = await callTool(core, name, args, {
         uploads: files,
         inbox: join(config.stateDir, 'inbox'),
         ...(this.web ? { web: { read: (url, opts) => this.web!.read(this.id, url, opts), usage: () => this.web!.usage(this.id) } } : {}),
-      }),
-    )
+        ...(this.desktops?.of(this.id) ? { desktop: { ask: (kind, text, picture) => this.desktops!.ask(this.id, kind, text, picture) } } : {}),
+      })
+      const said = result.isError ? result.content.map(c => ('text' in c ? c.text : '')).join('\n') : undefined
+      const arg = (key: string) => (typeof args?.[key] === 'string' ? args[key] : undefined)
+      this.logs.note('tool', this.id, { tool: name, ms: Date.now() - at, failed: result.isError === true, error: said?.slice(0, 1000), chat_id: arg('chat_id'), message_id: arg('message_id') ?? arg('reply_to') }, { at })
+      return result
+    })
     link.handle('attachments', ({ chatId, messageId }: { chatId: string; messageId: string }) => core.attachmentsOf(chatId, messageId))
-    link.handle('read', ({ messageId }: { messageId: string }) => core.markRead(messageId))
-    link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => core.askPermission(request))
+    link.handle('read', ({ messageId }: { messageId: string }) => {
+      this.logs.note('read', this.id, { message_id: messageId }, { id: messageId })
+      return core.markRead(messageId)
+    })
+    link.handle('ask-permission', ({ request }: { request: PermissionRequest }) => {
+      this.logs.note('permission_asked', this.id, { request_id: request.requestId, tool: request.toolName, description: request.description }, { id: request.requestId })
+      return core.askPermission(request)
+    })
     link.handle('stop-gate', ({ alreadyBlocked }: { alreadyBlocked: boolean }) => stopGate(store, Date.now(), alreadyBlocked) ?? {})
     link.handle('fresh-start', ({ marker }: { marker: string }) => core.announceFreshStart(marker))
     // blind research runs: the desk keeps them and serves their gateway; here they become pods
@@ -191,6 +252,14 @@ export class Mailbox {
       else if (op === 'stop') await this.blind.stop(this.id, ids ?? [])
       else throw new Error(`no blind ${op}`)
       return {}
+    })
+    // a command on someone's computer. What the admins said lately is read here, from the record:
+    // the computer's check weighs it, so it can't be the agent's word
+    link.handle('computers', (call: AgentCall) => {
+      if (!this.computers) throw new Error('no computers here')
+      const words = () =>
+        store.adminWords(Date.now() - ADMIN_WORDS.ms, ADMIN_WORDS.messages).map(m => ({ by: m.authorName, text: m.content.slice(0, ADMIN_WORDS.characters), at: m.createdAt }))
+      return this.computers.agent({ id: this.id, name: this.transport.me().name || this.id }, words, call)
     })
     // the session's state, whole: as an event whenever it changes, and as a call when its pod
     // starts shutting down, so that it knows the mailbox has heard before it ends its session
@@ -204,6 +273,11 @@ export class Mailbox {
    */
   private heard(state: SessionState): void {
     const { store } = this
+    const { session: { state: doing = undefined, error = undefined } = {}, limitedUntil, parked } = state
+    const limited = limitedUntil ? new Date(limitedUntil).toISOString() : undefined
+    const said = JSON.stringify([doing, error, limited, parked])
+    if (said !== this.saidSession) this.logs.note('session', this.id, { state: doing, error, limited_until: limited, parked })
+    this.saidSession = said
     if (state.session) {
       store.setFact('hook_seen', String(state.session.at))
       store.setFact('session', JSON.stringify({ ...state.session, hook: true }))
@@ -225,7 +299,7 @@ export class Mailbox {
     const told = Number(this.store.getFact('patch_note') ?? 0)
     const notes = notesAfter(this.patchNotes, told)
     if (!notes) return
-    this.link.deliver({ say: { from: 'wstack', text: `What changed in the office since you were last told:\n${notes.text}` } } satisfies Delivery)
+    this.deliver({ say: { from: 'wstack', text: `What changed in the office since you were last told:\n${notes.text}` } }, { kind: 'local', from: 'wstack' })
     this.store.setFact('patch_note', String(notes.highest))
     this.log(`patch notes up to ${notes.highest} handed over`)
   }
@@ -257,6 +331,8 @@ export class Mailbox {
 
   /** The agent's link came up or went down. */
   linkChanged(up: boolean): void {
+    this.logs.note('link', this.id, { up, down_ms: up && this.downSince !== null ? Date.now() - this.downSince : undefined })
+    this.downSince = up ? null : Date.now()
     for (const t of [this.awayTimer, this.longTimer]) if (t) clearTimeout(t)
     this.awayTimer = this.longTimer = null
     this.away = false
@@ -298,7 +374,7 @@ export class PostOffice {
   readonly mailboxes = new Map<string, Mailbox>()
   readonly links = new Map<string, AgentLink>()
   readonly server: LinkServer
-  private readonly log: (line: string) => void
+  private readonly log: (line: string, agent?: string) => void
   private readonly senders = new Senders()
 
   constructor(options: PostOfficeOptions) {
@@ -306,10 +382,14 @@ export class PostOffice {
     const senders = this.senders
     for (const spec of options.mailboxes) {
       const config = { ...spec.config, stateDir: join(options.dir, spec.id) }
-      const mailboxLog = (line: string) => log(`${spec.id}: ${line}`)
+      const mailboxLog = (line: string) => log(line, spec.id)
       const discord = options.transportFor(config)
       const transport = options.lines ? new Mux(discord, options.lines.transportFor(spec.id)) : discord
-      const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager, options.web ?? null)
+      const mailbox = new Mailbox(spec.id, config, transport, options.awayAfterMs ?? 15_000, mailboxLog, options.manager, options.web ?? null, options.logs, options.desktops ?? null)
+      if (options.logs) options.logs.follow(spec.id, mailbox.store)
+      else mailbox.store.keepUnsent(false)
+      // every agent that can read a chat has heard of it, so each mailbox knows its own chats
+      mailbox.core.who.agentsIn = chat => [...this.mailboxes.values()].filter(m => m.store.channel(chat)).length
       if (options.longAwayMs) mailbox.longAwayMs = options.longAwayMs
       if (options.patchNotes) {
         mailbox.patchNotes = options.patchNotes
@@ -317,6 +397,7 @@ export class PostOffice {
       }
       if (options.onLongAway) mailbox.onLongAway = ms => options.onLongAway!(mailbox, ms)
       if (options.blind?.agents.includes(spec.id)) mailbox.blind = options.blind.jobs
+      mailbox.computers = options.computers ?? null
       this.mailboxes.set(spec.id, mailbox)
       this.links.set(spec.id, mailbox.link)
       senders.add(spec.linkToken, { kind: 'agent', name: spec.id })
@@ -360,8 +441,8 @@ export class PostOffice {
   tell(id: string, from: string, text: string): { seq: number; delivered: boolean } {
     const mailbox = this.mailboxes.get(id)
     if (!mailbox) throw new Error(`no agent ${JSON.stringify(id)} here`)
-    const seq = mailbox.link.deliver({ say: { from, text } } satisfies Delivery)
-    this.log(`${mailbox.id}: a message from ${from} as #${seq}${mailbox.link.connected ? '' : ' (kept until the agent is back)'}`)
+    const seq = mailbox.deliver({ say: { from, text } }, { kind: 'local', from })
+    this.log(`a message from ${from} as #${seq}${mailbox.link.connected ? '' : ' (kept until the agent is back)'}`, mailbox.id)
     return { seq, delivered: mailbox.link.connected }
   }
 
@@ -377,7 +458,7 @@ export class PostOffice {
   async start(): Promise<void> {
     const attempt = (d: Mailbox): Promise<void> =>
       d.start().catch(e => {
-        this.log(`${d.id}: could not start (${e}); trying again in a minute`)
+        this.log(`could not start (${e}); trying again in a minute`, d.id)
         if (!this.stopped) this.retries.push(setTimeout(() => void attempt(d), 60_000))
       })
     await Promise.all([...this.mailboxes.values()].map(attempt))

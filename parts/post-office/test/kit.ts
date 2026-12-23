@@ -51,6 +51,7 @@ export type Scenario = {
  *   restart: Agent                               the harness stops and starts again, keeping its store
  *   stop: Agent / start: Agent                   the harness is down for a while (to miss messages)
  *   ask:    { agent, id, tool, description, input? }  Claude Code asks the admins for a permission
+ *   answer: { by, agent, id, allow, note? }       someone presses a prompt's button, maybe with a note
  *   note:   text                                 a line in the transcript, for the reader
  */
 export type Step = Record<string, unknown>
@@ -376,6 +377,10 @@ export async function run(scenario: Scenario): Promise<string> {
         await agent.core.askPermission({ requestId: value.id, toolName: value.tool, description: value.description, inputPreview: value.input ?? '' })
         break
       }
+      case 'answer':
+        out.push(`${stamp()} ${value.by} presses ${value.allow ? 'Allow' : 'Deny'} on ${value.id}${value.note ? `, and writes: ${value.note}` : ''}`)
+        server.answerPermission(byName(value.agent).id, value.id, value.allow === true, userId(value.by), value.note)
+        break
       case 'note':
         out.push(`-- ${value}`)
         break

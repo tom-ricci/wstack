@@ -11,7 +11,7 @@
  *
  * The process is a supervisor: it fetches the task, sets up the harness to reach the model only
  * through the gateway, and runs the session in a child process (`--session`). A child that hands
- * off exits with RESTART and a fresh one starts from the note, as an agent's container does. When
+ * off exits with RESTART and a fresh one starts from the note, as an agent's desk does. When
  * the session ends, the supervisor sends the report (~/report.md, which the agent is asked to
  * write) and the transcript back through the gateway, and exits: the Job is done.
  */
@@ -22,11 +22,10 @@ import { claude } from '../desk/claude.ts'
 import { codexHarness } from '../desk/codex/codex.ts'
 import type { Harness, HarnessSession } from '../desk/harness.ts'
 import { Handoff } from '../desk/handoff.ts'
+import { RESTART } from '../desk/restart.ts'
 import { SessionHost } from '../desk/session-host.ts'
 import type { BlindRun } from './gateway.ts'
 
-/** A child's exit code that asks for a fresh session (a handoff was written). */
-export const RESTART = 75
 /** How many times a turn that failed (not for usage) is tried again before the run gives up. */
 const RETRIES = 3
 
@@ -228,6 +227,7 @@ async function session(): Promise<void> {
   const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, log)
   const tools = ((await (await gateway('/blind/tools')).json()) as { tools: unknown[] }).tools
   let current: HarnessSession | null = null
+  let restarting = false
 
   const handoff = new Handoff(
     { stateDir },
@@ -236,8 +236,10 @@ async function session(): Promise<void> {
       interrupt: () => host.interrupt(current),
       restart: reason => {
         log(`restarting: ${reason}`)
+        restarting = true
+        // closing it usually ends its events, and the process with them (below)
         current?.close()
-        setTimeout(() => process.exit(RESTART), 1000)
+        setTimeout(() => process.exit(RESTART), 10_000)
       },
       log,
     },
@@ -322,7 +324,7 @@ async function session(): Promise<void> {
     }
   }
   log('the session ended')
-  process.exit(0)
+  process.exit(restarting ? RESTART : 0)
 }
 
 if (import.meta.main) {

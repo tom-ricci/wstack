@@ -5,6 +5,7 @@ backups, and what to look at when something is wrong.
 
 - [The wstack command](#the-wstack-command)
 - [/wstack in Discord](#wstack-in-discord)
+- [An agent's desktop](#an-agents-desktop)
 - [Changing the values](#changing-the-values)
 - [Upgrades](#upgrades)
 - [Agents being stopped](#agents-being-stopped)
@@ -39,6 +40,7 @@ wstack fresh ada --reason "stuck"      # start it afresh, with a new conversatio
 wstack stop ada | wstack stop all      # the stop switch; start brings it back
 wstack login ada                       # sign it in with a login of its own (Claude, or ChatGPT for Codex)
 wstack pair hal                        # a code that pairs another device with a Codex agent's Remote Control
+wstack desktop ada                     # a link that opens its desktop, once
 wstack signing-keys                    # each agent's public signing key, as allowed_signers lines
 wstack restore ada --from 2026-12-01   # its home from a backup (below)
 ```
@@ -60,11 +62,34 @@ can use them, only they see the answers, and what they did is logged in `bot.ops
 | `/wstack logs <agent> [lines]` | its last lines of log, as a file |
 | `/wstack login <agent>` | a link to sign in at, then **Enter code** for the code the page shows (for a Codex agent: a link and a code to enter there, then **Done**) |
 | `/wstack pair <agent>` | a code to enter in the ChatGPT app, pairing another device with a Codex agent's Remote Control (the first comes with `/wstack login`) |
+| `/wstack desktop <agent>` | a link that opens its desktop, once, to watch it or to sign it in to a site ([below](#an-agents-desktop)) |
 | `/wstack signing-keys` | every agent's public signing key |
 
 The bot also posts notices in the ops channel, with buttons. It tells you about an agent whose
 turn failed in a way a fresh start won't cure (Restart, Fresh start), and an agent whose session
 has been gone for a while (Restart). Programs' cards that name no one go there too.
+
+## An agent's desktop
+
+An agent with `desktop` works in a browser of its own ([parts/desktop](../parts/desktop/)). To get
+in yourself, set `desktop.publicUrl` to a pattern such as `https://desktop-{id}.example.com`, and
+point each agent's name at the Service `desktop-<id>` on port 8792, with a tunnel or an ingress that
+does https and WebSockets. Put a login of your own in front (Cloudflare Access, say): a link is
+short-lived and works once, but whoever opens it first gets in.
+
+- **You ask:** `/wstack desktop <agent>`, or `wstack desktop <id>`.
+- **The agent asks:** a card in every admin's DMs, with a picture of its screen. One kind says a site
+  needs a login, a captcha or a decision: **Open desktop**, do it there, then **Done**. The other
+  asks before the agent posts, sends, deletes, pays or changes settings: **Approve** or **Deny**.
+  The agent hears the answer as a message, even if it restarted meanwhile. The picture is removed
+  from the card once it's answered.
+
+A link lets one browser in for up to an hour, with the mouse and keyboard. If the page closes or
+drops, ask for another. The agent can still use the web page while you have the controls, so tell it
+to wait if that matters.
+
+Sign in to each site once: the browser keeps it. Without `publicUrl` nobody gets in, and an agent can
+only use what needs no login.
 
 ## Changing the values
 
@@ -146,13 +171,15 @@ the office too, since without it the backups can't be read.
 ## Logs
 
 With `logs.enabled`, the office keeps what every agent's session writes down (what it was sent,
-said, ran and got back, with tokens, speed, cost and errors) in a ClickHouse of its own. What is
-already in the agents' homes goes in on the first start. The agents in `logs.readers` ask it with
+said, ran and got back, with tokens, speed, cost and errors) in a ClickHouse of its own, and what
+the office itself does: each message and what became of it, and the router's decisions. What is
+already in the agents' homes and the post office's record goes in on the first start. The agents in `logs.readers` ask it with
 `wstack-logs`, and so can you:
 
 ```sh
 kubectl -n wstack exec -it agent-ada-0 -- wstack-logs "SELECT model, count() AS responses, round(avg(tokens_per_second)) AS speed FROM responses GROUP BY model"
 kubectl -n wstack exec -it agent-ada-0 -- wstack-logs "SELECT program, count() AS times FROM missing_programs WHERE asked_for GROUP BY program ORDER BY times DESC"
+kubectl -n wstack exec agent-ada-0 -- wstack-logs report > logs.html   # a page of charts
 ```
 
 [parts/logs](../parts/logs/README.md) has the tables, more questions, and what is left out. Read
@@ -185,6 +212,7 @@ you're sure. Putting the same `id` back brings the agent back with its home.
 | No Remote Control session | The agent needs `remoteControl` and a login of its own: `wstack login <id>`, then `wstack restart <id>`. A Codex agent also needs your phone paired (the code comes at the end of `wstack login <id>`; `wstack pair <id>` makes another), and its log says `remote control: connected` once Codex has enrolled its login |
 | "isn't signed in" notice | The agent's own login lapsed (or a Codex agent was never signed in): `wstack login <id>`, then `wstack restart <id>` |
 | A changed Secret isn't used | Pods read Secrets when they start: `wstack restart <id>`, or `kubectl rollout restart deploy/manager` |
+| An agent says its desktop is gone, or a site shows as boxes or won't load | `kubectl -n <namespace> logs agent-<id>-0 -c desktop`: it starts itself again when a part of it ends, and says which didn't start |
 | The docker sidecar crashes | The node's kernel (6.3+), idmapped mounts and containerd (2.0+): [the chart's README](../chart/README.md#how-the-agents-sit-on-the-machine) |
 | `/wstack` doesn't show in Discord | The office bot was invited without `applications.commands`, or the server is neither in `servers` nor the server of `bot.opsChannel` or `bot.announcements` |
 

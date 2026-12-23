@@ -15,6 +15,8 @@
   - convert: the converter (parts/converter/convert.ts), with whisper.cpp and its speech model, MarkItDown,
     ffmpeg and poppler, for the previews of the files people send.
   - program: a program (programs/), with bun and wstack and nothing else.
+  - desktop: an agent's desktop (parts/desktop), beside it in its pod, as the same user: sway with
+    no screen, Chromium and screen-relay. The agent's image has the tools that drive it.
   - proxy: the egress proxy (chart/templates/egress.yaml): tinyproxy, and nothing else; its config
     comes from the chart.
   - backup: the backup program (programs/backup), with restic and ssh (for sftp repositories).
@@ -68,6 +70,21 @@
   poppler-utils,
   tinyproxy,
   restic,
+  callPackage,
+  makeFontsConf,
+  sway,
+  xwayland,
+  waybar,
+  foot,
+  chromium,
+  dbus,
+  at-spi2-core,
+  noto-fonts,
+  noto-fonts-cjk-sans,
+  noto-fonts-color-emoji,
+  dejavu_fonts,
+  liberation_ttf,
+  agent-browser,
 }:
 let
   home = "/home/agent";
@@ -124,6 +141,11 @@ let
     url = "https://raw.githubusercontent.com/vercel-labs/skills/57217cf86ba38148a57af9e90d14a4c049558330/skills/find-skills/SKILL.md";
     sha256 = "0vwp2kmlfrhszqs33wb5dmrinni08a2hmfl4km5gwx1yw6hfw3n0";
   };
+
+  # what an agent with a desktop drives it with (parts/desktop), on every agent's PATH: small, and an
+  # agent without one isn't told about them
+  screenRelay = callPackage ./screen-relay.nix { };
+  agentDesktop = callPackage ./agent-desktop.nix { };
 
   nixConf = ''
     mkdir -p etc/nix
@@ -207,6 +229,9 @@ let
         jq
         ripgrep
         nix
+        agent-browser
+        agentDesktop
+        screenRelay
       ] ++ extraPackages;
       # nix in the container has to know what its store already holds, and be allowed to add to it
       includeNixDB = true;
@@ -348,10 +373,74 @@ let
       ln -s ${backupCommand} usr/local/bin/wstack-backup
     '';
   };
+
+  # an agent's desktop. Fonts for what a browser meets: the web's usual ones, Chinese, Japanese and
+  # Korean, and emoji; without them pages are boxes
+  desktopFonts = makeFontsConf {
+    fontDirectories = [
+      noto-fonts
+      noto-fonts-cjk-sans
+      noto-fonts-color-emoji
+      dejavu_fonts
+      liberation_ttf
+    ];
+    includes = [ "${../parts/desktop/fonts.conf}" ];
+  };
+  desktop = dockerTools.streamLayeredImage {
+    name = "wstack-desktop";
+    tag = "latest";
+    contents = [
+      dockerTools.binSh
+      dockerTools.usrBinEnv
+      dockerTools.caCertificates
+      (dockerTools.fakeNss.override {
+        extraPasswdLines = [
+          "${agentUser.name}:x:${agentUser.uid}:${agentUser.uid}::${agentUser.home}:/bin/bash"
+        ];
+        extraGroupLines = [ "${agentUser.name}:x:${agentUser.uid}:" ];
+      })
+      bashInteractive
+      coreutils
+      util-linuxMinimal
+      procps
+      dbus
+      sway
+      xwayland
+      waybar
+      foot
+      chromium
+      screenRelay
+    ];
+    extraCommands = ''
+      mkdir -p etc/wstack/desktop etc/chromium/policies/managed tmp .${agentUser.home}
+      chmod 1777 tmp
+      cp ${../parts/desktop}/{desktop.sh,dbus.conf,sway.conf,waybar.jsonc,waybar.css} etc/wstack/desktop/
+      cp ${../parts/desktop/chromium-policy.json} etc/chromium/policies/managed/wstack.json
+    '';
+    fakeRootCommands = ''
+      chown ${agentUser.uid}:${agentUser.uid} .${agentUser.home}
+    '';
+    config = {
+      Entrypoint = [ "/etc/wstack/desktop/desktop.sh" ];
+      User = "${agentUser.uid}:${agentUser.uid}";
+      Env = [
+        "HOME=${agentUser.home}"
+        "USER=${agentUser.name}"
+        "SHELL=/bin/bash"
+        "PATH=/bin:/usr/bin"
+        "LANG=C.UTF-8"
+        "SSL_CERT_FILE=/etc/ssl/certs/ca-bundle.crt"
+        "FONTCONFIG_FILE=${desktopFonts}"
+        "AT_SPI=${at-spi2-core}"
+      ];
+      WorkingDir = agentUser.home;
+    };
+  };
 in
 {
   inherit
     mkAgentImage
+    desktop
     manager
     router
     convert

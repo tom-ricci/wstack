@@ -101,15 +101,19 @@ programs:
     # more volumes for the backup pod and where it mounts them (a local repository, an ssh key...)
     volumes: []
     volumeMounts: []
-  # airlock: GitHub notifications for one agent, safely. An owner's own activity goes straight to
-  # the agent; anyone else's goes to the intake (a locked model with no tools), which can propose
-  # work on a card from the office bot. Only an admin's answer to a card sends anything, and the
-  # agent gets exactly the prompt the admin approved (Review lets them edit it). The admins also
+  # airlock: GitHub notifications for the agents, safely. An owner's own activity goes straight to
+  # them; anyone else's goes to the intake (a locked model with no tools), which can propose work on
+  # a card from the office bot. Only an admin's answer to a card sends anything, and the agent gets
+  # exactly the prompt the admin approved (Review lets them edit it). It goes to a channel, where the
+  # router gives it to whichever agent fits, or all to one agent: set one of the two. The admins also
   # chat with the intake by DMing the office bot. Needs the office bot (bot.enabled) and admins.
   # The account's token is the Secret github.secret (key GH_TOKEN); the intake uses claude-login
   airlock:
     enabled: false
-    # the agent's id: where approved work goes, as a message through the post office
+    # the id of a Discord channel the agents hear, for airlock alone (not the ops channel): the
+    # office bot posts the work there, and the router picks the agent
+    channel: ""
+    # or an agent's id: everything goes to it, as a message through the post office
     agent: ""
     github:
       # the account whose notifications airlock reads: the token's own (checked at start)
@@ -199,7 +203,14 @@ frontDoor:
   # served on every node's address to these addresses only (CIDRs: a VPN's range, say), instead
   # of only inside the cluster for a tunnel or an ingress
   from: []
-  # a Secret with keys.json, keys the host hands in (from sops, say):
+  # callers' keys by name, each as its SHA-256, so the key itself is never here. A change takes effect
+  # within a minute or two, with no restart. Make one:
+  #   key="sbk_$(head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n')"; echo "$key"; printf %s "$key" | sha256sum
+  keys: {}
+  # keys of people's own computers, where agents may run commands (parts/daemon), by the computer's
+  # name and as the SHA-256 too. The same line makes one, with wck_ in place of sbk_
+  computers: {}
+  # or a Secret with keys.json, keys the host hands in (from sops, say):
   # [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key}
   keysSecret: ""
 # web_read (parts/post-office/web.ts): an agent reads a public page its own fetch couldn't get
@@ -230,10 +241,11 @@ blind:
   clusterCidrs: [10.42.0.0/16, 10.43.0.0/16]
   # a run pod's resources, as an agent's: none by default
   resources: {}
-# the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, in a
-# ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails
-# and why, which programs agents reach for and don't have. What an agent's home already holds goes
-# in on the first start. They hold everything the agents see and say, private conversations and any
+# the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, and what the
+# office itself does (messages, the router's decisions), in a ClickHouse of the office's own, to ask
+# about later: tokens, speed and cost by model, what fails and why, which programs agents reach for
+# and don't have, how long a message waits. What the agents' homes and the post office's record
+# already hold goes in on the first start. They hold everything the agents see and say, private conversations and any
 # secret one printed among it (well-known kinds of credentials are taken out, which isn't all of
 # them), so nobody reads them but whoever runs the cluster and the agents in readers
 logs:
@@ -281,11 +293,27 @@ fast: false
 #   ask     every action asks the admins first
 # In every mode a ChatGPT app's tool that writes (Codex) asks the admins first
 permissions: bypass
+# how often a step the harness flags goes back to the agent, told to do it again more simply and
+# safely, before the admins get a card. 0 asks them at once. Not for `ask`, a plan to approve, or a
+# Codex tool set to ask first: those go straight to the admins. An agent's own wins
+permissionRetries: 5
 # the subagents an agent's session may run (its harness's own, not blind runs); unset, each harness
 # keeps its default (Claude Code: 20 at once, depth 3). An agent's own subagents wins, key by key:
 #   concurrent  how many at once, besides the agent itself
 #   depth       how deep they may nest: 1, subagents can't start their own
 subagents: {}
+# skills every agent gets, by name: a folder with a SKILL.md, of a git repository, at a commit (all 40
+# characters, so what an agent runs changes only here). An agent's own skills win by name, and
+# false leaves out one of the office's. They are put in place at every start, over an edited copy, and
+# removed once they are no longer listed; a skill an agent installed itself stays. E.g.
+#   grilling: { repo: owner/skills, commit: 0123456789abcdef0123456789abcdef01234567, path: skills/grilling }
+skills: {}
+# MCP servers every agent gets besides the office's tools, by name: one at a url, or a command the
+# agent runs. An agent's own win by name, and false leaves out one of the office's. ${secret:<file>} is
+# that file of the agent's secrets (agents[].secrets); an agent without it goes without the server. E.g.
+#   linear: { url: https://mcp.linear.app/mcp, headers: { Authorization: "Bearer ${secret:linear}" } }
+#   files: { command: npx, args: [-y, "some-mcp-server@1.2.3"], env: { TOKEN: "${secret:files}" } }
+mcpServers: {}
 # the agents' git author is their displayName, with this email (the GitHub account's noreply
 # address, say; <id>@wstack.invalid without one). Every commit and tag is signed with a key the
 # agent makes on its first start (~/.ssh/signing_ed25519.pub: add it to the account as a signing
@@ -316,9 +344,10 @@ volumeMounts: []
 #   policy        its own policy, in place of the office's
 #   instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
 #   harness       claude or codex, over the office's
-#   model, effort, fast, permissions, subagents, git.email, github.login, env, image: its own, over
-#                 the office's
+#   model, effort, fast, permissions, permissionRetries, subagents, git.email, github.login, env,
+#   image         its own, over the office's
 #                 (model and effort for its harness)
+#   skills, mcpServers  its own, by name over the office's (false: not this one)
 #   secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
 #                 { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
 #   remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude;
@@ -330,9 +359,9 @@ volumeMounts: []
 #   idleNudge, volumes, volumeMounts, ports
 agents: []
 
-# How the agents sit on the machine: their devices, docker, network, the ports they serve and what
-# they may use. Each agent can have its own `devices`, `docker`, `network` and `resources`, which
-# win over these key by key, and its own `ports`:
+# How the agents sit on the machine: their devices, docker, desktop, network, the ports they serve
+# and what they may use. Each agent can have its own `devices`, `docker`, `desktop`, `network` and
+# `resources`, which win over these key by key, and its own `ports`:
 #   - { id: ada, ..., devices: { gpu: true }, docker: true, network: { lan: true },
 #       resources: { memory: 16Gi }, ports: [{ port: 25565, from: [100.64.0.0/10] }] }
 
@@ -362,6 +391,27 @@ devicePlugins:
 # the pod's own, so root in it is nobody on the node. The agent finds it by DOCKER_HOST
 docker: false
 dockerImage: docker.io/library/docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b
+# a desktop of the agent's own, beside it in its pod: a real Chromium on a screen nobody has to look
+# at, for sites that need a browser or a login, and any other program with a window. It drives them
+# with agent-browser, agent-desktop and screen-relay from its shell. The browser's profile is in the
+# agent's home, so logins last. An agent's own is { enabled, resolution, resources }, or just true
+desktop:
+  enabled: false
+  # wstack-desktop (big: a browser and fonts)
+  image: ""
+  # the screen's size
+  resolution: 1280x720
+  # caps for each desktop, e.g. { cpu: "2", memory: 3Gi }. None by default, like the agents'
+  resources: {}
+  # where they listen, on the pod's localhost: screen-relay, and Chromium's DevTools
+  port: 8792
+  browserPort: 9333
+  # where an admin opens a desktop, to watch it, sign it in to a site or take over, with {id} for the
+  # agent's id: https://desktop-{id}.example.com. /wstack desktop <agent>, or a card from the agent,
+  # gives them a link that works once. How each name gets to the Service desktop-<id> on `port`
+  # is yours to arrange (a tunnel, an ingress), and put a login of your own in front if you can.
+  # Empty: nobody gets in, and an agent signs in to nothing
+  publicUrl: ""
 # who the agents can reach, besides the post office and the internet:
 #   coworkers: the other agents with coworkers on, on any port (and they them)
 #   lan: private addresses (10/8, 172.16/12, 192.168/16): the LAN, and the cluster itself.

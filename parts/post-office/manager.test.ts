@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { ManagerBot, type commands } from './bot.ts'
-import { botIdOfToken, createManager, DeskAway, fillBotIds, kubernetesRunner, type ManagedAgent, type ManagerConfig, type Runner } from './manager.ts'
+import { botIdOfToken, createManager, DeskAway, fillBotIds, kubernetesRunner, postsOf, type ManagedAgent, type ManagerConfig, type Runner } from './manager.ts'
 
 const agents: ManagedAgent[] = [
   { id: '101', name: 'Ada', mailbox: 'ada', pod: 'agent-ada-0', statefulSet: 'agent-ada' },
@@ -35,6 +35,22 @@ describe('what the admins ask the manager', () => {
       { id: 'ada', name: 'Ada', running: true, lastReport: null, freshStarts: 0, mailbox: { linked: true, parked: false, open: 1, session: 'idle' } },
       { id: 'bo', name: 'Bo', running: false, lastReport: null, freshStarts: 0 },
     ])
+  })
+
+  test('a loop its model finds is passed on for the agents and the people, and noted in the logs', async () => {
+    const verdicts: unknown[] = []
+    const notes: unknown[] = []
+    const service = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: async r => Response.json({ loop: new URL(r.url).pathname === '/loop', why: 'thanks' }) })
+    try {
+      const logs = { note: (name: string, agent: string, attrs: object) => void notes.push([name, agent, attrs]) } as never
+      const m = createManager({ agents, port: 0, model: 'x', decide: service.url.href } as never, runner, () => {}, { loop: v => void verdicts.push(v) }, logs)
+      const messages = [{ id: 'm30', line: '10:00 Ada (agent): thanks' }]
+      await m.loop({ chat: 'c1', where: '#general', message: 'm30', at: 30, run: 30, since: 1, every: 30, warnings: 5, messages })
+      expect(verdicts).toEqual([{ chat: 'c1', where: '#general', verdict: 'told', why: 'thanks', at: 30, since: 1, warning: { n: 1, of: 5 } }])
+      expect(notes).toEqual([['loop_check', '', expect.objectContaining({ chat_id: 'c1', message_id: 'm30', run: 30, verdict: 'told', why: 'thanks' })]])
+    } finally {
+      await service.stop(true)
+    }
   })
 
   test("a sign-in and the signing keys are asked of the agent's desk", async () => {
@@ -207,4 +223,12 @@ describe('bot ids from tokens', () => {
     expect(mailboxes[0]!.config.agents).toEqual(['104234567890123456'])
     expect(mailboxes[1]!.config.agents).toEqual(['101234567890123456'])
   })
+})
+
+test("the programs with a channel, as the mailboxes know them: by the office bot's id, from its token", () => {
+  const config = { postOffice: { dir: '/x', mailboxes: [], programs: [{ name: 'airlock', tokenFile: '/a', channel: '800' }, { name: 'schedule', tokenFile: '/s' }] } }
+  const token = `${Buffer.from('123456789012345678').toString('base64')}.x.y`
+  expect(postsOf(config, token)).toEqual([{ author: '123456789012345678', program: 'airlock', channel: '800' }])
+  // no office bot: nobody posts for a program
+  expect(postsOf(config, '')).toEqual([])
 })

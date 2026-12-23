@@ -12,8 +12,10 @@ $(nix build --print-out-paths .#manager-image) | docker load    # wstack-manager
   `claude` (uid and gid 1500, home `/home/claude`, working in `~/desk`). Claude Code, wstack at
   `/opt/wstack`, and the tools an agent reaches for: git (guarded, see `parts/desk/git`), gh,
   the `skills` cli with the find-skills skill, docker's client, python, curl, jq, ripgrep,
-  tmux, node, bun... It carries Nix and its database, owned by the agent, so it can still
+  tmux, node, bun, what drives a desktop (agent-browser, agent-desktop, screen-relay)... It carries Nix and its database, owned by the agent, so it can still
   `nix shell` whatever it lacks.
+- **desktop**: an agent's desktop ([parts/desktop](../parts/desktop/)): sway, Chromium,
+  screen-relay and fonts, as the same user. About 2.7 GB in docker.
 - **manager**: the post office and the office bot (`parts/post-office/manager.ts`), with nothing
   an agent needs and no model login.
 - **router**: the router service (`parts/router/decide.ts`) and Claude Code; airlock's intake runs

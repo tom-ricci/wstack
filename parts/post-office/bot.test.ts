@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { brandingForm, brandingModal, buttons, cardMessage, commandServers, commands, form, press, respond, submit, type BotDeps, type Ops } from './bot.ts'
+import { brandingForm, brandingModal, buttons, cardMessage, commandServers, commands, form, press, programMessage, respond, submit, type BotDeps, type Ops } from './bot.ts'
 import { createManager, DeskAway, type ManagedAgent, type Runner } from './manager.ts'
 
 function fakeOps() {
@@ -28,6 +28,11 @@ function fakeOps() {
       { id: 'ada', name: 'Ada', key: 'ssh-ed25519 AAAA ada' },
       { id: 'bo', name: 'Bo', key: null, error: "Bo's desk is not linked just now" },
     ],
+    desktop: async n => {
+      done.push(`desktop ${n}`)
+      if (n === 'bo') throw new Error("this agent's desktop can't be opened from outside (desktop.publicUrl in the chart)")
+      return { action: 'desktop link', name: 'Ada', url: 'https://desktop-ada.example.com/#token=ff&scope=control', expiresAt: 1_800_000_600_000 }
+    },
     pairDevice: async n => {
       done.push(`pair ${n}`)
       if (n === 'hal') return { action: 'pairing code', name: 'Hal', code: 'K7QP-2M9X', expiresAt: 1_800_000_600_000, device: 'agent-hal-0' }
@@ -39,6 +44,24 @@ function fakeOps() {
 }
 
 describe('the office bot', () => {
+  test("desktop: a link for the admin who asks, from the command or a card's button", async () => {
+    const { deps, done } = fakeOps()
+    for (const r of [await respond(deps, 'admin1', 'Sam', 'desktop', { agent: 'ada' }), await press(deps, 'admin1', 'Sam', 'desktop-open:ada')]) {
+      expect(r.reply).toContain("opens Ada's desktop once")
+      expect(r.reply).toContain('<t:1800000600:t>')
+      expect(r.links).toEqual([["Open Ada's desktop", 'https://desktop-ada.example.com/#token=ff&scope=control']])
+      // whoever has the link gets in: it isn't in the ops channel
+      expect(r.log).toBe("Sam opened Ada's desktop")
+    }
+    expect((await respond(deps, 'admin1', 'Sam', 'desktop', { agent: 'bo' })).reply).toContain('desktop.publicUrl')
+    expect((await press(deps, 'someone', 'Mallory', 'desktop-open:ada')).reply).toContain('Only the admins')
+    expect(done).toEqual(['desktop ada', 'desktop ada', 'desktop bo'])
+    // the command is there when a desktop can be opened, for the agents that have one
+    const named = (desktops: string[]) => commands(deps.ops.agents(), false, false, desktops)[0]!.options.find(o => o.name === 'desktop')
+    expect(named([])).toBeUndefined()
+    expect(JSON.stringify(named(['bo']))).toContain('"choices":[{"name":"Bo","value":"bo"}]')
+  })
+
   test('only admins get anything done, by command, button or form', async () => {
     const { deps, done } = fakeOps()
     expect((await respond(deps, 'someone', 'Mallory', 'stop', { agent: 'all' })).reply).toContain('Only the admins')
@@ -200,6 +223,10 @@ describe('the office bot', () => {
   })
 
   test("a program's card: its buttons while open, its outcome and links after", () => {
+    // an agent's desktop: the picture is the card's, and its button answers nothing
+    const desk = cardMessage({ id: 'ask-0123456789', title: 'Ada needs you', body: '', status: 'open', buttons: [{ label: 'Open desktop', desktop: 'ada' }, { id: 'done', label: 'Done' }] }, true)
+    expect(desk.embeds[0]!.toJSON().image?.url).toBe('attachment://picture.png')
+    expect(desk.components[0]!.toJSON().components.map(c => 'custom_id' in c && c.custom_id)).toEqual(['desktop-open:ada', 'ask:ask-0123456789:done'])
     const open = cardMessage({
       id: 'ask-0123456789',
       title: 'Run this?',
@@ -293,4 +320,14 @@ describe('where /wstack is registered', () => {
     expect(await commandServers([], ['gone', 'dm', 'news'], failing, l => logged.push(l))).toEqual(['s2'])
     expect(logged).toEqual(['could not find the server of channel gone: Error: Unknown Channel'])
   })
+})
+
+test("a program's post is one message; one too long is cut short, with the whole of it in a file", () => {
+  expect(programMessage('short')).toEqual({ content: 'short' })
+  const long = 'x'.repeat(5000)
+  const m = programMessage(long)
+  expect(m.content.length).toBe(2000)
+  expect(m.content).toEndWith('the whole message is in the attached file, message.md)')
+  expect(m.files).toHaveLength(1)
+  expect(m.files![0]!.attachment.toString()).toBe(long)
 })

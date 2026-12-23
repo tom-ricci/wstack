@@ -18,6 +18,7 @@
 import { Actions, type PaperCut } from './actions.ts'
 import { Classifier } from './classify.ts'
 import type { Config } from '@wstack/common/config.ts'
+import { LOOP_SHOWN, loopNotice, type LoopRequest, type LoopVerdict } from '@wstack/router/loops.ts'
 import type { SelectRequest } from '@wstack/router/router.ts'
 import { attr, bodyText, clock, contextLine, excerpt, neutral, place, roleWord } from '@wstack/common/format.ts'
 import { Handover } from './handover.ts'
@@ -65,7 +66,11 @@ export type CoreOptions = {
   /** Tells the manager, if there is one, what has happened to this session. */
   report?: (event: 'failed', error?: string) => void
   /** Previews of a message's files, for one the router did not read (it names this agent, a DM). */
+  /** How long a message's files being read may hold up the messages after it; for the tests. */
+  filesHoldMs?: number
   previewer?: (attachments: { id?: string; name: string; type: string; size: number; url?: string }[]) => Promise<string | null>
+  /** Has the manager look at a long exchange among agents (router/loops.ts); its word comes to loopSeen. */
+  loops?: (request: LoopRequest) => void
   now?: () => number
   log?: (line: string) => void
 }
@@ -89,6 +94,7 @@ export class Core {
   private now: () => number
   private log: (line: string) => void
   private selector: Selector | null
+  private loops: ((request: LoopRequest) => void) | null
   /** Messages deleted while being recorded. */
   private goneEarly = new Set<string>()
   /** When start() began. */
@@ -103,6 +109,12 @@ export class Core {
    */
   private held: Array<{ msg: Msg; edit?: true } | { deleted: [string, string] }> | null = null
   private ticking: Promise<void> = Promise.resolve()
+  /**
+   * Messages with files the router is being asked about. It has the files read first, and a long
+   * voice memo takes minutes: until it has answered, or failed to, they are nobody's yet, however
+   * long their wait for it (ROUTER_WAIT_MS) has been over.
+   */
+  private atRouter = new Set<string>()
   /** Permission prompts still waiting, by request id, with the tool each is for. */
   private pendingPermissions = new Map<string, string>()
   /** The names of the people and agents this agent knows, by id. */
@@ -117,6 +129,7 @@ export class Core {
     this.now = options.now ?? Date.now
     this.log = options.log ?? (() => {})
     this.selector = options.selector ?? null
+    this.loops = options.loops ?? null
     this.who = new Classifier(this.config, this.store, this.transport, this.now, this.log)
     this.watch = new SessionWatch(this.config, this.store, this.now, options.hold ?? null)
     this.outbox = new Outbox(this.config, this.store, this.transport, this.now, this.log)
@@ -124,9 +137,13 @@ export class Core {
     const { config, store, transport, emit, now, log, watch, outbox } = this
     this.handover = new Handover({
       config, store, transport, emit, watch, outbox, channelOf, now, log,
+      who: this.who,
       previewer: options.previewer ?? null,
       report: options.report ?? null,
       passing: Boolean(options.passer),
+      atRouter: id => this.atRouter.has(id),
+      again: () => void this.tick(),
+      filesHoldMs: options.filesHoldMs,
     })
     this.actions = new Actions({
       config, store, transport, watch, outbox, channelOf, now, log,
@@ -180,11 +197,7 @@ export class Core {
         // answer itself can only say yes or no
         if (note?.trim()) {
           const name = userName ?? this.roster.get(userId) ?? 'The admin'
-          this.emit({
-            content: `${name} ${allow ? 'allowed' : 'denied'} your request to use ${tool}, and wrote:\n${neutral(note.trim())}`,
-            meta: { kind: 'permission_note', sender: attr(name, 60), sender_role: 'admin', user_id: userId, decision: allow ? 'allowed' : 'denied' },
-          })
-          this.watch.active()
+          this.adminAnswered('permission_note', { id: userId, name }, allow ? 'allowed' : 'denied', `${name} ${allow ? 'allowed' : 'denied'} your request to use ${tool}, and wrote:\n${note.trim()}`)
         }
       },
     })
@@ -305,7 +318,7 @@ export class Core {
   private record(msg: Msg, state: MessageState, dueAt: number | null, missed: boolean, channel?: ChannelInfo | null): Row | null {
     if (this.store.has(msg.id)) return null
     const info = channel === undefined ? this.store.channel(msg.channelId) : channel
-    const kind = this.who.kindOf(msg.authorId, msg.webhook)
+    const kind = this.who.kindOf(msg.authorId, msg.webhook, msg.channelId)
     this.store.insert(msg, kind, this.who.addressedOf(msg, info), state, dueAt, missed)
     this.store.sawMessage(msg.channelId, msg.id)
     return this.store.get(msg.id)
@@ -346,9 +359,10 @@ export class Core {
     if (this.store.has(msg.id)) return
     const channel = await this.channelOf(msg.channelId)
     if (!msg.webhook) await this.who.checkRoles(msg.authorId, msg.authorIsBot)
-    const kind = this.who.kindOf(msg.authorId, msg.webhook)
-    // a webhook is no one to name or count on the team: its id is not a user's
-    if (kind !== 'stranger' && kind !== 'self' && !msg.webhook) this.roster.set(msg.authorId, msg.authorName)
+    const kind = this.who.kindOf(msg.authorId, msg.webhook, msg.channelId)
+    // a webhook is no one to name or count on the team: its id is not a user's. nor is the office
+    // bot, when a program posts through it
+    if (kind !== 'stranger' && kind !== 'self' && !msg.webhook && !this.who.programOf(msg.authorId, msg.channelId)) this.roster.set(msg.authorId, msg.authorName)
     const addressed = this.who.addressedOf(msg, channel)
     const now = this.now()
     const missed = options.missed ?? false
@@ -372,7 +386,13 @@ export class Core {
     const state = first.state
     const { dueAt, routed } = first
     this.record(msg, state, dueAt, missed, channel)
-    if (routed) void this.route(msg, channel, kind, addressed).catch(e => this.log(`router: ${e}`))
+    if ((kind === 'agent' || kind === 'cli') && !options.contextOnly) this.lookForLoop(msg, channel)
+    if (routed) {
+      if (msg.attachments.length > 0) this.atRouter.add(msg.id)
+      void this.route(msg, channel, kind, addressed)
+        .catch(e => this.log(`router: ${e}`))
+        .finally(() => this.atRouter.delete(msg.id))
+    }
     if (kind === 'self' && !this.outbox.sentHere(msg.id)) {
       // this agent spoke here by some other route than the reply tool: that is still an answer
       const target = msg.replyToId ? this.store.get(msg.replyToId) : null
@@ -384,6 +404,35 @@ export class Core {
     if (state === 'queued' && dueAt !== null && dueAt <= now) await this.tick()
   }
 
+  /** With agents talking among themselves for long enough, has the manager look whether it is a loop. */
+  private lookForLoop(msg: Msg, channel: ChannelInfo | null): void {
+    const { loopCheckEvery: every, loopWarnings: warnings, agentRunGapMs } = this.config.timing
+    if (!this.loops || !(every > 0)) return
+    const run = this.store.agentRun(msg.channelId, msg.createdAt, agentRunGapMs)
+    if (run.count < every) return
+    this.loops({
+      chat: msg.channelId, where: place(channel), message: msg.id, at: msg.createdAt, run: run.count, since: run.since, every, warnings,
+      messages: this.store
+        .recent(msg.channelId, Math.min(run.count, LOOP_SHOWN))
+        .filter(r => r.createdAt >= run.since && r.kind !== 'stranger' && r.deleted === 0 && r.outcome !== 'failed')
+        .map(r => ({ id: r.id, line: this.asRead(r) })),
+    })
+  }
+
+  /** The manager's word on a loop in a chat: an agent in it is told, and one that goes on holds them all. */
+  loopSeen(v: LoopVerdict): void {
+    if (!this.store.channel(v.chat)) return
+    if (v.verdict === 'held') this.who.holdLoop(v.chat, v.at)
+    if (!this.store.recent(v.chat, LOOP_SHOWN).some(r => r.kind === 'self' && r.createdAt >= v.since)) return
+    this.emit({ content: neutral(loopNotice(v)), meta: { kind: 'loop', chat_id: v.chat, where: attr(v.where, 120) } })
+    this.watch.active()
+  }
+
+  /** A line of a chat as the router's model reads it: this agent by its name. */
+  private asRead(row: Row): string {
+    return contextLine(row, this.selfId, this.channelName).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`)
+  }
+
   /**
    * Asks the router who a message is for. If this agent is picked, the message is handed over
    * at once; if not, it becomes context. If no decision comes, it stays queued for its turn.
@@ -393,7 +442,7 @@ export class Core {
       .recent(msg.channelId, 12)
       // nor what a failed turn had in front of it: the router's model may refuse it as well
       .filter(r => r.id !== msg.id && r.kind !== 'stranger' && r.deleted === 0 && r.outcome !== 'failed' && r.createdAt > this.handover.failedAt())
-      .map(r => contextLine(r, this.selfId, this.channelName).replace(/^(\d\d:\d\d) You/, `$1 ${this.transport.me().name} (agent)`))
+      .map(r => this.asRead(r))
     const session = this.watch.session(this.now())
     const work = this.store.recentWork(5).map(r => {
       const what = r.kind === 'self' ? 'said' : `was asked by ${r.authorName}`
@@ -408,7 +457,7 @@ export class Core {
         senderRole: roleWord(kind),
         addressed,
         ...(holders.length > 0 ? { holders } : {}),
-        ...(kind === 'agent' || kind === 'cli' ? { agentRun: this.store.agentRun(msg.channelId) } : {}),
+        ...(kind === 'agent' || kind === 'cli' ? { agentRun: this.store.agentRun(msg.channelId, msg.createdAt, this.config.timing.agentRunGapMs).count } : {}),
         text: excerpt(textOf(msg), 4000),
         ...(msg.attachments.length > 0 ? { attachments: msg.attachments.map(a => ({ name: a.name, type: a.type, size: a.size, url: a.url })) } : {}),
       },
@@ -416,6 +465,8 @@ export class Core {
       agent: { id: this.selfId, state: session.state === 'working' ? 'working' : 'idle', open: this.openForPeople().length, work },
     })
     if (!answer) return
+    // decided: what is handed over from here on no longer waits for it
+    this.atRouter.delete(msg.id)
     const { wake: picked, reading, attachments: previews, loop } = answer
     const row = this.store.get(msg.id)
     if (!row) return
@@ -451,7 +502,7 @@ export class Core {
     // when the others passed, nobody told the sender)
     const shownOnly = row.state === 'context' && row.shown === 1 && row.deliveredAt === null
     if (shownOnly && picked.includes(this.selfId) && row.addressed !== 'someone_else') {
-      await handOver({ given: true })
+      await handOver({ given: true, ...(previews ? { previews } : {}) })
       return
     }
     if (row.state !== 'queued') return
@@ -605,6 +656,15 @@ export class Core {
   async askPermission(request: PermissionRequest): Promise<void> {
     this.pendingPermissions.set(request.requestId.toLowerCase(), request.toolName)
     await this.transport.askPermission(this.config.admins, request)
+  }
+
+  /** An admin's answer to what the agent asked them outside a chat (a prompt, a card): a message of its own. */
+  adminAnswered(kind: string, by: { id: string; name: string }, decision: string, text: string): void {
+    this.emit({
+      content: neutral(text),
+      meta: { kind, sender: attr(by.name, 60), sender_role: 'admin', user_id: by.id, decision },
+    })
+    this.watch.active()
   }
 
   /** The session has read this message (Actions.markRead). */

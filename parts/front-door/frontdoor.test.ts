@@ -4,7 +4,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { Lines } from '@wstack/post-office/lines.ts'
 import { createApp } from './frontdoor.ts'
-import { Keys, hashKey, newKey, readKeysFile } from './keys.ts'
+import { followKeysFiles, Keys, hashKey, newKey, readKeysFile } from './keys.ts'
 import type { Line } from './protocol.ts'
 
 // the door in front of a post office's lines (no agents' sessions here: what an agent writes is
@@ -91,6 +91,42 @@ describe('the front door', () => {
     expect((await as(made)('GET', '/v1/me')).status).toBe(401)
   })
 
+  test('a changed keys file is read again: new keys work, dropped ones stop, and a broken file changes nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'door-'))
+    const [chart, secret] = [join(dir, 'chart.json'), join(dir, 'secret.json')]
+    const [a, b, c] = [newKey(), newKey(), newKey()]
+    const { keys, as } = door()
+    const made = keys.add('made here')
+    writeFileSync(chart, '[]')
+    writeFileSync(secret, JSON.stringify([{ name: 'a', key: a }]))
+    const said: string[] = []
+    const look = followKeysFiles([chart, secret], keys, l => said.push(l))
+    const works = async () => (await Promise.all([a, b, c, made].map(async k => (await as(k)('GET', '/v1/me')).status === 200)))
+    expect(await works()).toEqual([true, false, false, true])
+    look()
+    expect(said).toEqual([])
+
+    writeFileSync(chart, JSON.stringify([{ name: 'b', hash: hashKey(b) }, { name: 'c', hash: hashKey(c) }]))
+    writeFileSync(secret, '[]')
+    look()
+    expect(await works()).toEqual([false, true, true, true])
+    expect(said).toEqual(['the keys files changed: 2 keys from them now'])
+
+    writeFileSync(chart, '[{ "name": "b"')
+    look()
+    look()
+    expect(await works()).toEqual([false, true, true, true])
+    expect(said).toHaveLength(2)
+    expect(said[1]).toContain("can't be used, so the keys from before stay")
+    // the hash of something too short to be a key opens nothing
+    writeFileSync(chart, JSON.stringify([{ name: 'short', hash: hashKey('sbk_') }]))
+    look()
+    expect((await as('sbk_')('GET', '/v1/me')).status).toBe(401)
+    // at the start a bad file is an error
+    writeFileSync(chart, '[{ "name": "b"')
+    expect(() => followKeysFiles([chart], keys, () => {})).toThrow()
+  })
+
   test('the limits: 60 messages an hour per key', async () => {
     const { keys, as, tick } = door()
     const a = as(keys.add('busy'))
@@ -99,6 +135,29 @@ describe('the front door', () => {
     expect((await a('POST', `/v1/lines/${line.id}`, { text: '61' })).status).toBe(429)
     tick(60_000)
     expect((await a('POST', `/v1/lines/${line.id}`, { text: 'a minute later' })).status).toBe(201)
+  })
+
+  test("a computer's key is of another kind: it opens the computer's calls, and no line", async () => {
+    const { keys, as } = door()
+    const [person, computer] = [as(keys.add('maple')), as(keys.add('maple', 'computer'))]
+    expect((await computer('GET', '/v1/computer/me')).body).toEqual({ name: 'maple' })
+    for (const path of ['/v1/me', '/v1/lines', '/v1/agents']) expect((await computer('GET', path)).status).toBe(401)
+    for (const path of ['/v1/computer/me', '/v1/computer/work']) expect((await person('GET', path)).status).toBe(401)
+    expect(() => keys.add('maple', 'computer')).toThrow(/has a key already/)
+    expect(keys.list().map(k => [k.name, k.kind])).toEqual([['maple', 'caller'], ['maple', 'computer']])
+    // each is revoked by itself
+    expect(keys.revoke('maple', 'computer')).toBe('revoked')
+    expect((await computer('GET', '/v1/computer/me')).status).toBe(401)
+    expect((await person('GET', '/v1/me')).status).toBe(200)
+    // from the host: by its key, or by its hash with the kind said
+    const dir = mkdtempSync(join(tmpdir(), 'keys-'))
+    const [a, b] = [newKey('computer'), newKey('computer')]
+    writeFileSync(join(dir, 'keys.json'), JSON.stringify([{ name: 'a', key: a }, { name: 'b', hash: hashKey(b), kind: 'computer' }]))
+    keys.setFileKeys(readKeysFile(join(dir, 'keys.json')))
+    expect([keys.whoIs(a, 'computer'), keys.whoIs(b, 'computer'), keys.whoIs(a), keys.whoIs(b)]).toEqual(['a', 'b', null, null])
+    // a hash whose kind isn't said is a caller's, and a computer's key is then nobody's
+    keys.setFileKeys([{ name: 'b', hash: hashKey(b) }])
+    expect([keys.whoIs(b, 'computer'), keys.whoIs(b)]).toEqual([null, null])
   })
 
   test('the install script and the client are handed out without a key', async () => {

@@ -11,7 +11,7 @@ The office's values. values.schema.json checks every field, docs/values.md descr
 
 Keys:
 
-[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`subagents`](#subagents) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
+[`images`](#images) · [`image`](#image) · [`managerImage`](#managerimage) · [`routerImage`](#routerimage) · [`programImage`](#programimage) · [`admins`](#admins) · [`members`](#members) · [`servers`](#servers) · [`channels`](#channels) · [`memberRoles`](#memberroles) · [`paperCuts`](#papercuts) · [`features`](#features) · [`timing`](#timing) · [`reactions`](#reactions) · [`intents`](#intents) · [`convert`](#convert) · [`router`](#router) · [`managerStorage`](#managerstorage) · [`programs`](#programs) · [`bot`](#bot) · [`botSetup`](#botsetup) · [`serverLayout`](#serverlayout) · [`patchNotes`](#patchnotes) · [`shutdownSeconds`](#shutdownseconds) · [`frontDoor`](#frontdoor) · [`webRead`](#webread) · [`blind`](#blind) · [`logs`](#logs) · [`env`](#env) · [`policy`](#policy) · [`harness`](#harness) · [`model`](#model) · [`effort`](#effort) · [`codex`](#codex) · [`fast`](#fast) · [`permissions`](#permissions) · [`permissionRetries`](#permissionretries) · [`subagents`](#subagents) · [`skills`](#skills) · [`mcpServers`](#mcpservers) · [`git`](#git) · [`github`](#github) · [`shared`](#shared) · [`volumes`](#volumes) · [`volumeMounts`](#volumemounts) · [`agents`](#agents) · [`devices`](#devices) · [`devicePlugins`](#deviceplugins) · [`docker`](#docker) · [`dockerImage`](#dockerimage) · [`desktop`](#desktop) · [`network`](#network) · [`egressProxy`](#egressproxy) · [`resources`](#resources) · [`essentials`](#essentials) · [`priorityClasses`](#priorityclasses) · [`name`](#name)
 
 ## images
 
@@ -187,9 +187,10 @@ Type: object.
 | `programs.backup.options` | list of string | `[]` | restic -o options, e.g. "s3.region=auto", or an sftp.command for an ssh key in volumes |
 | `programs.backup.volumes` | array | `[]` | more volumes for the backup pod and where it mounts them (a local repository, an ssh key...) |
 | `programs.backup.volumeMounts` | array | `[]` |  |
-| `programs.airlock` | object |  | airlock: GitHub notifications for one agent, safely. An owner's own activity goes straight to the agent; anyone else's goes to the intake (a locked model with no tools), which can propose work on a card from the office bot. Only an admin's answer to a card sends anything, and the agent gets exactly the prompt the admin approved (Review lets them edit it). The admins also chat with the intake by DMing the office bot. Needs the office bot (bot.enabled) and admins. The account's token is the Secret github.secret (key GH_TOKEN); the intake uses claude-login |
+| `programs.airlock` | object |  | airlock: GitHub notifications for the agents, safely. An owner's own activity goes straight to them; anyone else's goes to the intake (a locked model with no tools), which can propose work on a card from the office bot. Only an admin's answer to a card sends anything, and the agent gets exactly the prompt the admin approved (Review lets them edit it). It goes to a channel, where the router gives it to whichever agent fits, or all to one agent: set one of the two. The admins also chat with the intake by DMing the office bot. Needs the office bot (bot.enabled) and admins. The account's token is the Secret github.secret (key GH_TOKEN); the intake uses claude-login |
 | `programs.airlock.enabled` | boolean | `false` | run airlock and its intake |
-| `programs.airlock.agent` | string | `""` | the agent's id: where approved work goes, as a message through the post office |
+| `programs.airlock.channel` | string | `""` | the id of a Discord channel the agents hear, for airlock alone (not the ops channel): the office bot posts the work there, and the router picks the agent |
+| `programs.airlock.agent` | string | `""` | or an agent's id: everything goes to it, as a message through the post office |
 | `programs.airlock.github.login` | string | `""` | the account whose notifications airlock reads: the token's own (checked at start) |
 | `programs.airlock.github.secret` | string | `airlock-github` | the Secret holding that account's token, as GH_TOKEN |
 | `programs.airlock.github.owners` | list of integer | `[]` | GitHub user ids (numbers) whose own comments go straight to the agent, with no card |
@@ -296,7 +297,9 @@ Type: object.
 | `frontDoor.enabled` | boolean | `false` | run the front door, a program pod: lines from agents outside the office to its agents |
 | `frontDoor.publicUrl` | string | `"https://door.example.com"` | where callers reach it, for the install script |
 | `frontDoor.from` | list of string | `[]` | served on every node's address to these addresses only (CIDRs: a VPN's range, say), instead of only inside the cluster for a tunnel or an ingress |
-| `frontDoor.keysSecret` | string | `""` | a Secret with keys.json, keys the host hands in (from sops, say): [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key} |
+| `frontDoor.keys` | map of string | `{}` | callers' keys by name, each as its SHA-256, so the key itself is never here. A change takes effect within a minute or two, with no restart. Make one: `key="sbk_$(head -c 20 /dev/urandom \| od -An -tx1 \| tr -d ' \n')"; echo "$key"; printf %s "$key" \| sha256sum` |
+| `frontDoor.computers` | map of string | `{}` | keys of people's own computers, where agents may run commands (parts/daemon), by the computer's name and as the SHA-256 too. The same line makes one, with wck_ in place of sbk_ |
+| `frontDoor.keysSecret` | string | `""` | or a Secret with keys.json, keys the host hands in (from sops, say): [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key} |
 
 ## webRead
 
@@ -329,7 +332,7 @@ Type: object.
 
 ## logs
 
-the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, in a ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails and why, which programs agents reach for and don't have. What an agent's home already holds goes in on the first start. They hold everything the agents see and say, private conversations and any secret one printed among it (well-known kinds of credentials are taken out, which isn't all of them), so nobody reads them but whoever runs the cluster and the agents in readers
+the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, and what the office itself does (messages, the router's decisions), in a ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails and why, which programs agents reach for and don't have, how long a message waits. What the agents' homes and the post office's record already hold goes in on the first start. They hold everything the agents see and say, private conversations and any secret one printed among it (well-known kinds of credentials are taken out, which isn't all of them), so nobody reads them but whoever runs the cluster and the agents in readers
 
 Type: object.
 
@@ -405,6 +408,12 @@ In every mode a ChatGPT app's tool that writes (Codex) asks the admins first
 
 Type: "bypass" \| "auto" \| "ask". Default: `bypass`.
 
+## permissionRetries
+
+how often a step the harness flags goes back to the agent, told to do it again more simply and safely, before the admins get a card. 0 asks them at once. Not for `ask`, a plan to approve, or a Codex tool set to ask first: those go straight to the admins. An agent's own wins
+
+Type: integer. Default: `5`.
+
 ## subagents
 
 the subagents an agent's session may run (its harness's own, not blind runs); unset, each harness keeps its default (Claude Code: 20 at once, depth 3). An agent's own subagents wins, key by key:
@@ -420,6 +429,27 @@ Type: object. Default: `{}`.
 | --- | --- | --- | --- |
 | `subagents.concurrent` | integer |  | how many subagents at once, besides the agent itself |
 | `subagents.depth` | integer |  | how deep subagents may nest: 1, they can't start their own |
+
+## skills
+
+skills every agent gets, by name: a folder with a SKILL.md, of a git repository, at a commit (all 40 characters, so what an agent runs changes only here). An agent's own skills win by name, and false leaves out one of the office's. They are put in place at every start, over an edited copy, and removed once they are no longer listed; a skill an agent installed itself stays. E.g.
+
+```yaml
+grilling: { repo: owner/skills, commit: 0123456789abcdef0123456789abcdef01234567, path: skills/grilling }
+```
+
+Type: map of any. Default: `{}`.
+
+## mcpServers
+
+MCP servers every agent gets besides the office's tools, by name: one at a url, or a command the agent runs. An agent's own win by name, and false leaves out one of the office's. ${secret:&lt;file>} is that file of the agent's secrets (agents[].secrets); an agent without it goes without the server. E.g.
+
+```yaml
+linear: { url: https://mcp.linear.app/mcp, headers: { Authorization: "Bearer ${secret:linear}" } }
+files: { command: npx, args: [-y, "some-mcp-server@1.2.3"], env: { TOKEN: "${secret:files}" } }
+```
+
+Type: map of any. Default: `{}`.
 
 ## git
 
@@ -478,9 +508,10 @@ notes         more for its managed CLAUDE.md, after the policy
 policy        its own policy, in place of the office's
 instructions  its own CLAUDE.md in ~/desk (AGENTS.md for Codex), written over at every start
 harness       claude or codex, over the office's
-model, effort, fast, permissions, subagents, git.email, github.login, env, image: its own, over
-              the office's
+model, effort, fast, permissions, permissionRetries, subagents, git.email, github.login, env,
+image         its own, over the office's
               (model and effort for its harness)
+skills, mcpServers  its own, by name over the office's (false: not this one)
 secrets       files in /run/wstack/secrets, read-only, from the Secret secrets-<id>:
               { <file>: <key in the Secret> }, e.g. { openai-key: OPENAI_API_KEY }
 remoteControl true (its displayName) or a name: its session shows in claude.ai/code (Claude;
@@ -510,9 +541,12 @@ Each entry needs `id`.
 | `agents[].effort` | string |  | this agent's effort level, over the office's for its harness |
 | `agents[].fast` | boolean |  | fast mode for this agent, over the office's |
 | `agents[].permissions` | "bypass" \| "auto" \| "ask" |  | what checks this agent's actions, over the office's |
+| `agents[].permissionRetries` | integer |  | how often a flagged step goes back to this agent before the admins are asked, over the office's |
 | `agents[].subagents` | object |  | its own subagent limits, key by key over the office's |
 | `agents[].subagents.concurrent` | integer |  | how many subagents at once, besides the agent itself |
 | `agents[].subagents.depth` | integer |  | how deep subagents may nest: 1, they can't start their own |
+| `agents[].skills` | map of any |  | its own skills, over the office's by name; false leaves out one of the office's |
+| `agents[].mcpServers` | map of any |  | its own MCP servers, over the office's by name; false leaves out one of the office's |
 | `agents[].git` | object |  | this agent's git email, over the office's |
 | `agents[].git.email` | string |  |  |
 | `agents[].github` | object |  | the GitHub account this agent's token belongs to, over the office's |
@@ -530,6 +564,7 @@ Each entry needs `id`.
 | `agents[].devices.kvm` | boolean |  | /dev/kvm (shared) |
 | `agents[].devices.gpu` | boolean |  | a time slice of an NVIDIA GPU |
 | `agents[].docker` | boolean |  | a docker daemon of the agent's own, in place of the office's docker |
+| `agents[].desktop` | any |  | a desktop of the agent's own: true or false, or key by key over the office's desktop |
 | `agents[].blind` | boolean |  | this agent may start blind research runs, over the office's blind.enabled |
 | `agents[].network.coworkers` | boolean |  | reach, and be reached by, the other agents with coworkers on |
 | `agents[].network.lan` | boolean |  | reach private addresses (10/8, 172.16/12, 192.168/16) |
@@ -540,7 +575,7 @@ Each entry needs `id`.
 | `agents[].ports[].protocol` | "TCP" \| "UDP" |  | TCP if not said |
 | `agents[].ports[].from` | list of string |  | the addresses (CIDRs) let in |
 
-How the agents sit on the machine: their devices, docker, network, the ports they serve and what they may use. Each agent can have its own `devices`, `docker`, `network` and `resources`, which win over these key by key, and its own `ports`:
+How the agents sit on the machine: their devices, docker, desktop, network, the ports they serve and what they may use. Each agent can have its own `devices`, `docker`, `desktop`, `network` and `resources`, which win over these key by key, and its own `ports`:
 
 ```yaml
 - { id: ada, ..., devices: { gpu: true }, docker: true, network: { lan: true },
@@ -585,6 +620,24 @@ Type: boolean. Default: `false`.
 the docker daemon's image (a docker:dind)
 
 Type: string. Default: `"docker.io/library/docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b"`.
+
+## desktop
+
+a desktop of the agent's own, beside it in its pod: a real Chromium on a screen nobody has to look at, for sites that need a browser or a login, and any other program with a window. It drives them with agent-browser, agent-desktop and screen-relay from its shell. The browser's profile is in the agent's home, so logins last. An agent's own is { enabled, resolution, resources }, or just true
+
+Type: object.
+
+| Key | Type | Default | What |
+| --- | --- | --- | --- |
+| `desktop.enabled` | boolean | `false` | give every agent a desktop |
+| `desktop.image` | string | `""` | wstack-desktop (big: a browser and fonts) |
+| `desktop.resolution` | string | `1280x720` | the screen's size |
+| `desktop.resources` | object |  | caps for each desktop, e.g. { cpu: "2", memory: 3Gi }. None by default, like the agents' |
+| `desktop.resources.cpu` | string \| number |  | a cpu cap, e.g. "4" or 500m |
+| `desktop.resources.memory` | string |  | a memory cap, e.g. 8Gi |
+| `desktop.port` | integer | `8792` | where they listen, on the pod's localhost: screen-relay, and Chromium's DevTools |
+| `desktop.browserPort` | integer | `9333` | the port of Chromium's DevTools, on the pod's localhost |
+| `desktop.publicUrl` | string | `""` | where an admin opens a desktop, to watch it, sign it in to a site or take over, with {id} for the agent's id: https://desktop-{id}.example.com. /wstack desktop &lt;agent>, or a card from the agent, gives them a link that works once. How each name gets to the Service desktop-&lt;id> on `port` is yours to arrange (a tunnel, an ingress), and put a login of your own in front if you can. Empty: nobody gets in, and an agent signs in to nothing |
 
 ## network
 

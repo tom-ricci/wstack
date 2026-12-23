@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { Clickhouse } from './clickhouse.ts'
 import { Collector } from './logs.ts'
+import { answers, QUESTIONS } from './report.ts'
 import { DERIVED } from './rows.ts'
 
 const quiet = () => {}
@@ -18,7 +19,7 @@ describe('the collector, with a store that only remembers', () => {
       kept.push({ table, rows })
     },
   } as unknown as Clickhouse
-  const collector = new Collector(store, new Map([['ada', 'token-a'], ['bo', 'token-b']]), quiet)
+  const collector = new Collector(store, new Map([['ada', 'token-a'], ['bo', 'token-b']]), quiet, 'token-office')
 
   test('takes nothing before the store is ready', async () => {
     expect((await collector.fetch(new Request('http://logs/'))).status).toBe(503)
@@ -41,6 +42,19 @@ describe('the collector, with a store that only remembers', () => {
     broken = false
   })
 
+  test('only the office’s token says what the office did, and it says nothing else', async () => {
+    const did = { events: [{ name: 'decision', agent: '', id: 'm1', at: Date.now(), attrs: { woke: 'ada' } }] }
+    for (const token of ['', 'token-a']) expect((await collector.fetch(post('/office', token, did))).status).toBe(401)
+    expect((await collector.fetch(post('/lines', 'token-office', piece([{ type: 'mode' }])))).status).toBe(401)
+    expect((await collector.fetch(post('/office', 'token-office', { text: 'x' }))).status).toBe(400)
+    expect((await collector.fetch(post('/office', 'token-office', did))).status).toBe(200)
+    expect(kept.findLast(k => k.table === 'wstack.events')!.rows).toMatchObject([{ agent: '', source: 'office', name: 'decision', id: 'm1', attrs: { woke: 'ada' } }])
+    // without a token set, nobody has it
+    const without = new Collector(store, new Map(), quiet)
+    await without.start()
+    expect((await without.fetch(post('/office', '', did))).status).toBe(401)
+  })
+
   test('remembers which rows it has made', async () => {
     await collector.rebuild()
     expect(kept.at(-1)).toEqual({ table: 'wstack.meta', rows: [{ key: 'derived', value: String(DERIVED) }] as never })
@@ -54,7 +68,7 @@ describe.skipIf(!url)('the store', () => {
   const store = new Clickhouse({ url: url ?? '', user: process.env.WSTACK_TEST_STORE_USER ?? 'default', password: process.env.WSTACK_TEST_STORE_PASSWORD ?? '' })
   // an agent of its own, so a store with something in it is no trouble
   const agent = `test-${Date.now()}`
-  const collector = new Collector(store, new Map([[agent, 'token']]), quiet)
+  const collector = new Collector(store, new Map([[agent, 'token']]), quiet, 'office')
   const time = (s: number) => new Date(Date.parse('2026-12-22T03:00:00Z') + s * 1000).toISOString()
   const base = { sessionId: 's1' }
   const usage = (output_tokens: number) => ({ input_tokens: 5, output_tokens, cache_read_input_tokens: 100, cache_creation_input_tokens: 10 })
@@ -80,7 +94,7 @@ describe.skipIf(!url)('the store', () => {
   }, 60_000)
 
   afterAll(async () => {
-    for (const table of ['raw', 'blocks', 'tool_calls', 'tool_starts', 'tool_results', 'prompts', 'events']) await store.run(`DELETE FROM wstack.${table} WHERE agent = '${agent}'`)
+    for (const table of ['raw', 'blocks', 'tool_calls', 'tool_starts', 'tool_results', 'prompts', 'events', 'messages']) await store.run(`DELETE FROM wstack.${table} WHERE agent = '${agent}'`)
   })
 
   test('a line sent twice is there once', async () => {
@@ -103,6 +117,35 @@ describe.skipIf(!url)('the store', () => {
   test('a turn has its steps, its tools and who asked', async () => {
     expect(await ask('SELECT sender, steps, tools, failed, used FROM wstack.turns WHERE agent = $agent')).toEqual([{ sender: 'Sam', steps: 2, tools: 1, failed: 1, used: ['Bash'] }])
   })
+
+  test('a message has what became of it last, however often it changed, and how long that took', async () => {
+    const at = Date.parse(time(0))
+    const message = { agent, id: 'd1', chatId: 'c', chat: 'general', chatKind: 'text', senderId: '1', sender: 'Sam', senderKind: 'admin', addressed: 'you', text: 'hi', files: [], at, state: 'queued', missed: 0, nudges: 0, shown: 0, deleted: 0 }
+    for (const more of [{}, { state: 'delivered', deliveredAt: at + 1500 }, { state: 'resolved', deliveredAt: at + 1500, outcome: 'replied', outcomeAt: at + 9000 }]) {
+      expect((await collector.fetch(post('/office', 'office', { messages: [{ ...message, ...more }] }))).status).toBe(200)
+    }
+    expect(await ask('SELECT sender, outcome, waited_ms, answered_ms FROM wstack.answers WHERE agent = $agent')).toEqual([{ sender: 'Sam', outcome: 'replied', waited_ms: 1500, answered_ms: 9000 }])
+  })
+
+  test('a decision has whom it woke, and its cost', async () => {
+    const attrs = { message_id: agent, by: 'model', woke: 'ada bo', named: '', reason: 'both asked', ms: '2100', model: 'sonnet', input_tokens: '900', cost_usd: '0.01' }
+    expect((await collector.fetch(post('/office', 'office', { events: [{ name: 'decision', agent, id: agent, at: Date.now(), attrs }] }))).status).toBe(200)
+    expect(await ask('SELECT decided, woke, named, ms, input_tokens, cost_usd FROM wstack.decisions WHERE message_id = $agent')).toEqual([{ decided: 1, woke: ['ada', 'bo'], named: [], ms: 2100, input_tokens: 900, cost_usd: 0.01 }])
+  })
+
+  test('the report has an answer to each of its questions', async () => {
+    const inWstack = new URL(url!)
+    inWstack.searchParams.set('database', 'wstack')
+    const reader = new Clickhouse({ url: inWstack.href, user: process.env.WSTACK_TEST_STORE_USER ?? 'default', password: process.env.WSTACK_TEST_STORE_PASSWORD ?? '' })
+    // everything above happened at about this time
+    const { ranges } = await answers(reader, '', new Date(time(3600)))
+    const week = ranges[0]!.answers
+    expect(week.agents!.find(a => a.agent === agent)).toMatchObject({ responses: 2, output: 57, calls: 1, failing: 1, turns: 1 })
+    expect(week.missing!.find(p => p.name === 'helm')!.agents).toContain(agent)
+    expect(week.why!.find(w => w.name === 'A program was missing')!.agents).toContain(agent)
+    expect(week.waits!.find(w => w.agent === agent)).toMatchObject({ messages: 1, waited: 1500, answered: 9000 })
+    expect(Object.keys(week)).toEqual(Object.keys(QUESTIONS))
+  }, 60_000)
 
   test('the rows can be made again from the raw lines', async () => {
     await store.run(`DELETE FROM wstack.blocks WHERE agent = '${agent}'`)

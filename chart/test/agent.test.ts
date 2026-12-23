@@ -65,6 +65,37 @@ describe.skipIf(!helm)('the agents', () => {
     expect(find(docs, 'StatefulSet', 'agent-bo').spec.template.metadata.annotations['checksum/config']).not.toBe(before)
   })
 
+  test('skills and MCP servers: the office\'s and its own, which win by name, and false for not this one', () => {
+    const commit = 'a'.repeat(40)
+    const extras = (docs: Obj[], id: string) => JSON.parse(find(docs, 'ConfigMap', `agent-${id}`).data!['extras.json'] ?? 'null')
+    const values = {
+      ...office,
+      skills: { grill: { repo: 'o/skills', commit, path: 'skills/grill' }, plan: { repo: 'o/plan', commit } },
+      mcpServers: { linear: { url: 'https://mcp.example.com', headers: { Authorization: 'Bearer ${secret:linear}' } } },
+      agents: [
+        { ...office.agents[0], skills: { plan: { repo: 'ada/plan', commit } }, mcpServers: { files: { command: 'npx', args: ['x'] } } },
+        { ...office.agents[1], skills: { grill: false, plan: false }, mcpServers: { linear: false } },
+        office.agents[2],
+      ],
+    }
+    const docs = render(values)
+    expect(extras(docs, 'ada')).toEqual({ skills: { grill: values.skills.grill, plan: { repo: 'ada/plan', commit } }, mcpServers: { linear: values.mcpServers.linear, files: { command: 'npx', args: ['x'] } } })
+    expect(env(docs, 'ada').WSTACK_EXTRAS).toBe('/config/extras.json')
+    // everything left out: as if there were none
+    expect(extras(docs, 'bo')).toBeNull()
+    expect(env(docs, 'bo').WSTACK_EXTRAS).toBeUndefined()
+    expect(extras(docs, 'cy')).toEqual({ skills: values.skills, mcpServers: values.mcpServers })
+    // a changed one restarts the agent, and an office without any is as it was before there were any
+    const sum = (docs: Obj[], id: string) => find(docs, 'StatefulSet', `agent-${id}`).spec.template.metadata.annotations['checksum/config']
+    const plain = render(office)
+    expect(sum(docs, 'cy')).not.toBe(sum(plain, 'cy'))
+    expect(sum(docs, 'bo')).toBe(sum(plain, 'bo'))
+    // a branch or a short commit isn't pinned, and discord is the office's own
+    for (const wrong of [{ skills: { x: { repo: 'o/x', commit: 'main' } } }, { skills: { x: { repo: 'o/x', commit, path: '../x' } } }, { mcpServers: { discord: { url: 'https://x.example.com' } } }, { mcpServers: { x: { url: 'https://x', command: 'y' } } }]) {
+      expect(() => render({ ...office, ...wrong })).toThrow()
+    }
+  })
+
   test("a coworker without a botId: introduced without a mention (the manager reads its id from its token)", () => {
     const docs = render({ ...office, agents: [...office.agents, { id: 'dee', displayName: 'Dee', role: 'the tests' }] })
     expect(intro(docs, 'ada')).toContain('- Cy (older spelling) (cy), <@103>\n- Dee (dee): the tests\n')
@@ -154,6 +185,13 @@ describe.skipIf(!helm)('the agents', () => {
     const docs = render({ ...office, permissions: 'auto', agents: [office.agents[0], { ...office.agents[1], permissions: 'ask' }] })
     expect(env(docs, 'ada').WSTACK_PERMISSIONS).toBe('auto')
     expect(env(docs, 'bo').WSTACK_PERMISSIONS).toBe('ask')
+  })
+
+  test("permissionRetries: 5, the office's, the agent's own over it, 0 among them", () => {
+    expect(env(render(office), 'ada').WSTACK_PERMISSION_RETRIES).toBe('5')
+    const docs = render({ ...office, permissionRetries: 2, agents: [office.agents[0], { ...office.agents[1], permissionRetries: 0 }] })
+    expect(env(docs, 'ada').WSTACK_PERMISSION_RETRIES).toBe('2')
+    expect(env(docs, 'bo').WSTACK_PERMISSION_RETRIES).toBe('0')
   })
 
   test("subagents: the office's, each key the agent's own over it, in its harness's terms", () => {

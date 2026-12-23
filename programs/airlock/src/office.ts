@@ -8,6 +8,8 @@
 //             answers back.
 //   - say:    a message to an agent, which the post office hands its session as a local message
 //             from "airlock" (the program token decides the name; nobody else can use it).
+//   - post:   a message in airlock's own channel, posted by the office bot, for the router to give
+//             to whichever agent fits.
 //
 // The office bot itself is built elsewhere (parts/post-office); the wire format below is what
 // airlock assumes of it. FakeOffice is the same interface in memory, for tests.
@@ -59,6 +61,8 @@ export interface Office {
   dm(to: string, text: string, replyTo?: string): Promise<void>;
   /** A message to an agent, kept by the post office until the agent takes it. */
   say(agent: string, text: string): Promise<void>;
+  /** A message in airlock's channel. The same key posts once, however often it is tried. */
+  post(text: string, key: string): Promise<void>;
 }
 
 /**
@@ -70,6 +74,7 @@ export interface Office {
  *   GET  /dm/file?seq=<event>&n=<i>                  → a DM's attachment
  *   POST /dm {user, text, replyTo?}                  → {}
  *   POST /say {agent, text}                          → {seq, delivered}
+ *   POST /post {text, key}                           → {message}
  * airlock's manager entry says `dms: true`, so what admins DM the office bot comes to it as events.
  */
 export class HttpOffice implements Office {
@@ -152,6 +157,10 @@ export class HttpOffice implements Office {
   async say(agent: string, text: string): Promise<void> {
     await this.call("POST", "/say", { agent, text });
   }
+
+  async post(text: string, key: string): Promise<void> {
+    await this.call("POST", "/post", { text, key });
+  }
 }
 
 /**
@@ -172,6 +181,7 @@ export class FakeOffice implements Office {
   inbox: Dm[] = [];
   sentDms: { to: string; text: string; replyTo?: string }[] = [];
   said: { agent: string; text: string }[] = [];
+  posted: { text: string; key: string }[] = [];
   /** Make the next call of a method fail, to test retries. */
   failNext = new Set<keyof Office>();
   private n = 0;
@@ -214,5 +224,10 @@ export class FakeOffice implements Office {
   async say(agent: string, text: string): Promise<void> {
     this.maybeFail("say");
     this.said.push({ agent, text });
+  }
+
+  async post(text: string, key: string): Promise<void> {
+    this.maybeFail("post");
+    if (!this.posted.some((p) => p.key === key)) this.posted.push({ text, key });
   }
 }

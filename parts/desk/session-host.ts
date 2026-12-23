@@ -9,6 +9,7 @@ import { stopGate } from '@wstack/common/stopgate.ts'
 import type { Store } from '@wstack/common/store.ts'
 import { claudeEvents } from './claude-events.ts'
 import type { SessionEvent } from './harness.ts'
+import { PermissionTries, tryAgain } from './permission-tries.ts'
 
 /** The facts the session host keeps: the record, or behind a post office, a copy that also tells it. */
 export type Facts = Pick<Store, 'getFact' | 'setFact'>
@@ -26,7 +27,20 @@ export type UserMessage = {
 /** What the host needs of a running session to stop its turn. */
 export type Session = { interrupt(): Promise<unknown> }
 
-export type PermissionResult = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string }
+/** retry: nobody denied it; the agent is to try again in a simpler form (permission-tries.ts). */
+export type PermissionResult = { behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string; retry?: true }
+
+/** What a harness knows about a question it asks (canUseTool). */
+export type AskContext = {
+  /** Why it asks (auto mode couldn't decide, say). */
+  why?: string
+  /** The model's message the call is in: calls made together share it. */
+  step?: string
+  /** The subagent that made the call, if one did. */
+  agent?: string
+  /** Only a person can answer this (a plan to approve): saying it more simply changes nothing. */
+  person?: boolean
+}
 
 /** What a person in Discord is asked, and how their answer comes back (core.askPermission and permissionAnswer). */
 export type Asker = (request: PermissionRequest) => Promise<void>
@@ -59,6 +73,8 @@ export class SessionHost {
   /** The Discord message each delivery carried, by uuid, so the harness can be told when it is read. */
   private readonly carried = new Map<string, string>()
   asker: Asker | null = null
+  /** How often what the harness's check flags goes back to the agent before the admins are asked. */
+  tries = new PermissionTries(0)
   /** Told when the session starts on a delivery: the agent has now read that message. */
   onRead: ((messageId: string) => void) | null = null
 
@@ -130,11 +146,12 @@ export class SessionHost {
 
   /**
    * The session asks before using a tool. A question for the person (AskUserQuestion) is turned
-   * back to the agent to ask on Discord, where the conversation is; anything else goes to the
-   * admins as a permission card, and waits for their answer. why, when the harness says, is why it
-   * asks (auto mode couldn't decide, say), for the card.
+   * back to the agent to ask on Discord, where the conversation is. Anything else goes back to the
+   * agent a few times, to be done more simply (permission-tries.ts), and then to the admins as a
+   * permission card, which waits for their answer.
    */
-  async canUseTool(toolName: string, input: Record<string, unknown>, signal?: AbortSignal, why?: string): Promise<PermissionResult> {
+  async canUseTool(toolName: string, input: Record<string, unknown>, signal?: AbortSignal, ask: AskContext = {}): Promise<PermissionResult> {
+    const { why, agent } = ask
     if (toolName === 'AskUserQuestion') {
       return {
         behavior: 'deny',
@@ -143,15 +160,24 @@ export class SessionHost {
       }
     }
     if (!this.asker) return { behavior: 'deny', message: 'No one can approve this here.' }
+    const tries = this.tries
+    if (!ask.person) {
+      const count = tries.next(agent, ask.step)
+      if (count !== null) {
+        this.log(`permission: ${toolName} went back to the agent, try ${count} of ${tries.max}${why ? ` (${why.slice(0, 200)})` : ''}`)
+        return { behavior: 'deny', message: tryAgain(count, tries.max, why), retry: true }
+      }
+    }
     const requestId = permissionId()
     const answer = new Promise<boolean>(resolve => {
       this.answers.set(requestId, resolve)
       signal?.addEventListener('abort', () => resolve(false))
     })
     const description = why ? `${describe(toolName, input)} (${why.slice(0, 300)})` : describe(toolName, input)
-    await this.asker({ requestId, toolName, description, inputPreview: JSON.stringify(input).slice(0, 400) })
+    await this.asker({ requestId, toolName, description, inputPreview: JSON.stringify(input).slice(0, 400), ...(!ask.person && tries.max ? { retries: tries.max } : {}) })
     const allow = await answer
     this.answers.delete(requestId)
+    if (!ask.person) tries.answered(agent)
     return allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'The admin denied this.' }
   }
 
@@ -218,6 +244,7 @@ export class SessionHost {
       this.onRateLimit(e)
     } else if (e.type === 'turn-end') {
       this.busy = false
+      this.tries.clear()
       // a turn stopped on purpose is not a failure
       const failed = !e.ok && !this.interrupting
       this.interrupting = false

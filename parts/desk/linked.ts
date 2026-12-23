@@ -10,15 +10,19 @@
  *   from), into this agent's inbox
  * - the session's state (session-host.ts writes it) is copied to the post office, which decides
  *   from it when to hand over the next message
- * - what an admin asks of this machine through the office: its signing key, a sign-in (admin.ts)
+ * - a picture of the agent's desktop is taken here, for the cards the admins answer (desktop.ts)
+ * - what an admin asks of this machine through the office: its signing key, a sign-in, a link to its
+ *   desktop (admin.ts)
  */
 
 import { mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { basename, join } from 'path'
 import { answerAdmins } from './admin.ts'
+import { Desktop } from './desktop.ts'
 import { checkSendable, type Config } from '@wstack/common/config.ts'
 import { downloaded, saveAll } from '@wstack/common/download.ts'
 import { LinkClient } from '@wstack/common/link.ts'
+import type { AgentCall } from '@wstack/post-office/computers.ts'
 import type { Delivery } from '@wstack/post-office/postoffice.ts'
 import type { Facts } from './session-host.ts'
 import type { Store } from '@wstack/common/store.ts'
@@ -38,6 +42,8 @@ export interface Side {
   /** Blind runs (blind.ts): the post office starts them as pods, or stops them. */
   blind(op: 'start', params: { runs: { id: string; token: string }[]; gateway: string }): Promise<void>
   blind(op: 'stop', params: { ids: string[] }): Promise<void>
+  /** Something on a person's computer (`wstack on`): the post office passes it on, as this agent's. */
+  computers(call: AgentCall): Promise<unknown>
   markRead(messageId: string): void
   askPermission(request: PermissionRequest): Promise<void>
   stopGate(alreadyBlocked: boolean): Promise<{ decision: 'block'; reason: string } | Record<string, never>>
@@ -178,7 +184,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
       try {
         const local = localPart(name)
         if (local === 'download') return text(await download(args))
-        const files = local === 'upload' ? filesOf(args) : []
+        const files = local === 'upload' ? filesOf(args) : local === 'desktop' ? [await new Desktop().screenshot()] : []
         return keep(await link.call<ToolResult>('tool', { name, args, ...(files.length ? { files } : {}) }))
       } catch (e) {
         return text(`${name} failed: ${e instanceof Error ? e.message : String(e)}`, true)
@@ -192,6 +198,7 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
       }
     },
     blind: (op: 'start' | 'stop', params: unknown) => link.call('blind', { op, ...(params as object) }).then(() => {}),
+    computers: call => link.call('computers', call),
     markRead: messageId => void link.call('read', { messageId }).catch(e => log(`read: ${e}`)),
     askPermission: request => link.call('ask-permission', { request }).then(() => {}),
     stopGate: alreadyBlocked => link.call('stop-gate', { alreadyBlocked }),

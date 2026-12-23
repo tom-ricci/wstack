@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { Core } from '@wstack/post-office/core.ts'
 import { FakeServer, FakeTransport, testConfig } from '@wstack/common/fake.ts'
-import { channelTag, SessionHost, type Session, type UserMessage } from './session-host.ts'
+import { type AskContext, channelTag, SessionHost, type Session, type UserMessage } from './session-host.ts'
 import { Store } from '@wstack/common/store.ts'
+import type { PermissionRequest } from '@wstack/common/types.ts'
+import { PermissionTries, retriesOf } from './permission-tries.ts'
 
 /**
  * A stand-in for the Agent SDK session: it takes what the host sends and answers with the
@@ -132,9 +134,89 @@ describe('the headless session host', () => {
       cards.push(request.description)
       host.permissionAnswer(request.requestId, false)
     }
-    await host.canUseTool('Bash', { command: 'git push --force' }, undefined, 'the classifier could not decide')
+    await host.canUseTool('Bash', { command: 'git push --force' }, undefined, { why: 'the classifier could not decide' })
     await host.canUseTool('Bash', { command: 'ls' })
     expect(cards).toEqual(['Run: git push --force (the classifier could not decide)', 'Run: ls'])
+  })
+
+  describe('a flagged step goes back to the agent before an admin is asked', () => {
+    const setup = (max: number) => {
+      let time = 1_700_000_000_000
+      const host = new SessionHost(new Store(':memory:'), () => {}, () => time)
+      host.tries = new PermissionTries(max, () => time)
+      const cards: PermissionRequest[] = []
+      let allow = false
+      host.asker = async request => {
+        cards.push(request)
+        host.permissionAnswer(request.requestId, allow)
+      }
+      const ask = (command: string, context: AskContext = {}) => host.canUseTool('Bash', { command }, undefined, context)
+      return { host, cards, ask, wait: (ms: number) => (time += ms), allowing: () => (allow = true) }
+    }
+
+    test('it is told why and what to do, and after the last try the admins get a card that says so', async () => {
+      const { cards, ask, allowing } = setup(5)
+      for (let i = 1; i <= 5; i++) {
+        const r = await ask(`rm -rf build${i}`, { why: 'deletes a folder' })
+        expect(r).toMatchObject({ behavior: 'deny', retry: true })
+        const { message } = r as { message: string }
+        expect(message).toContain('deletes a folder')
+        expect(message).toContain(`try ${i} of 5`)
+        expect(message.includes('make the call once more')).toBe(i === 5)
+      }
+      expect(cards).toEqual([])
+      allowing()
+      expect(await ask('rm -r build')).toEqual({ behavior: 'allow', updatedInput: { command: 'rm -r build' } })
+      expect(cards).toMatchObject([{ toolName: 'Bash', retries: 5 }])
+      // answered: the next flagged step starts over
+      expect(await ask('rm -r dist')).toMatchObject({ retry: true })
+      expect(cards).toHaveLength(1)
+    })
+
+    test("an admin's no is final: it doesn't ask for another try", async () => {
+      const { ask } = setup(1)
+      await ask('a')
+      expect(await ask('b')).toEqual({ behavior: 'deny', message: 'The admin denied this.' })
+    })
+
+    test('calls made together are one try, and each subagent has its own count', async () => {
+      const { cards, ask } = setup(2)
+      for (const command of ['a', 'b', 'c', 'd']) await ask(command, { step: 'm1' })
+      await ask('a', { step: 'm2' })
+      await ask('x', { step: 'm3', agent: 'helper' })
+      expect(cards).toEqual([])
+      await ask('a', { step: 'm4' })
+      expect(cards).toHaveLength(1)
+      await ask('x', { step: 'm5', agent: 'helper' })
+      expect(cards).toHaveLength(1)
+    })
+
+    test('a turn that ends, or a long pause, starts the count over', async () => {
+      const { host, cards, ask, wait } = setup(1)
+      await ask('a')
+      host.event({ type: 'turn-end', ok: true })
+      await ask('b')
+      wait(11 * 60_000)
+      await ask('c')
+      expect(cards).toEqual([])
+      await ask('d')
+      expect(cards).toHaveLength(1)
+    })
+
+    test('what only a person can answer, and an office with no retries, ask at once', async () => {
+      const five = setup(5)
+      await five.host.canUseTool('ExitPlanMode', { plan: 'x' }, undefined, { person: true })
+      expect(five.cards).toHaveLength(1)
+      expect(five.cards[0]!.retries).toBeUndefined()
+      const none = setup(0)
+      await none.ask('a')
+      expect(none.cards).toHaveLength(1)
+      expect(none.cards[0]!.retries).toBeUndefined()
+    })
+
+    test('the setting: 5, or the whole number given', () => {
+      expect([undefined, '', 'x', '-1', '0', '3'].map(retriesOf)).toEqual([5, 5, 5, 5, 0, 3])
+    })
   })
 
   test('the Stop gate holds a turn while a delivered message from a person is open', () => {

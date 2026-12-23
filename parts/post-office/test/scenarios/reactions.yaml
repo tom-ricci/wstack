@@ -1,0 +1,14 @@
+about: A person's reaction to an agent's own message reaches that agent alone; reactions to other people's messages, and other agents' reactions, reach nobody.
+agents: [Ada, Bo]
+people: { Sam: admin, Mallory: stranger }
+steps:
+  - post: { by: Sam, in: general, text: "@Ada is the build green?" }
+  - wait: 1
+  - call: { agent: Ada, tool: reply, args: { chat_id: general, text: "Green since noon.", reply_to: m1 } }
+  - wait: 1
+  - react: { by: Sam, on: m2, emoji: "🎉" }
+  - wait: 1
+  - react: { by: Mallory, on: m2, emoji: "👎" }
+  - react: { by: Bo, on: m2, emoji: "👍" }
+  - react: { by: Sam, on: m1, emoji: "🙏" }
+  - wait: 1

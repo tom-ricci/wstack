@@ -5,17 +5,21 @@
  * token, saying which caller it is for. It holds the keys and nothing else of the office's: no bot
  * token, no Claude login. See README.md.
  *
+ * A person's own computer comes in here too, with a key of another kind: its wstack daemon
+ * (parts/daemon) asks for what agents want done there and answers it (post-office/computers.ts).
+ *
  *   bun frontdoor.ts                      serve (the config from $WSTACK_FRONT_DOOR)
  *   bun frontdoor.ts keys add <name>      make a key for a caller, and print it (once)
  *   bun frontdoor.ts keys list | revoke <name>
+ *                                         with --computer, a computer's key instead
  *
  * The keys verbs are what `wstack door keys` runs, through kubectl exec: whoever may exec into
  * this pod is an admin.
  */
 
 import { readFileSync } from 'node:fs'
-import { Keys, readKeysFile } from './keys.ts'
-import { LINE_ID, MAX_TEXT, MAX_WAIT_SECONDS } from './protocol.ts'
+import { followKeysFiles, Keys } from './keys.ts'
+import { JOB_ID, LINE_ID, MAX_OUTPUT, MAX_TEXT, MAX_WAIT_SECONDS } from './protocol.ts'
 
 export type Config = {
   host?: string
@@ -24,8 +28,8 @@ export type Config = {
   db: string
   /** Where callers reach this door, for the install script. */
   publicUrl: string
-  /** Keys the host hands in (a Secret): [{ name, key }] or [{ name, hash }]. */
-  keysFile?: string
+  /** Keys the host hands in (the chart's values, a Secret): files of [{ name, key }] or [{ name, hash }]. */
+  keysFile?: string | string[]
   /** The built wstack CLI (dist/wstack.mjs), handed out at /wstack.mjs. */
   client?: string
 }
@@ -40,8 +44,11 @@ export type Deps = {
   log?: (line: string) => void
 }
 
-/** Per key: 120 requests a minute, and 60 messages an hour (new lines and writes on them). */
-const RATES = { requests: { size: 120, perMs: 60_000 }, messages: { size: 60, perMs: 3_600_000 } }
+/**
+ * Per key: 120 requests a minute, and 60 messages an hour (new lines and writes on them). A computer's
+ * daemon sends the output of what runs there as it comes, so it gets more requests.
+ */
+const RATES = { requests: { size: 120, perMs: 60_000 }, messages: { size: 60, perMs: 3_600_000 }, computer: { size: 1200, perMs: 60_000 } }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const fail = (status: number, error: string) => json({ error }, status)
@@ -81,14 +88,18 @@ export function createApp(config: Config, deps: Deps) {
   }
 
   /** A call to the post office's lines, for this caller; its answer passed back as it is. */
-  async function office(method: string, path: string, caller: string, query: Record<string, string> = {}, body?: Record<string, unknown>): Promise<Response> {
+  const office = (method: string, path: string, caller: string, query: Record<string, string> = {}, body?: Record<string, unknown>) =>
+    toOffice(method, path, method === 'GET' ? { caller, ...query } : {}, body ? { ...body, caller } : undefined)
+
+  async function toOffice(method: string, path: string, query: Record<string, string>, body?: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
     const url = new URL(path, postOffice.url)
-    if (method === 'GET') url.search = new URLSearchParams({ caller, ...query }).toString()
+    url.search = new URLSearchParams(query).toString()
     try {
       const r = await send(url, {
         method,
         headers: { authorization: `Bearer ${postOffice.token}`, 'content-type': 'application/json' },
-        ...(body ? { body: JSON.stringify({ ...body, caller }) } : {}),
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        ...(signal ? { signal } : {}),
       })
       return new Response(await r.text(), { status: r.status, headers: { 'content-type': 'application/json' } })
     } catch (e) {
@@ -97,9 +108,9 @@ export function createApp(config: Config, deps: Deps) {
     }
   }
 
-  async function body(req: Request): Promise<Record<string, unknown> | Response> {
+  async function body(req: Request, max = MAX_TEXT): Promise<Record<string, unknown> | Response> {
     const raw = await req.text()
-    if (raw.length > MAX_TEXT * 2) return fail(413, `too long: at most ${MAX_TEXT} characters of text`)
+    if (raw.length > max * 2) return fail(413, `too long: at most ${max} characters of text`)
     try {
       const parsed = JSON.parse(raw || '{}')
       return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? parsed : fail(400, 'the body must be a JSON object')
@@ -145,6 +156,18 @@ export function createApp(config: Config, deps: Deps) {
     return fail(405, 'GET or POST')
   }
 
+  /** A computer's daemon: it says hello, asks for work, and says what became of it. */
+  async function computer(req: Request, url: URL, name: string, parts: string[]): Promise<Response> {
+    const [verb, id] = parts
+    if (verb === 'me' && !id && req.method === 'GET') return json({ name })
+    if (verb === 'work' && !id && req.method === 'GET') return toOffice('GET', '/computers/work', { computer: name, ...waitQuery(url) }, undefined, req.signal)
+    if (req.method === 'POST' && ((verb === 'hello' && !id) || (verb === 'jobs' && id && JOB_ID.test(id) && parts.length === 2))) {
+      const b = await body(req, MAX_OUTPUT)
+      return b instanceof Response ? b : toOffice('POST', `/computers/${id ? `jobs/${id}` : 'hello'}`, { computer: name }, b)
+    }
+    return fail(404, 'no such endpoint')
+  }
+
   return {
     async fetch(req: Request): Promise<Response> {
       const url = new URL(req.url)
@@ -166,6 +189,17 @@ export function createApp(config: Config, deps: Deps) {
       if (parts[0] !== 'v1') return fail(404, 'no such endpoint')
       const auth = req.headers.get('authorization') ?? ''
       const key = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
+      if (parts[1] === 'computer') {
+        const name = key ? keys.whoIs(key, 'computer') : null
+        if (!name) return fail(401, "a computer's key is needed: Authorization: Bearer wck_...")
+        if (!take(`c:${name}`, RATES.computer)) return fail(429, 'too many requests; slow down')
+        try {
+          return await computer(req, url, name, parts.slice(2))
+        } catch (e) {
+          log(`${req.method} ${path}: ${String(e)}`)
+          return fail(500, 'the door failed; try again')
+        }
+      }
       const caller = key ? keys.whoIs(key) : null
       if (!caller) return fail(401, 'a valid key is needed: Authorization: Bearer sbk_...')
       if (!take(`r:${caller}`, RATES.requests)) return fail(429, 'too many requests; slow down')
@@ -187,18 +221,21 @@ function readConfig(): Config {
 
 if (import.meta.main) {
   const config = readConfig()
-  const keys = new Keys(config.db, config.keysFile ? readKeysFile(config.keysFile) : [])
-  const [verb, sub, name] = process.argv.slice(2)
+  const keys = new Keys(config.db)
+  const lookAgain = followKeysFiles([config.keysFile ?? []].flat(), keys, line => console.error(`wstack front door: ${line}`))
+  const args = process.argv.slice(2)
+  const kind = args.includes('--computer') ? 'computer' : 'caller'
+  const [verb, sub, name] = args.filter(a => a !== '--computer')
   if (verb === 'keys') {
     try {
-      if (sub === 'add' && name) console.log(keys.add(name))
+      if (sub === 'add' && name) console.log(keys.add(name, kind))
       else if (sub === 'list') console.log(JSON.stringify(keys.list()))
       else if (sub === 'revoke' && name) {
-        const result = keys.revoke(name)
-        if (result === 'file') throw new Error(`${name}'s key comes from the keys file: take it out there`)
-        if (result === 'unknown') throw new Error(`no key called ${name}`)
+        const result = keys.revoke(name, kind)
+        if (result === 'file') throw new Error(`${name}'s key comes from the chart's values or the keys file: take it out there`)
+        if (result === 'unknown') throw new Error(`no ${kind === 'computer' ? "computer's " : ''}key called ${name}`)
         console.log(`revoked ${name}`)
-      } else throw new Error('keys add <name> | keys list | keys revoke <name>')
+      } else throw new Error('keys add <name> [--computer] | keys list | keys revoke <name> [--computer]')
     } catch (e) {
       console.error(`wstack door: ${e instanceof Error ? e.message : e}`)
       process.exit(1)
@@ -209,6 +246,7 @@ if (import.meta.main) {
   const tokenFile = process.env.WSTACK_PROGRAM_TOKEN_FILE
   const token = tokenFile ? readFileSync(tokenFile, 'utf8').trim() : (process.env.WSTACK_PROGRAM_TOKEN ?? '')
   if (!url || !token) throw new Error('WSTACK_POST_OFFICE and a program token (WSTACK_PROGRAM_TOKEN_FILE or WSTACK_PROGRAM_TOKEN) are needed')
+  setInterval(lookAgain, 5000)
   const app = createApp(config, { keys, postOffice: { url, token } })
   const server = Bun.serve({ hostname: config.host ?? '0.0.0.0', port: config.port ?? 8780, idleTimeout: MAX_WAIT_SECONDS + 20, fetch: app.fetch })
   console.error(`wstack front door: listening on ${server.hostname}:${server.port}, for the post office at ${url}`)
