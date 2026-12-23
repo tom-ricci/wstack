@@ -247,7 +247,7 @@ export async function admin(a: Admin, verb: string, words: string[], flags: Flag
       const r = await office<{ action: string; name?: string; url?: string; expiresAt?: number }>(a, 'POST', '/desktop', { agent: id })
       if (!r.url) throw new Failure(`${id}: ${r.action}`)
       const until = r.expiresAt ? ` until ${new Date(r.expiresAt).toLocaleTimeString()}` : ''
-      show(r, `This opens ${r.name ?? id}'s desktop once, for whoever has it, with its mouse and keyboard${until}:\n\n  ${r.url}`)
+      show(r, `This opens ${r.name ?? id}'s desktop${until}, for whoever has it, with its mouse and keyboard:\n\n  ${r.url}`)
       return 0
     }
 

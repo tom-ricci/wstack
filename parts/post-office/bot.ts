@@ -42,7 +42,7 @@ export interface Ops {
   signingKeys(): Promise<{ id: string; name: string; key: string | null; error?: string }[]>
   /** A code that pairs a device with a Codex agent's Remote Control. */
   pairDevice(name: string): Promise<{ action: string; name?: string } & Pairing>
-  /** A link that opens an agent's desktop once. */
+  /** A link that opens an agent's desktop, for an hour. */
   desktop(name: string): Promise<{ action: string; name?: string; url?: string; expiresAt?: number }>
   /** An agent's own Discord bot (bot-setup.ts), when the office sets them up: set it up again, and say how it stands. */
   setup?(name: string): Promise<{ action: string; name?: string; text?: string; invite?: string }>
@@ -226,8 +226,8 @@ export async function respond(deps: BotDeps, userId: string, userName: string, c
         const until = r.expiresAt ? ` until <t:${Math.floor(r.expiresAt / 1000)}:t>` : ''
         return {
           reply:
-            `This link is yours alone, and opens ${r.name}'s desktop once: you're in${until}, with its mouse and keyboard. ` +
-            `If it closes, ask for another. What you type goes to the page, not to ${r.name}, but it can use whatever you sign in to.`,
+            `This link is yours alone, and opens ${r.name}'s desktop${until}, with its mouse and keyboard. ` +
+            `If the page closes or stops, open the same link again. What you type goes to the page, not to ${r.name}, but it can use whatever you sign in to.`,
           links: [[`Open ${r.name}'s desktop`.slice(0, 80), r.url]],
           log: `${userName} opened ${r.name}'s desktop`,
         }

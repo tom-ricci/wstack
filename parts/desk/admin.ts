@@ -9,7 +9,7 @@
  *   login-code { code }        → { ok, message }          Claude Code: the code the sign-in page shows,
  *                                                         typed into that login. Codex: waits a while
  *                                                         for the sign-in to finish (code is ignored)
- *   desktop-link               → { url, expiresAt }      opens the agent's desktop, once (desktop.ts)
+ *   desktop-link               → { url, expiresAt }      opens the agent's desktop, for an hour (desktop.ts)
  *   remote-control-pair        → { code, expiresAt, name } a code to type in the ChatGPT app, pairing a
  *                                                         device with a Codex agent's Remote Control
  *                                                         (answered in linked.ts, by the session)

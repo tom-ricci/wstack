@@ -7,7 +7,7 @@ import { Desktop } from './desktop.ts'
 const TOKEN = 'a'.repeat(64)
 
 /** screen-relay's answers, and what it was asked. */
-function relay(answer: () => Response = () => Response.json({ id: 'g1', token: 'f'.repeat(64), expires_in: 3600, scope: 'control', connections: 1 })) {
+function relay(answer: () => Response = () => Response.json({ id: 'g1', token: 'f'.repeat(64), expires_in: 3600, scope: 'control' })) {
   const asked: string[] = []
   const fetcher = (async (url: string, init: RequestInit) => {
     asked.push(`${init.method} ${url} ${new Headers(init.headers).get('authorization') ?? 'no token'}`)
@@ -23,10 +23,10 @@ function env(token = TOKEN) {
 }
 
 describe("the agent's desktop, from its desk", () => {
-  test('a link is a grant for one connection and an hour, never the token that opens everything', async () => {
+  test('a link is a grant for an hour that can reconnect, never the token that opens everything', async () => {
     const { asked, fetcher } = relay()
     const link = await new Desktop(env(), fetcher).link()
-    expect(asked).toEqual([`POST http://127.0.0.1:8792/grants/control?ttl=3600&connections=1 Bearer ${TOKEN}`])
+    expect(asked).toEqual([`POST http://127.0.0.1:8792/grants/control?ttl=3600 Bearer ${TOKEN}`])
     expect(link.url).toBe(`https://desktop-ada.example.com/#token=${'f'.repeat(64)}&scope=control`)
     expect(link.url).not.toContain(TOKEN)
     expect(Math.abs(link.expiresAt - Date.now() - 3600_000)).toBeLessThan(5000)

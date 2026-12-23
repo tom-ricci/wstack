@@ -74,8 +74,8 @@ has been gone for a while (Restart). Programs' cards that name no one go there t
 An agent with `desktop` works in a browser of its own ([parts/desktop](../parts/desktop/)). To get
 in yourself, set `desktop.publicUrl` to a pattern such as `https://desktop-{id}.example.com`, and
 point each agent's name at the Service `desktop-<id>` on port 8792, with a tunnel or an ingress that
-does https and WebSockets. Put a login of your own in front (Cloudflare Access, say): a link is
-short-lived and works once, but whoever opens it first gets in.
+does https and WebSockets. Put a login of your own in front (Cloudflare Access, say): a link
+lasts an hour at most, but whoever has it gets in until then.
 
 - **You ask:** `/wstack desktop <agent>`, or `wstack desktop <id>`.
 - **The agent asks:** a card in every admin's DMs, with a picture of its screen. One kind says a site
@@ -84,8 +84,9 @@ short-lived and works once, but whoever opens it first gets in.
   The agent hears the answer as a message, even if it restarted meanwhile. The picture is removed
   from the card once it's answered.
 
-A link lets one browser in for up to an hour, with the mouse and keyboard. If the page closes or
-drops, ask for another. The agent can still use the web page while you have the controls, so tell it
+A link works for up to an hour, with the mouse and keyboard, and switching tabs or losing the
+connection doesn't use it up. After a reload, or a login in front that comes between, open the same
+link again. The agent can still use the web page while you have the controls, so tell it
 to wait if that matters.
 
 Sign in to each site once: the browser keeps it. Without `publicUrl` nobody gets in, and an agent can

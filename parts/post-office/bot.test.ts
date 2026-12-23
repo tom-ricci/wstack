@@ -47,7 +47,7 @@ describe('the office bot', () => {
   test("desktop: a link for the admin who asks, from the command or a card's button", async () => {
     const { deps, done } = fakeOps()
     for (const r of [await respond(deps, 'admin1', 'Sam', 'desktop', { agent: 'ada' }), await press(deps, 'admin1', 'Sam', 'desktop-open:ada')]) {
-      expect(r.reply).toContain("opens Ada's desktop once")
+      expect(r.reply).toContain("opens Ada's desktop until")
       expect(r.reply).toContain('<t:1800000600:t>')
       expect(r.links).toEqual([["Open Ada's desktop", 'https://desktop-ada.example.com/#token=ff&scope=control']])
       // whoever has the link gets in: it isn't in the ops channel

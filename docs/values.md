@@ -637,7 +637,7 @@ Type: object.
 | `desktop.resources.memory` | string |  | a memory cap, e.g. 8Gi |
 | `desktop.port` | integer | `8792` | where they listen, on the pod's localhost: screen-relay, and Chromium's DevTools |
 | `desktop.browserPort` | integer | `9333` | the port of Chromium's DevTools, on the pod's localhost |
-| `desktop.publicUrl` | string | `""` | where an admin opens a desktop, to watch it, sign it in to a site or take over, with {id} for the agent's id: https://desktop-{id}.example.com. /wstack desktop &lt;agent>, or a card from the agent, gives them a link that works once. How each name gets to the Service desktop-&lt;id> on `port` is yours to arrange (a tunnel, an ingress), and put a login of your own in front if you can. Empty: nobody gets in, and an agent signs in to nothing |
+| `desktop.publicUrl` | string | `""` | where an admin opens a desktop, to watch it, sign it in to a site or take over, with {id} for the agent's id: https://desktop-{id}.example.com. /wstack desktop &lt;agent>, or a card from the agent, gives them a link that works for an hour. How each name gets to the Service desktop-&lt;id> on `port` is yours to arrange (a tunnel, an ingress), and put a login of your own in front if you can. Empty: nobody gets in, and an agent signs in to nothing |
 
 ## network
 
