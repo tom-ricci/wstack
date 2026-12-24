@@ -43,6 +43,10 @@ nix build .#agent-image --no-link           # an image (agent, desktop, manager,
   kinds of things and scores who answers. CI doesn't run it, since it uses your plan; run it after a
   change to the router's instructions, what agents are told, or the timing
   ([how](parts/post-office/test/live/README.md)).
+- **The handoff check** ([parts/desk/handoff-e2e.ts](parts/desk/handoff-e2e.ts)) takes the real
+  Claude Code or Codex through a handoff with a scripted model, in seconds and at no cost. CI
+  doesn't run it, since it needs the harness on the PATH; run it, once for each harness, after a
+  change to handoffs, `agent-entrypoint.sh` or the harness's version.
 - **The values reference** ([docs/values.md](docs/values.md)) is made from
   `chart/values.schema.json` and the comments in `chart/values.yaml`. After changing either, run
   `bun scripts/values-doc.ts`; a test fails while it is stale.
