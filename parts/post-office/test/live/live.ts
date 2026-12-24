@@ -45,7 +45,7 @@ if (flags.help) {
 }
 const cases = makeCases(Number(flags.seed), Number(flags.each), flags.only.split(',').filter(Boolean))
 if (flags.list) {
-  for (const c of cases) console.log(`${c.id}: ${[...(c.setup ?? []), ...c.steps].map(s => s.text).join(' / ')}  → ${typeof c.expect === 'string' ? c.expect : c.expect.agent}${c.must ? `, "${c.must}"` : ''}`)
+  for (const c of cases) console.log(`${c.id}: ${[...(c.setup ?? []), ...c.steps].map(s => s.text).join(' / ')}  → ${typeof c.expect === 'string' ? c.expect : [c.expect.agent].flat().join(' and ')}${c.must ? `, "${c.must}"` : ''}`)
   process.exit(0)
 }
 

@@ -7,10 +7,13 @@
  *   wstack-logs --json "SELECT ..."     a JSON object per row
  *   wstack-logs                         the tables and views, and their columns
  *   wstack-logs report [name] > x.html  the last weeks as a page of charts, with a name for the office
+ *   wstack-logs sweep [days] [most]     moments in the shared chats worth a test case (7 days, 25 moments), and how to write one
+ *   wstack-logs leaks < x               looks in a new case, or a diff that adds one, for anything the office said
  */
 
 import { Clickhouse } from '@wstack/logs/clickhouse.ts'
 import { answers, page } from '@wstack/logs/report.ts'
+import { addedLines, decisionRows, messageRows, moments, Office, sweepText } from '@wstack/logs/sweep.ts'
 
 const { WSTACK_LOGS_STORE: address, WSTACK_LOGS_STORE_PASSWORD: password } = process.env
 if (!address || !password) {
@@ -23,10 +26,36 @@ const store = new Clickhouse({ url: url.href, user: 'reader', password })
 const args = process.argv.slice(2)
 const json = args[0] === '--json'
 if (json) args.shift()
+
+/** What a new case has of the office's, in words. Fails when something must go. */
+async function leaks(): Promise<string> {
+  const lines = addedLines(await Bun.stdin.text())
+  // what the repository says already is no leak: run in its checkout
+  const known = await new Response(Bun.spawn(['git', 'grep', '-hI', '', 'HEAD'], { stderr: 'ignore' }).stdout).text()
+  const found = new Office(await messageRows(store), known).check(lines)
+  if (found.leaks.length) process.exitCode = 1
+  const list = (all: typeof found.leaks) => all.map(l => `  line ${l.line}: ${l.what}: ${l.found}\n`).join('')
+  return [
+    found.leaks.length ? `These must go:\n${list(found.leaks)}` : `Checked ${lines.length} lines: nothing the office said is in them.\n`,
+    found.names.length ? `The office writes these as names. Change them unless they are only words here:\n${list(found.names)}` : '',
+  ].join('')
+}
+
+async function sweep(): Promise<string> {
+  const [days, most] = [Number(args[1] ?? 7), Number(args[2] ?? 25)]
+  if (!(days > 0 && most > 0)) throw new Error('wstack-logs sweep [days] [most]: two numbers')
+  return sweepText(moments(await messageRows(store, days)), days, most, await decisionRows(store, days))
+}
+
 const sql = args.join(' ').trim() || `SELECT table, groupArray(name || ' ' || type) AS columns FROM system.columns WHERE database = 'wstack' GROUP BY table ORDER BY table`
 try {
   // Bun.write waits until all of it is out: a page is more than a pipe holds
-  await Bun.write(Bun.stdout, args[0] === 'report' ? page(await answers(store, args.slice(1).join(' '))) : await store.run(sql, { default_format: json ? 'JSONEachRow' : 'TSVWithNames' }))
+  const out =
+    args[0] === 'report' ? page(await answers(store, args.slice(1).join(' ')))
+    : args[0] === 'sweep' ? await sweep()
+    : args[0] === 'leaks' ? await leaks()
+    : await store.run(sql, { default_format: json ? 'JSONEachRow' : 'TSVWithNames' })
+  await Bun.write(Bun.stdout, out)
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e))
   process.exit(1)

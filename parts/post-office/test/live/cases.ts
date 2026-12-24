@@ -19,12 +19,14 @@ export type LiveCase = {
   id: string
   family: Family
   steps: LiveStep[]
-  /** Who should reply: exactly one agent, every agent, none, or the one with this name. */
-  expect: 'one' | 'all' | 'none' | { agent: string }
+  /** Who should reply: exactly one agent, every agent, none, or the ones with these names. */
+  expect: 'one' | 'all' | 'none' | { agent: string | string[] }
   /** What a reply has to say. */
   must?: string
   /** For a message sent in pieces: nobody can answer before the piece sent at this second. */
   waitFor?: number
+  /** Nobody replies to the piece sent at this second. */
+  quietAfter?: number
   /** Said first, in a thread of its own: something one agent is told. */
   setup?: LiveStep[]
 }
@@ -132,6 +134,19 @@ export const FAMILIES = {
       must: number,
     }
   },
+  /** Two agents asked by name: both answer, and the third stays out of it. */
+  'two-named': r => {
+    const out = r.pick(AGENTS)
+    const [a, b] = AGENTS.filter(x => x !== out) as [LiveAgent, LiveAgent]
+    const text = r.pick(['how is your morning going?', 'is either of you waiting for something from me?', 'tell me a season you like, one each.'])
+    return { steps: [{ at: 0, text: `${mention(a)} ${mention(b)} ${text}` }], expect: { agent: [a.name, b.name] } }
+  },
+  /** An answer, then a word of thanks that asks for nothing. */
+  thanks: r => {
+    const [agent, q] = [r.pick(AGENTS), sum(r)]
+    const at = 30
+    return { steps: [{ at: 0, text: `${mention(agent)} ${q.ask}?` }, { at, text: r.pick(['perfect, thanks', 'ok good', 'sounds right to me']) }], expect: { agent: agent.name }, must: q.answer, quietAfter: at }
+  },
   /** Something nobody has to answer. */
   fyi: r => ({
     steps: [{ at: 0, text: r.pick(['FYI the build is green now, nothing needed from anyone.', 'Just letting you know I am heading out for lunch. No reply needed.']) }],
@@ -177,11 +192,18 @@ export function score(c: LiveCase, replies: LiveReply[]): Score {
   if (c.expect === 'one' && said.length !== 1) why.push(`one agent should reply, and ${who} did`)
   if (c.expect === 'all' && said.length !== AGENTS.length) why.push(`every agent should reply, and ${who} did`)
   if (c.expect === 'none' && said.length > 0) why.push(`nobody should reply, and ${who} did`)
-  if (typeof c.expect === 'object' && who !== c.expect.agent) why.push(`${c.expect.agent} should reply, and ${who} did`)
+  if (typeof c.expect === 'object') {
+    const wanted = [c.expect.agent].flat().sort().join(' and ')
+    if (who !== wanted) why.push(`${wanted} should reply, and ${who} did`)
+  }
   if (c.must && replies.length > 0 && !replies.some(r => says(r.text, c.must!))) why.push(`no reply says ${c.must}`)
   if (c.waitFor !== undefined) {
     const early = [...new Set(replies.filter(r => r.at < c.waitFor!).map(r => r.by))]
     if (early.length > 0) why.push(`${early.join(' and ')} replied before the question was there`)
+  }
+  if (c.quietAfter !== undefined) {
+    const late = [...new Set(replies.filter(r => r.at > c.quietAfter!).map(r => r.by))]
+    if (late.length > 0) why.push(`${late.join(' and ')} replied when there was nothing left to say`)
   }
   const last = Math.max(...c.steps.map(s => s.at))
   const after = replies.filter(r => r.at >= last).map(r => r.at - last)
