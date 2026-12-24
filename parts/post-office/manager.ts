@@ -27,6 +27,7 @@ import { DiscordTransport } from './discord.ts'
 import { ManagerBot, type Ops } from './bot.ts'
 import { BotSetups } from './bot-setup.ts'
 import { Desktops } from './desktops.ts'
+import { Logins, LOGINS_EVERY_MS } from './logins.ts'
 import { Web } from './web.ts'
 import type { ServerLayout } from './server-layout.ts'
 import { PostOffice } from './postoffice.ts'
@@ -220,6 +221,8 @@ export type AgentStatus = {
   running: boolean
   lastReport: (Report & { at: number }) | null
   freshStarts: number
+  /** When its login stops working (logins.ts), if it has such a date. */
+  loginExpiresAt?: number
   mailbox?: MailboxState
 }
 
@@ -243,6 +246,10 @@ export type ManagerHooks = {
   desk?: (agent: ManagedAgent, method: string, args?: unknown) => Promise<unknown>
   /** What the post office knows of the agent's mailbox, when there is one. */
   mailbox?: (agent: ManagedAgent) => MailboxState | undefined
+  /** When the agent's login stops working, if it has such a date (logins.ts). */
+  loginExpiresAt?: (agent: ManagedAgent) => number | undefined
+  /** The agent has just been signed in. */
+  signedIn?: (agent: ManagedAgent) => void
   /** Hands the agent's session a message, as a local one from `from` (kept until the agent takes it). */
   tell?: (agent: ManagedAgent, from: string, text: string) => { seq: number; delivered: boolean }
 }
@@ -336,7 +343,7 @@ export function createManager(
         hooks.notice?.({
           agent: agent.id,
           name: agent.name,
-          text: `${agent.name} isn't signed in (${(report.error ?? '').slice(0, 200)}). Sign it in again with \`/wstack login agent:${agent.id}\`, then restart it.`,
+          text: `${agent.name} isn't signed in (${(report.error ?? '').slice(0, 200)}). Sign it in again with \`/wstack login agent:${agent.mailbox ?? agent.id}\`, then restart it.`,
           actions: ['restart'],
         })
         return { action: 'noted' }
@@ -409,12 +416,14 @@ export function createManager(
       return Promise.all(
         config.agents.map(async a => {
           const mailbox = hooks.mailbox?.(a)
+          const loginExpiresAt = hooks.loginExpiresAt?.(a)
           return {
             id: a.mailbox ?? a.id,
             name: a.name,
             running: await runner.running(a).catch(() => false),
             lastReport: last.get(a.id) ?? null,
             freshStarts: (freshStarts.get(a.id) ?? []).length,
+            ...(loginExpiresAt ? { loginExpiresAt } : {}),
             ...(mailbox ? { mailbox } : {}),
           }
         }),
@@ -454,6 +463,7 @@ export function createManager(
       log({ agent: agent.name, action: answer.ok ? 'signed in' : 'sign-in failed', message: answer.message })
       const signed = { action: answer.ok ? 'signed in' : 'not signed in', ...answer }
       if (!answer.ok) return signed
+      hooks.signedIn?.(agent)
       const p = await pairing(agent)
       return p.off ? signed : { ...signed, pairing: p }
     },
@@ -554,6 +564,7 @@ if (import.meta.main) {
   // the manager's bot and the post office both come after the manager; the hooks reach them late
   let bot: ManagerBot | null = null
   let office: PostOffice | null = null
+  let logins: Logins | null = null
   const mailboxOf = (agent: ManagedAgent) =>
     office ? (agent.mailbox && office.mailboxes.get(agent.mailbox)) || [...office.mailboxes.values()].find(d => d.transport.me().id === agent.id) : undefined
   const mailboxes = (config.postOffice?.mailboxes ?? []).map(d => {
@@ -604,6 +615,8 @@ if (import.meta.main) {
         const { linked, parked, open, session } = mailbox.state()
         return { linked, parked, open, session }
       },
+      loginExpiresAt: agent => logins?.expiresAt(agent.mailbox ?? agent.id),
+      signedIn: agent => void logins?.refresh(agent.mailbox ?? agent.id),
       tell: (agent, from, text) => {
         const mailbox = mailboxOf(agent)
         if (!mailbox) throw new DeskAway(`${agent.name} has no mailbox here`)
@@ -845,6 +858,23 @@ if (import.meta.main) {
     })
     if (bot && config.bot.announcements && config.postOffice) await postPatchNotes(bot, config, join(config.postOffice.dir, 'announced.json'))
     await setups?.attach(bot).catch(e => console.error(`wstack bot setup: ${e}`))
+  }
+  // the agents' logins: the admins are told before one runs out
+  if (office) {
+    logins = new Logins({
+      agents: manager.agents(),
+      ask: async id => {
+        const mailbox = office!.mailboxes.get(id)
+        if (!mailbox?.link.connected) throw new DeskAway('its desk is not linked')
+        return (await mailbox.link.call<{ expiresAt: number | null }>('login-expires')).expiresAt
+      },
+      tell: async (text, due) => (await bot?.tellAdmins(text, due.map(l => [`login:${l.id}`, `Sign ${l.name} in`.slice(0, 80)]))) ?? false,
+      file: join(config.postOffice!.dir, 'logins-told.json'),
+      log: line => officeLine(`logins: ${line}`),
+    })
+    // the desks sign in to the post office first
+    setTimeout(() => void logins!.check(), 60_000)
+    setInterval(() => void logins!.check(), LOGINS_EVERY_MS)
   }
 }
 

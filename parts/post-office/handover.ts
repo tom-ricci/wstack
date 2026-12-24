@@ -13,6 +13,7 @@ import { attr, contextLine, deliveryText, excerpt, place, roleWord } from '@wsta
 import { AUTOMATIC } from './classify.ts'
 import type { Outbox } from './outbox.ts'
 import { noteOf, type Row, type Store } from '@wstack/common/store.ts'
+import { signedOut } from '@wstack/common/turn-errors.ts'
 import { isPerson, type ChannelInfo, type Notification, type Presence, type Transport } from '@wstack/common/types.ts'
 import type { SessionWatch } from './watch.ts'
 
@@ -31,6 +32,12 @@ const MAX_NUDGES = 3
 /** With plain history, how far back already-seen messages are shown with a delivery. */
 const HISTORY_WINDOW_MS = 15 * 60_000
 
+/** What an agent that isn't signed in says, in place of the error its turn ended in. */
+function signedOutText(office: string | null): string {
+  const how = office ? `: \`/wstack login agent:${office}\`, then \`/wstack restart agent:${office}\`` : ''
+  return `(automatic) I'm not signed in any more, so I can't work on anything until an admin signs me in again${how}. I'll say this once here: until then I can only mark messages with ⚠️.`
+}
+
 export class Handover {
   private config: Config
   private store: Store
@@ -44,6 +51,7 @@ export class Handover {
   private log: (line: string) => void
   private previewer: CoreOptions['previewer'] | null
   private report: CoreOptions['report'] | null
+  private office: string | null
   /** Whether a message the router gave this agent may be passed on. */
   private passing: boolean
   /** Whether a message is still at the router, its files being read there. */
@@ -70,6 +78,7 @@ export class Handover {
     log: (line: string) => void
     previewer: CoreOptions['previewer'] | null
     report: CoreOptions['report'] | null
+    office: string | null
     passing: boolean
     atRouter: (id: string) => boolean
     again: () => void
@@ -87,6 +96,7 @@ export class Handover {
     this.log = parts.log
     this.previewer = parts.previewer
     this.report = parts.report
+    this.office = parts.office
     this.passing = parts.passing
     this.atRouter = parts.atRouter
     this.again = parts.again
@@ -261,15 +271,23 @@ export class Handover {
    * A turn that ends in an error leaves the agent silent with nothing to show for it. The hook
    * records the failure; this makes it visible, once: a mark on the message the agent was on,
    * and a line in that chat, so whoever was waiting knows to stop waiting.
+   *
+   * An agent that isn't signed in fails every turn until an admin signs it in: its line is said once
+   * per chat, and the manager told once, until a turn ends well again. The marks go on.
    */
   private async reportFailure(now: number): Promise<void> {
     const session = this.watch.readSession()
+    if (session?.state === 'idle' && this.store.getFact('signed_out_said')) this.store.setFact('signed_out_said', '')
     if (!session || session.state !== 'failed') return
     if (this.store.getFact('failure_reported') === String(session.at)) return
     this.store.setFact('failure_reported', String(session.at))
     this.store.setFact('failed_at', String(session.at))
     // the manager decides whether this is cured by a new session, and gives it one
-    this.report?.('failed', session.error)
+    const out = signedOut(session.error)
+    const saidIn = out ? (this.store.getFact('signed_out_said') ?? '').split(' ').filter(Boolean) : []
+    if (saidIn.length === 0) this.report?.('failed', session.error)
+    // before any chat is known to say it in, the manager has still been told
+    if (out && saidIn.length === 0) this.store.setFact('signed_out_said', 'manager')
     const raw = this.store.getFact('last_delivery')
     if (!raw) return
     const last = JSON.parse(raw) as { chatId: string; messageId: string; at: number }
@@ -286,6 +304,12 @@ export class Handover {
     }
     try {
       if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
+      if (saidIn.includes(last.chatId)) return
+      if (out) {
+        await this.outbox.send(last.chatId, { text: signedOutText(this.office) })
+        this.store.setFact('signed_out_said', [...new Set(['manager', ...saidIn, last.chatId])].join(' '))
+        return
+      }
       await this.outbox.send(last.chatId, {
         text: `(automatic) My last turn ended in an error before I finished${session.error ? `: ${excerpt(session.error, 200)}` : ''}. ${this.report ? 'I have stopped. If a new session will cure it, I will be given one shortly and will say so here.' : 'I have stopped and will not continue on my own. Send me a message to have me try again.'}`,
       })

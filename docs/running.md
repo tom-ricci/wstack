@@ -55,7 +55,7 @@ can use them, only they see the answers, and what they did is logged in `bot.ops
 
 | Command | What |
 | --- | --- |
-| `/wstack status` | every agent: running or stopped, its link, its session, what it has open |
+| `/wstack status` | every agent: running or stopped, its link, its session, what it has open, when its login runs out |
 | `/wstack restart <agent>` | restart it, keeping its conversation |
 | `/wstack fresh <agent> [reason]` | start it afresh |
 | `/wstack stop <agent or all>`, `/wstack start <agent or all>` | the stop switch, and back |
@@ -68,6 +68,11 @@ can use them, only they see the answers, and what they did is logged in `bot.ops
 The bot also posts notices in the ops channel, with buttons. It tells you about an agent whose
 turn failed in a way a fresh start won't cure (Restart, Fresh start), and an agent whose session
 has been gone for a while (Restart). Programs' cards that name no one go there too.
+
+**Logins run out.** An agent's own Claude login stops working on a fixed date, however
+much it is used, and only a person can make another. The bot DMs the admins five days before, one day
+before and once it has passed, with a button that starts the sign-in. The office's token, API keys
+and Codex logins have no such date, so nobody is warned about those.
 
 ## An agent's desktop
 
@@ -211,7 +216,7 @@ you're sure. Putting the same `id` back brings the agent back with its home.
 | A pod stays `Pending` | `kubectl describe pod`: no storage class for its volume, a device no node offers (`devices`), or a full node |
 | Agents reach the LAN, or each other, when they shouldn't | The cluster has no network policy controller (k3s has one; some clusters need Calico or Cilium) |
 | No Remote Control session | The agent needs `remoteControl` and a login of its own: `wstack login <id>`, then `wstack restart <id>`. A Codex agent also needs your phone paired (the code comes at the end of `wstack login <id>`; `wstack pair <id>` makes another), and its log says `remote control: connected` once Codex has enrolled its login |
-| "isn't signed in" notice | The agent's own login lapsed (or a Codex agent was never signed in): `wstack login <id>`, then `wstack restart <id>` |
+| "isn't signed in" notice, or an agent that says so | The agent's own login lapsed (or a Codex agent was never signed in): `wstack login <id>`, then `wstack restart <id>` |
 | A changed Secret isn't used | Pods read Secrets when they start: `wstack restart <id>`, or `kubectl rollout restart deploy/manager` |
 | An agent says its desktop is gone, or a site shows as boxes or won't load | `kubectl -n <namespace> logs agent-<id>-0 -c desktop`: it starts itself again when a part of it ends, and says which didn't start |
 | The docker sidecar crashes | The node's kernel (6.3+), idmapped mounts and containerd (2.0+): [the chart's README](../chart/README.md#how-the-agents-sit-on-the-machine) |

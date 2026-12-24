@@ -250,7 +250,7 @@ export function describe(report: SetupReport): string {
 /** What the office bot does for the setups: bot.ts's ManagerBot. */
 export interface SetupChat {
   setupCard(id: string, name: string, text: string, invite?: string): Promise<void>
-  tellAdmins(text: string): Promise<void>
+  tellAdmins(text: string): Promise<unknown>
   giveRole(server: string, user: string, role: string): Promise<'given' | 'had'>
 }
 

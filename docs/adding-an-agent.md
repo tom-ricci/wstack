@@ -196,7 +196,7 @@ shares (scripts, specs) goes in `/shared`, which every agent reads and writes.
 | What | How | If not |
 | --- | --- | --- |
 | It hears and answers | mention it in a channel, and DM it | `wstack logs ada`. Is the bot in the server, with Message Content Intent? Can it see the channel? |
-| Its model login | it answers at all | a notice in the ops channel. Run `wstack login ada` |
+| Its model login | it answers at all | a notice in the ops channel, and a DM days before a login runs out. Run `wstack login ada` |
 | Its GitHub token | ask it to run `gh auth status` | `kubectl -n wstack get secret github-ada`. Missing means the token never reached the cluster. After adding it, `wstack restart ada` |
 | Signed commits | a commit of its own on GitHub shows **Verified** | `wstack signing-keys`. Add its key as a *signing* key (step 5) |
 | Push access | it opens a PR | the account's access to the repository or fork |

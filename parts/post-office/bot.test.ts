@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { brandingForm, brandingModal, buttons, cardMessage, commandServers, commands, form, press, programMessage, respond, submit, type BotDeps, type Ops } from './bot.ts'
+import { answerButtons, brandingForm, brandingModal, buttons, cardMessage, commandServers, commands, form, press, programMessage, respond, statusLines, submit, type BotDeps, type Ops } from './bot.ts'
 import { createManager, DeskAway, type ManagedAgent, type Runner } from './manager.ts'
 
 function fakeOps() {
@@ -70,6 +70,19 @@ describe('the office bot', () => {
     expect(form(deps, 'someone', 'login-code:ada')).toBeNull()
     expect((await submit(deps, 'someone', 'Mallory', 'login-code:ada', 'good')).reply).toContain('Only the admins')
     expect(done).toEqual([])
+  })
+
+  test("a login that runs out: its button starts the sign-in, and the restart it needs comes with the answer", async () => {
+    const { deps, done } = fakeOps()
+    expect((await press(deps, 'admin1', 'Sam', 'login:ada')).buttons).toEqual([['login-code:ada', 'Enter code']])
+    expect((await submit(deps, 'admin1', 'Sam', 'login-code:ada', 'good')).buttons).toEqual([['restart:ada', 'Restart']])
+    expect((await press(deps, 'someone', 'Mallory', 'login:ada')).reply).toContain('Only the admins')
+    expect(done).toEqual(['login ada', 'code ada good'])
+    const rows = answerButtons({ buttons: Array.from({ length: 7 }, (_, i): [string, string] => [`login:a${i}`, `Sign a${i} in`]) })
+    expect(rows.map(r => r.components.length)).toEqual([5, 2])
+    const ada = { id: 'ada', name: 'Ada', running: true, lastReport: null, freshStarts: 0 }
+    expect(statusLines([{ ...ada, loginExpiresAt: 2_000_000 }], 1_000_000)).toBe('**Ada**: running, login runs out <t:2000:R>')
+    expect(statusLines([{ ...ada, loginExpiresAt: 2_000_000 }], 3_000_000)).toBe('**Ada**: running, login ran out <t:2000:R>')
   })
 
   test('status shows each agent with what the post office knows of it', async () => {

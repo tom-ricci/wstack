@@ -14,5 +14,5 @@ export function curedByFreshStart(error: string | undefined): boolean {
 
 /** Whether a failed turn means the agent is no longer signed in (its login lapsed, or was never made). */
 export function signedOut(error: string | undefined): boolean {
-  return /unauthori[sz]ed|not logged in|please run \/login|authentication_(error|failed)|oauth token (has )?expired|invalid api key|\b401\b/i.test(error ?? '')
+  return /unauthori[sz]ed|not logged in|please run \/login|authentication_(error|failed)|oauth token (has )?expired|login (has )?(expired|reached its time limit)|invalid api key|\b401\b/i.test(error ?? '')
 }

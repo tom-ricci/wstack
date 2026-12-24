@@ -177,6 +177,7 @@ export class Mailbox {
       store: this.store,
       transport,
       log,
+      office: this.id,
       ...(this.manager ? routing(this.manager, () => transport.me().id, startAfresh, log) : {}),
       emit: notification => {
         const { kind, message_id, chat_id } = notification.meta

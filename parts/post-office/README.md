@@ -128,6 +128,15 @@ Discord applies category permissions to all synced channels, including ones outs
 chart. The bot checks the listed channels again after a category update and restores any
 explicit exceptions. Use separate categories if a room must stay private throughout a change.
 
+### Logins that run out
+
+A Claude login ends on a fixed date. Every hour `logins.ts` asks each desk for its login's (from
+`claude auth status`), and the office bot DMs the admins five days before, one day before and once
+it has passed, one message for all that are due, with a button per agent that starts the sign-in.
+What was told is in `logins-told.json` beside the mailboxes. `/wstack status` and `wstack status`
+show the dates. An agent that isn't signed in says so once in each chat it is asked in, and only
+marks messages with ⚠️ from then on.
+
 ### The agents' own bots
 
 With the chart's `botSetup.enabled`, the office sets up each agent's own Discord bot with that

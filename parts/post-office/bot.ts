@@ -143,6 +143,7 @@ export function statusLines(status: AgentStatus[], now = Date.now()): string {
           a.running ? 'running' : 'stopped',
           ...(d ? [d.linked ? 'linked' : 'link down', ...(d.parked ? ['parked'] : []), `session ${d.session ?? 'unknown'}`, `${d.open} open`] : []),
           ...(a.lastReport ? [`last report: ${a.lastReport.event} ${ago(a.lastReport.at, now)}`] : []),
+          ...(a.loginExpiresAt ? [`login ${a.loginExpiresAt > now ? 'runs' : 'ran'} out <t:${Math.floor(a.loginExpiresAt / 1000)}:R>`] : []),
           ...(a.freshStarts ? [`${a.freshStarts} fresh start${a.freshStarts === 1 ? '' : 's'} this hour`] : []),
         ]
         return `**${a.name}**: ${parts.join(', ')}`
@@ -303,17 +304,18 @@ export function brandingModal(branding: { id: string; agent: string; name: strin
     )
 }
 
-/** A button on a notice: "restart:<agent>" or "fresh:<agent>". */
+/** A button on a notice: "restart:<agent>", "fresh:<agent>" or "login:<agent>". */
 export async function press(deps: BotDeps, userId: string, userName: string, customId: string): Promise<Answer> {
   if (!deps.admins.includes(userId)) return { reply: NOT_ADMIN }
   const [action, ...rest] = customId.split(':')
   const name = rest.join(':')
   if (action === 'restart') return respond(deps, userId, userName, 'restart', { agent: name })
   if (action === 'fresh') return respond(deps, userId, userName, 'fresh', { agent: name })
+  if (action === 'login') return respond(deps, userId, userName, 'login', { agent: name })
   if (action === 'desktop-open') return respond(deps, userId, userName, 'desktop', { agent: name })
   if (action === 'login-done') {
     const r = await deps.ops.loginCode(name, '')
-    if (r.ok) return { reply: signedIn(name, r), log: `${userName} signed ${name} in` }
+    if (r.ok) return { reply: signedIn(name, r), buttons: [[`restart:${name}`, 'Restart']], log: `${userName} signed ${name} in` }
     return { reply: `${name}: ${r.message ?? r.action}`, ...(/try again/.test(r.message ?? '') ? { buttons: [[`login-done:${name}`, 'Done']] } : {}) }
   }
   return { reply: 'That button no longer does anything.' }
@@ -351,6 +353,7 @@ export async function submit(deps: BotDeps, userId: string, userName: string, cu
     if (r.ok) {
       return {
         reply: signedIn(target, r),
+        buttons: [[`restart:${target}`, 'Restart']],
         log: `${userName} signed ${target} in`,
       }
     }
@@ -375,13 +378,15 @@ export function buttons(name: string, actions: ('restart' | 'fresh')[]) {
   ]
 }
 
-/** An answer's buttons and links, in one row. */
-function answerButtons(answer: Answer) {
+/** An answer's buttons and links, five to a row (Discord takes five rows). */
+export function answerButtons(answer: Pick<Answer, 'buttons' | 'links'>) {
   const shown = [
     ...(answer.buttons ?? []).map(([id, label]) => new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(ButtonStyle.Primary)),
     ...(answer.links ?? []).map(([label, url]) => new ButtonBuilder().setLabel(label).setStyle(ButtonStyle.Link).setURL(url)),
   ]
-  return shown.length ? [new ActionRowBuilder<ButtonBuilder>().addComponents(...shown)] : []
+  const rows: ActionRowBuilder<ButtonBuilder>[] = []
+  for (let i = 0; i < Math.min(shown.length, 25); i += 5) rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(...shown.slice(i, i + 5)))
+  return rows
 }
 
 const STYLES = { primary: ButtonStyle.Primary, secondary: ButtonStyle.Secondary, success: ButtonStyle.Success, danger: ButtonStyle.Danger }
@@ -581,12 +586,14 @@ export class ManagerBot implements OfficeChat {
     await message.edit({ ...cardMessage(card), attachments: [] })
   }
 
-  async dm(user: string, text: string, replyTo?: string): Promise<string[]> {
+  async dm(user: string, text: string, replyTo?: string, buttons: [string, string][] = []): Promise<string[]> {
     const channel = await this.channelFor({ user })
     const sent: string[] = []
-    for (const [i, part] of chunk(text).entries()) {
+    const parts = chunk(text)
+    for (const [i, part] of parts.entries()) {
       const m = await channel.send({
         content: part,
+        ...(i === parts.length - 1 && buttons.length ? { components: answerButtons({ buttons }) } : {}),
         allowedMentions: { parse: [] },
         ...(i === 0 && replyTo ? { reply: { messageReference: replyTo, failIfNotExists: false } } : {}),
       })
@@ -631,10 +638,19 @@ export class ManagerBot implements OfficeChat {
     }
   }
 
-  /** DMs every admin a line. */
-  async tellAdmins(text: string): Promise<void> {
-    if (!this.ready) return
-    for (const admin of this.options.admins) await this.dm(admin, text).catch(e => this.log(`could not DM ${admin}: ${e}`))
+  /** DMs every admin a line, with buttons ([custom id, label]) if there are any. Whether anyone got it. */
+  async tellAdmins(text: string, buttons: [string, string][] = []): Promise<boolean> {
+    if (!this.ready) return false
+    let told = false
+    for (const admin of this.options.admins) {
+      try {
+        await this.dm(admin, text, undefined, buttons)
+        told = true
+      } catch (e) {
+        this.log(`could not DM ${admin}: ${e}`)
+      }
+    }
+    return told
   }
 
   /** Gives a member of a server a role, unless it has it: 'given', or 'had'. Needs Manage Roles, and a role above it. */
