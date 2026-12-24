@@ -101,7 +101,7 @@ export async function office<T = any>(a: Admin, method: 'GET' | 'POST', path: st
   return data as T
 }
 
-type Status = { id: string; name: string; running: boolean; lastReport: { event: string; at: number } | null; freshStarts: number; mailbox?: { linked: boolean; parked: boolean; open: number; session: string | null } }
+type Status = { id: string; name: string; running: boolean; lastReport: { event: string; at: number } | null; freshStarts: number; loginExpiresAt?: number; mailbox?: { linked: boolean; parked: boolean; open: number; session: string | null } }
 
 function ago(at: number, now: number): string {
   const s = Math.round((now - at) / 1000)
@@ -119,7 +119,7 @@ export function statusTable(status: Status[], now = Date.now()): string {
       s.mailbox ? (s.mailbox.parked ? 'parked' : s.mailbox.linked ? 'up' : 'down') : '-',
       s.mailbox?.session ?? '-',
       s.mailbox ? String(s.mailbox.open) : '-',
-      [s.lastReport ? `${s.lastReport.event} ${ago(s.lastReport.at, now)}` : '', s.freshStarts ? `${s.freshStarts} fresh this hour` : ''].filter(Boolean).join(', '),
+      [s.lastReport ? `${s.lastReport.event} ${ago(s.lastReport.at, now)}` : '', s.freshStarts ? `${s.freshStarts} fresh this hour` : '', s.loginExpiresAt ? `login ${s.loginExpiresAt > now ? 'until' : 'ran out'} ${new Date(s.loginExpiresAt).toISOString().slice(0, 10)}` : ''].filter(Boolean).join(', '),
     ]),
   ]
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map(r => r[i]!.length)))

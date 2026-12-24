@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { Login, signingKey } from './admin.ts'
+import { Login, loginExpiresAt, signingKey } from './admin.ts'
 
 // a stand-in for `claude auth login` as it behaves without a terminal: a link, then a code on its input
 const fake = join(mkdtempSync(join(tmpdir(), 'login-')), 'claude.ts')
@@ -57,6 +57,26 @@ describe("signing in an agent's Claude Code", () => {
 
   test('no code before a login is started', async () => {
     expect((await login().code('x')).ok).toBe(false)
+  })
+})
+
+describe('when the login runs out', () => {
+  // `claude auth status` as it answers: JSON, and exit code 1 when signed out
+  const status = (answer: string, code = 0) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'status-')), 'claude.ts')
+    writeFileSync(file, `if (process.argv.slice(2).join(' ') !== 'auth status') process.exit(9)\nconsole.log(${JSON.stringify(answer)})\nprocess.exit(${code})\n`)
+    return [process.execPath, file]
+  }
+
+  test('its date, or null for one without: a token, signed out, a version that does not say', async () => {
+    expect(await loginExpiresAt(status('{"loggedIn":true,"authMethod":"claude.ai","loginExpiresAt":"2027-01-20T00:49:36.243Z"}'))).toBe(Date.UTC(2027, 0, 20, 0, 49, 36, 243))
+    expect(await loginExpiresAt(status('{"loggedIn":true,"authMethod":"oauth_token","loginExpiresAt":null}'))).toBeNull()
+    expect(await loginExpiresAt(status('{"loggedIn":false,"authMethod":"none","loginExpiresAt":null}', 1))).toBeNull()
+    expect(await loginExpiresAt(status('{"loggedIn":true}'))).toBeNull()
+  })
+
+  test('an answer that is no JSON is an error, not "no date"', async () => {
+    await expect(loginExpiresAt(status('unknown command'))).rejects.toThrow()
   })
 })
 

@@ -63,6 +63,8 @@ export type CoreOptions = {
    * handed over (see SessionWatch.holding).
    */
   hold?: () => string | null
+  /** The agent's id in the office, which /wstack's commands take: named when it has to be signed in again. */
+  office?: string
   /** Tells the manager, if there is one, what has happened to this session. */
   report?: (event: 'failed', error?: string) => void
   /** Previews of a message's files, for one the router did not read (it names this agent, a DM). */
@@ -140,6 +142,7 @@ export class Core {
       who: this.who,
       previewer: options.previewer ?? null,
       report: options.report ?? null,
+      office: options.office ?? null,
       passing: Boolean(options.passer),
       atRouter: id => this.atRouter.has(id),
       again: () => void this.tick(),

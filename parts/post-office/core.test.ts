@@ -1319,6 +1319,52 @@ describe('a failed turn', () => {
   })
 })
 
+describe("an agent that isn't signed in", () => {
+  const LAPSED = 'error: Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again'
+
+  test('says so once per chat, with the command, and tells the manager once, until a turn ends well', async () => {
+    const w = world(['agentA'])
+    await w.start()
+    const a = w.agents.agentA!
+    const reports: (string | undefined)[] = []
+    // the world's agents have no manager: the report is watched where the handover makes it
+    Object.assign((a.core as unknown as { handover: object }).handover, { office: 'ada', report: (_: string, error?: string) => void reports.push(error) })
+    const OTHER = w.server.addChannel({ id: 'thread-1', kind: 'thread', name: 'language pass', parentId: GENERAL, serverId: 's1' } as never).id
+    a.store.setFact('hook_seen', '1')
+    const lines = (chat: string) => w.server.messages.filter(m => m.channelId === chat && m.content.startsWith('(automatic)')).map(m => m.content)
+    const turn = async (chat: string, state: 'failed' | 'idle', error?: string) => {
+      const m = w.server.post(ADMIN, chat, '<@agentA> are you there?')
+      await w.settle()
+      w.clock.advance(5000)
+      a.store.setFact('session', JSON.stringify({ state, at: w.clock.now(), hook: true, ...(error ? { error } : {}) }))
+      await w.tick()
+      w.clock.advance(60_000)
+      return m.id
+    }
+    for (let i = 0; i < 3; i++) {
+      const id = await turn(GENERAL, 'failed', LAPSED)
+      // every message still shows that nothing came of it
+      expect(w.server.reactionsOf('agentA', id)).toContain('⚠️')
+    }
+    expect(lines(GENERAL)).toHaveLength(1)
+    expect(lines(GENERAL)[0]).toContain('`/wstack login agent:ada`')
+    expect(lines(GENERAL)[0]).not.toContain('My last turn')
+    expect(reports).toEqual([LAPSED])
+
+    // another chat hears it too: whoever waits there has not been told
+    await turn(OTHER, 'failed', LAPSED)
+    await turn(OTHER, 'failed', LAPSED)
+    expect(lines(OTHER)).toHaveLength(1)
+    expect(reports).toHaveLength(1)
+
+    // signed in again, and out again a month later: said again
+    await turn(GENERAL, 'idle')
+    await turn(GENERAL, 'failed', LAPSED)
+    expect(lines(GENERAL)).toHaveLength(2)
+    expect(reports).toHaveLength(2)
+  })
+})
+
 describe('a session that goes quiet', () => {
   test('is reported once after a while with no activity, and a tool call counts as activity', async () => {
     const w = world(['agentA'])

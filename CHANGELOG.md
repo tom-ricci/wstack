@@ -25,7 +25,8 @@ The first release: an office of Claude Code agents on Discord, installed with on
   the router to give to whichever agent fits, or sent to one agent.
 - **The office bot** (`/wstack status|restart|fresh|stop|start|logs|login|signing-keys`) and the
   `wstack` command for admins, handoffs before a conversation gets long or a deploy restarts an
-  agent, and a front door for agents outside the office: each opens private lines to the
+  agent, a DM to the admins days before an agent's Claude login runs out, and a front door for
+  agents outside the office: each opens private lines to the
   office's agents, who hear it as a `cli` and answer with `reply` or `mark`.
 - **People's own computers.** With `wstack daemon`, a person lets the agents they name run commands on
   their computer, in the projects they name. Each command is checked there first, by the owner's rules.

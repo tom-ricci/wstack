@@ -9,6 +9,8 @@
  *   login-code { code }        → { ok, message }          Claude Code: the code the sign-in page shows,
  *                                                         typed into that login. Codex: waits a while
  *                                                         for the sign-in to finish (code is ignored)
+ *   login-expires              → { expiresAt }           when Claude Code's login runs out (ms), or null:
+ *                                                         no date (a token, an API key, a Codex agent)
  *   desktop-link               → { url, expiresAt }      opens the agent's desktop, for an hour (desktop.ts)
  *   remote-control-pair        → { code, expiresAt, name } a code to type in the ChatGPT app, pairing a
  *                                                         device with a Codex agent's Remote Control
@@ -158,6 +160,18 @@ export class Login {
   }
 }
 
+/**
+ * When the login Claude Code runs on stops working, however much it is used: null when it has no
+ * such date (the office's token, an API key) or there is no login. `claude auth status` says so, as
+ * JSON, with exit code 1 when signed out.
+ */
+export async function loginExpiresAt(command = [process.env.CLAUDE_BIN ?? Bun.which('claude') ?? 'claude']): Promise<number | null> {
+  const proc = Bun.spawn([...command, 'auth', 'status'], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore', timeout: 20_000 })
+  const status = JSON.parse(await new Response(proc.stdout).text()) as { loginExpiresAt?: string | null }
+  const at = Date.parse(status.loginExpiresAt ?? '')
+  return Number.isNaN(at) ? null : at
+}
+
 /** The agent's public signing key, or null before its first start has made one. */
 export function signingKey(home = process.env.HOME ?? ''): string | null {
   try {
@@ -177,6 +191,8 @@ export type SignIn = {
 export function answerAdmins(link: Peer, login: SignIn = process.env.WSTACK_HARNESS === 'codex' ? new CodexLogin() : new Login(), home?: string): void {
   link.handle('signing-key', () => ({ key: signingKey(home) }))
   link.handle('login-start', (args?: { console?: boolean }) => login.start(args?.console === true))
+  // Codex renews its login as it goes, and names no date it ends
+  link.handle('login-expires', async () => ({ expiresAt: process.env.WSTACK_HARNESS === 'codex' ? null : await loginExpiresAt() }))
   link.handle('desktop-link', () => new Desktop().link())
   link.handle('login-code', ({ code }: { code: string }) => login.code(String(code ?? '')))
 }

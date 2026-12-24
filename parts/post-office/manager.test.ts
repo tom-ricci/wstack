@@ -37,6 +37,30 @@ describe('what the admins ask the manager', () => {
     ])
   })
 
+  test("an agent that isn't signed in: the admins are told how to sign it in, by its id in the office", async () => {
+    const notices: string[] = []
+    const m = createManager(config, runner, () => {}, { notice: n => void notices.push(`${n.text} [${n.actions}]`) })
+    const error = 'error: Failed to authenticate: this login reached its time limit and cannot be renewed. Run `claude auth login` to sign in again'
+    expect(await m.report({ agent: '101', event: 'failed', error })).toEqual({ action: 'noted' })
+    expect(notices).toEqual([expect.stringContaining("Ada isn't signed in")])
+    expect(notices[0]).toContain('`/wstack login agent:ada`')
+    expect(notices[0]).toEndWith('[restart]')
+  })
+
+  test('status says when a login runs out, and a sign-in has the date read again', async () => {
+    const signedIn: string[] = []
+    const m = createManager(config, runner, () => {}, {
+      loginExpiresAt: a => (a.mailbox === 'ada' ? 1_800_000_000_000 : undefined),
+      signedIn: a => void signedIn.push(a.mailbox!),
+      desk: async (_, method, args) => (method === 'login-code' ? { ok: (args as { code: string }).code === 'good', message: '' } : { off: 'nothing to pair' }),
+    })
+    expect((await m.status()).map(s => s.loginExpiresAt)).toEqual([1_800_000_000_000, undefined])
+    await m.loginCode('ada', 'typo')
+    expect(signedIn).toEqual([])
+    await m.loginCode('ada', 'good')
+    expect(signedIn).toEqual(['ada'])
+  })
+
   test('a loop its model finds is passed on for the agents and the people, and noted in the logs', async () => {
     const verdicts: unknown[] = []
     const notes: unknown[] = []
