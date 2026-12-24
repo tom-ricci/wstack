@@ -172,7 +172,7 @@ and where the node or the seccomp profile refuses them, Chromium runs without it
 container's log.
 
 `desktop.publicUrl` (`https://desktop-{id}.example.com`) lets the admins in: a Service `desktop-<id>`
-to point a tunnel or an ingress at, `/wstack desktop <agent>` for a link that works once, and cards
+to point a tunnel or an ingress at, `/wstack desktop <agent>` for a link that works for an hour, and cards
 from the agent when a site needs a person ([running an office](../docs/running.md#an-agents-desktop)).
 
 **Network** (`network: { coworkers: true, lan: false }`). Every agent reaches the post office, DNS

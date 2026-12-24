@@ -466,7 +466,7 @@ export function createManager(
       return { action: p.code ? 'pairing code' : (p.error ?? p.off ?? 'no code'), name: agent.name, ...p }
     },
 
-    /** A link that opens the agent's desktop once, with control of it. Whoever holds it gets in. */
+    /** A link that opens the agent's desktop for an hour, with control of it. Whoever holds it gets in. */
     async desktop(name: string): Promise<{ action: string; name?: string; url?: string; expiresAt?: number }> {
       const agent = find(name)
       if (!agent) return { action: 'unknown agent' }

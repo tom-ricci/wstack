@@ -169,9 +169,9 @@ processes, so the container is there for its image, not as a wall.
   pod can use them.
 - **With `desktop.publicUrl`, screen-relay listens on the pod's address too,** and takes nothing
   without its token, from the pod either. The token stays in the pod and is new each time the desktop
-  starts. An admin gets a grant made with it: control, one connection, an hour at most. It's in the
-  link's fragment, which browsers don't send to a server, but whoever has an unused link gets in,
-  so the bot shows it only to the admin who asked. The Service is open to anything in the
+  starts. An admin gets a grant made with it: control, an hour at most. It's in the
+  link's fragment, which browsers don't send to a server, but whoever has the link gets in until it
+  ends, used before or not, so the bot shows it only to the admin who asked. The Service is open to anything in the
   cluster, for the tunnel or ingress: put a login in front of the public name.
 - **DevTools is never served,** with or without it.
 - **The admins' cards** carry a picture of the whole screen, taken by the desk, through Discord. It is
