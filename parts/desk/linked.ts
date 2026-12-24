@@ -61,6 +61,8 @@ export type Callbacks = {
   say(from: string, text: string): boolean
   permissionAnswer(requestId: string, allow: boolean): void
   startAfresh(reason: string): void
+  /** The post office came back with other tools than before (a new version, usually). */
+  toolsChanged?(): void
   /** A code that pairs a device with the session's Remote Control (Codex), for an admin. */
   pairDevice?(): Promise<{ code: string; expiresAt: number; name: string } | { off: string }>
 }
@@ -102,10 +104,12 @@ export function linkedSide(config: Config, store: Store, log: (line: string) => 
       // signing in says what the session is doing: the post office may have restarted meanwhile,
       // and it hands nothing over before it knows
       const now = state()
+      const had = hello && JSON.stringify(hello.tools)
       hello = await link.call<Hello>('hello', now)
       told = JSON.stringify(now)
       log(`signed in to the post office as ${hello.agent} (${hello.bot.name})`)
       signedIn?.()
+      if (had !== null && had !== JSON.stringify(hello.tools)) cb.toolsChanged?.()
     },
     () => log('the link to the post office is down; opening it again'),
   )

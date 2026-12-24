@@ -31,7 +31,8 @@ bun parts/post-office/test/live/live.ts --each 5 --out before.jsonl
 bun parts/post-office/test/live/live.ts --each 5 --out after.jsonl      # with the change
 ```
 
-To add a family, add a function to `FAMILIES`.
+To add a family, add a function to `FAMILIES`. `wstack-logs sweep` finds habits worth one in an
+office's own logs ([how](../../../logs/README.md#test-cases-from-what-happened)).
 
 ## Reading a run
 

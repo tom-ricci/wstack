@@ -282,6 +282,12 @@ effort: ""
 codex:
   model: gpt-6.3-astra
   effort: ""
+  # the exceptions to "a ChatGPT app's tool that writes asks the admins first" (permissions, below),
+  # for every Codex agent: an app's connector id, and the tools of it that run without asking. The
+  # rest of that app, and every other app, still asks. For sound generation, say:
+  #   allowedAppTools:
+  #     connector_openai_audiogen: [sound.generate_audio, sound.extend_audio]
+  allowedAppTools: {}
 # fast mode for every agent: Claude Code's (--fast-mode on) or Codex's (service_tier fast). Quicker
 # answers that use the plan's limits faster; an agent's own fast (true or false) wins
 fast: false
@@ -291,7 +297,8 @@ fast: false
 #           auto-review of each step out of its sandbox (the network, writes outside the agent's
 #           home, /shared and /tmp). What it can't decide asks the admins, as a card
 #   ask     every action asks the admins first
-# In every mode a ChatGPT app's tool that writes (Codex) asks the admins first
+# In every mode a ChatGPT app's tool that writes (Codex) asks the admins first, unless
+# codex.allowedAppTools names it
 permissions: bypass
 # how often a step the harness flags goes back to the agent, told to do it again more simply and
 # safely, before the admins get a card. 0 asks them at once. Not for `ask`, a plan to approve, or a
@@ -408,7 +415,7 @@ desktop:
   browserPort: 9333
   # where an admin opens a desktop, to watch it, sign it in to a site or take over, with {id} for the
   # agent's id: https://desktop-{id}.example.com. /wstack desktop <agent>, or a card from the agent,
-  # gives them a link that works once. How each name gets to the Service desktop-<id> on `port`
+  # gives them a link that works for an hour. How each name gets to the Service desktop-<id> on `port`
   # is yours to arrange (a tunnel, an ingress), and put a login of your own in front if you can.
   # Empty: nobody gets in, and an agent signs in to nothing
   publicUrl: ""

@@ -81,6 +81,8 @@ export type HarnessSession = {
   usage: (() => Promise<Usage>) | null
   /** A code that pairs a device with the session's Remote Control (Codex: typed in the ChatGPT app). Claude Code needs none. */
   pairDevice?: () => Promise<{ code: string; expiresAt: number; name: string }>
+  /** The office's tools changed: an open session reads the list again. Without it, the next session has them. */
+  toolsChanged?: () => Promise<void>
   /** The raw session, for what only one harness has (Remote Control). */
   raw: unknown
 }

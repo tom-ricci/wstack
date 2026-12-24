@@ -169,6 +169,17 @@ describe.skipIf(!helm)('the agents', () => {
     expect(intro(docs, 'ada')).toContain('one of the agents of the office workshop')
   })
 
+  test("the app tools that needn't ask reach the Codex agents only", () => {
+    const allowedAppTools = { connector_sound: ['sound.generate_audio'] }
+    const docs = render({ ...office, codex: { allowedAppTools }, agents: [{ ...office.agents[0], harness: 'codex' }, office.agents[1]] })
+    expect(JSON.parse(env(docs, 'ada').WSTACK_CODEX_ALLOWED_APP_TOOLS!)).toEqual(allowedAppTools)
+    expect(env(docs, 'bo').WSTACK_CODEX_ALLOWED_APP_TOOLS).toBeUndefined()
+    // none by default, and the rule for all apps can't be changed through it
+    expect(env(render({ ...office, harness: 'codex' }), 'ada').WSTACK_CODEX_ALLOWED_APP_TOOLS).toBeUndefined()
+    expect(() => render({ ...office, codex: { allowedAppTools: { _default: ['x'] } } })).toThrow()
+    expect(() => render({ ...office, codex: { allowedAppTools: { connector_sound: true } } })).toThrow()
+  })
+
   test('fast mode: the office\'s, the agent\'s own true or false over it', () => {
     const off = render(office)
     expect(env(off, 'ada').WSTACK_FAST).toBeUndefined()

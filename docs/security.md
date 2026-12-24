@@ -107,7 +107,8 @@ the port, with the header `x-wstack-admin`.)
   classifier, or Codex's auto-review of anything leaving its sandbox: the network, and writes
   outside the agent's home, `/shared` and `/tmp`), and asks the admins what it can't decide.
   `ask` asks the admins before every action. Whatever the mode, a ChatGPT app's tool that writes
-  asks the admins first. A reviewer is a model and can be talked round, so `auto` narrows what an
+  asks the admins first, unless the values name that tool (`codex.allowedAppTools`, empty unless
+  you fill it in). Whether a tool writes is what its app says of it. A reviewer is a model and can be talked round, so `auto` narrows what an
   agent does unasked; it doesn't replace the pod as the boundary.
 - **Trying again never approves anything.** A flagged step goes back to the agent up to
   `permissionRetries` times before an admin is asked, and each new version is checked like any
@@ -168,9 +169,9 @@ processes, so the container is there for its image, not as a wall.
   pod can use them.
 - **With `desktop.publicUrl`, screen-relay listens on the pod's address too,** and takes nothing
   without its token, from the pod either. The token stays in the pod and is new each time the desktop
-  starts. An admin gets a grant made with it: control, one connection, an hour at most. It's in the
-  link's fragment, which browsers don't send to a server, but whoever has an unused link gets in,
-  so the bot shows it only to the admin who asked. The Service is open to anything in the
+  starts. An admin gets a grant made with it: control, an hour at most. It's in the
+  link's fragment, which browsers don't send to a server, but whoever has the link gets in until it
+  ends, used before or not, so the bot shows it only to the admin who asked. The Service is open to anything in the
   cluster, for the tunnel or ingress: put a login in front of the public name.
 - **DevTools is never served,** with or without it.
 - **The admins' cards** carry a picture of the whole screen, taken by the desk, through Discord. It is

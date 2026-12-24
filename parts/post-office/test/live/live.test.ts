@@ -42,5 +42,13 @@ describe('scoring', () => {
     expect(score({ ...one, expect: 'none', must: undefined }, everyone.slice(2)).why).toEqual(['nobody should reply, and Cleo did'])
     expect(score({ ...one, expect: { agent: 'Ben' } }, [{ by: 'Ben', at: 5, text: '42' }]).ok).toBe(true)
     expect(score({ ...one, expect: { agent: 'Ben' } }, []).why).toEqual(['Ben should reply, and nobody did'])
+    expect(score({ ...one, expect: { agent: ['Cleo', 'Ada'] }, must: undefined }, [everyone[2]!, everyone[0]!]).ok).toBe(true)
+    expect(score({ ...one, expect: { agent: ['Cleo', 'Ada'] }, must: undefined }, everyone).why).toEqual(['Ada and Cleo should reply, and Ada and Ben and Cleo did'])
+  })
+
+  test('a reply to a thank-you is one too many', () => {
+    const thanks: LiveCase = { ...one, family: 'thanks', waitFor: undefined, quietAfter: 30, expect: { agent: 'Ada' } }
+    expect(score(thanks, [{ by: 'Ada', at: 5, text: '42' }]).ok).toBe(true)
+    expect(score(thanks, [{ by: 'Ada', at: 5, text: '42' }, { by: 'Ada', at: 34, text: "You're welcome!" }]).why).toEqual(['Ada replied when there was nothing left to say'])
   })
 })

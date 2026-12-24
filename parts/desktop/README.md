@@ -31,7 +31,7 @@ screen-relay ─────── localhost ─────▶ screen-relay ─
 
 With `desktop.publicUrl`, screen-relay listens on the pod's address and asks everyone for its token,
 which is in `/run/desktop/state`, for the agent and its desk. The desk makes a grant with it for each
-link an admin asks for ([parts/desk/desktop.ts](../desk/desktop.ts)): control, one connection, an hour.
+link an admin asks for ([parts/desk/desktop.ts](../desk/desktop.ts)): control, for an hour.
 The agent asks for a person with `desktop_help` and for an OK with `desktop_confirm`
 ([parts/post-office/desktops.ts](../post-office/desktops.ts)). One at a time holds the mouse and
 keyboard: while an admin does, `screen-relay click`, `type` and `key` are refused, and agent-browser

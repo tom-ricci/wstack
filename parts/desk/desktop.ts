@@ -2,8 +2,9 @@
  * What this desk does with the agent's desktop (parts/desktop), the container beside it: a picture
  * of its screen for the cards the admins answer, and a link that lets one of them in.
  *
- * The link is a grant of screen-relay's: a credential of its own that may watch and control, opens
- * one connection, and ends within the hour. The session's own token, which opens everything, is a
+ * The link is a grant of screen-relay's: a credential of its own that may watch and control, and ends
+ * within the hour. It may connect more than once: the viewer drops its connection whenever its tab is
+ * out of sight, and opens another when it's back. The session's own token, which opens everything, is a
  * file the two containers share, and never leaves this pod. It exists only when the desktop can be
  * reached from outside (desktop.publicUrl in the chart); without that, screen-relay listens on
  * localhost and asks for none.
@@ -24,12 +25,12 @@ export class Desktop {
     private readonly fetcher: typeof fetch = fetch,
   ) {}
 
-  /** A link that opens the desktop once, with control of it. */
+  /** A link that opens the desktop for an hour, with control of it. */
   async link(): Promise<{ url: string; expiresAt: number }> {
     if (!this.env.SCREEN_RELAY_URL) throw new Error('this agent has no desktop')
     const at = this.env.WSTACK_DESKTOP_URL
     if (!at) throw new Error("this agent's desktop can't be opened from outside (desktop.publicUrl in the chart)")
-    const response = await this.ask(`/grants/control?ttl=${LINK_SECONDS}&connections=1`, 'POST')
+    const response = await this.ask(`/grants/control?ttl=${LINK_SECONDS}`, 'POST')
     const { token, expires_in } = (await response.json()) as { token: string; expires_in: number }
     // in the fragment, which a browser keeps to itself: no server on the way sees it
     return { url: `${at.replace(/\/+$/, '')}/#token=${token}&scope=control`, expiresAt: Date.now() + expires_in * 1000 }

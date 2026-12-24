@@ -126,7 +126,7 @@ describe('the wstack CLI, for admins', () => {
     const { kube, calls } = fakeKube({ '/desktop': { action: 'desktop link', name: 'Ada', url, expiresAt: 1_800_000_600_000 } })
     const { code, out } = await run(['desktop', 'ada'], kube)
     expect(code).toBe(0)
-    expect(out).toContain("opens Ada's desktop once")
+    expect(out).toContain("opens Ada's desktop until")
     expect(out).toContain(url)
     expect(calls).toEqual([`${EXEC} POST /desktop {"agent":"ada"}`])
     const none = await run(['desktop', 'zed'], fakeKube({ '/desktop': { action: 'unknown agent' } }).kube)

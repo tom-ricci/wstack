@@ -41,7 +41,7 @@ const PERSON_TOOLS = new Set(['ExitPlanMode', 'EnterPlanMode', 'SendToProject', 
 function start(o: StartOptions): HarnessSession {
   // the tools are offered here and passed on to the post office
   const server = o.tools.server ?? 'discord'
-  const tools = new McpServer({ name: server, version: '0.1.0' }, { capabilities: { tools: {} }, instructions: o.tools.instructions })
+  const tools = new McpServer({ name: server, version: '0.1.0' }, { capabilities: { tools: { listChanged: true } }, instructions: o.tools.instructions })
   tools.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: o.tools.list() as never }))
   tools.server.setRequestHandler(CallToolRequestSchema, async request =>
     o.tools.call(request.params.name, request.params.arguments as Record<string, unknown> | undefined) as never,
@@ -178,6 +178,7 @@ function start(o: StartOptions): HarnessSession {
       return { totalTokens: u.totalTokens, maxTokens: u.maxTokens }
     },
     usage: sdkUsage(session),
+    toolsChanged: () => tools.server.sendToolListChanged(),
     raw: session,
   }
 }

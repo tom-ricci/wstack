@@ -192,10 +192,16 @@
     "codex": {
       "type": "object",
       "additionalProperties": false,
-      "description": "every Codex agent's model and reasoning effort; an agent's own wins",
+      "description": "every Codex agent's model and reasoning effort (an agent's own wins), and the app tools that need no asking",
       "properties": {
         "model": { "type": "string", "description": "the model (gpt-6.3-astra)" },
-        "effort": { "type": "string", "description": "the reasoning effort (low, medium, high, xhigh, max, ultra, persistent); empty: Codex's default" }
+        "effort": { "type": "string", "description": "the reasoning effort (low, medium, high, xhigh, max, ultra, persistent); empty: Codex's default" },
+        "allowedAppTools": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[A-Za-z0-9][-_A-Za-z0-9]*$", "not": { "const": "_default" } },
+          "additionalProperties": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true },
+          "description": "ChatGPT apps' tools that write and still run without asking the admins, by the app's connector id: connector_openai_audiogen: [sound.generate_audio]. Every other tool that writes asks"
+        }
       }
     },
     "git": {
