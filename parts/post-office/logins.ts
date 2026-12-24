@@ -1,6 +1,7 @@
 /**
- * When the agents' logins run out. A Claude login stops working on a fixed date, however much it
- * is used, and only a person can make another; until then every turn of the agent fails. The date
+ * When the agents' logins run out. A Claude login runs out on a fixed date, however much it
+ * is used, and only a person can make another. The agent may work on for some hours after it, on the
+ * access token it still holds; from then on every turn fails. The date
  * is known from the day it signs in, so each desk is asked for it every hour (login-expires,
  * parts/desk/admin.ts), and the office bot DMs the admins ahead of it: some days before, the day
  * before, and once it has passed. What was told is kept in a file, so a restart doesn't repeat it.
@@ -48,7 +49,7 @@ export function expiryText(logins: Expiring[], now: number): string {
     .map(l => {
       const at = Math.floor(l.expiresAt / 1000)
       return l.expiresAt <= now
-        ? `- **${l.name}**: ran out <t:${at}:R>. Every turn fails until it's signed in again (\`/wstack login agent:${l.id}\`).`
+        ? `- **${l.name}**: ran out <t:${at}:R>. It may work for a few more hours, then every turn fails until it's signed in again (\`/wstack login agent:${l.id}\`).`
         : `- **${l.name}**: runs out <t:${at}:R>, on <t:${at}:f> (\`/wstack login agent:${l.id}\`).`
     })
   return `**${logins.length === 1 ? "An agent's login needs" : `${logins.length} agents' logins need`} renewing**\n${lines.join('\n')}\nSign in, then restart the agent: its session uses the new login once it starts again.`

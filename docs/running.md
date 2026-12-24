@@ -69,8 +69,9 @@ The bot also posts notices in the ops channel, with buttons. It tells you about 
 turn failed in a way a fresh start won't cure (Restart, Fresh start), and an agent whose session
 has been gone for a while (Restart). Programs' cards that name no one go there too.
 
-**Logins run out.** An agent's own Claude login stops working on a fixed date, however
-much it is used, and only a person can make another. The bot DMs the admins five days before, one day
+**Logins run out.** An agent's own Claude login runs out on a fixed date, however
+much it is used, and only a person can make another. The agent may work on for a few hours after
+that, then every turn fails. The bot DMs the admins five days before, one day
 before and once it has passed, with a button that starts the sign-in. The office's token, API keys
 and Codex logins have no such date, so nobody is warned about those.
 
