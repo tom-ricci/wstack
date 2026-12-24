@@ -128,7 +128,7 @@ describe('logins that run out', () => {
     const bo: Expiring = { id: 'bo', name: 'Bo', expiresAt: T0 - 1000 }
     expect(expiryText([ada, bo], T0).split('\n')).toEqual([
       "**2 agents' logins need renewing**",
-      "- **Bo**: ran out <t:1799999999:R>. Every turn fails until it's signed in again (`/wstack login agent:bo`).",
+      "- **Bo**: ran out <t:1799999999:R>. It may work for a few more hours, then every turn fails until it's signed in again (`/wstack login agent:bo`).",
       '- **Ada**: runs out <t:1800432000:R>, on <t:1800432000:f> (`/wstack login agent:ada`).',
       'Sign in, then restart the agent: its session uses the new login once it starts again.',
     ])
