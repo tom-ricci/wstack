@@ -15,10 +15,10 @@
 }:
 stdenvNoCC.mkDerivation rec {
   pname = "codex";
-  version = "0.177.3";
+  version = "0.180.0";
   src = fetchurl {
     url = "https://github.com/openai/codex/releases/download/rust-v${version}/codex-package-x86_64-unknown-linux-musl.tar.gz";
-    hash = "sha256-OFrSO6blyD/s09uo4B8Dsao/htGD4IKKDnr4aZ8NuFA=";
+    hash = "sha256-LLi8w5KrfVoY52e71zUPvYjUma2iXWunuq8z3BC3DLI=";
   };
   sourceRoot = ".";
   dontBuild = true;

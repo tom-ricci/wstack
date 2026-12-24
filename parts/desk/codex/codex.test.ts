@@ -9,7 +9,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import type { SessionEvent, StartOptions } from '../harness.ts'
 import { SessionHost } from '../session-host.ts'
-import { answerRequest, codexHarness, codexUsage, threadPermissions } from './codex.ts'
+import { type AllowedAppTools, answerRequest, codexApps, codexHarness, codexUsage, threadPermissions } from './codex.ts'
 import { spawnAppServer } from './rpc.ts'
 import type { Rpc, Transport } from './rpc.ts'
 import { fakeResponses, type Step, userTexts } from './fake-responses.ts'
@@ -101,7 +101,7 @@ type Run = {
   turnEnd(n?: number, ms?: number): Promise<void>
 }
 
-function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean; subagents?: number; subagentDepth?: number; remoteControl?: boolean; transport?: () => Transport } } = {}): Run {
+function run(o: ReturnType<typeof office>, extra: Partial<StartOptions> & { system?: boolean; codex?: { model?: string; effort?: string; fast?: boolean; subagents?: number; subagentDepth?: number; remoteControl?: boolean; allowedAppTools?: AllowedAppTools; transport?: () => Transport } } = {}): Run {
   const facts = new Map<string, string>()
   const host = new SessionHost({ getFact: k => facts.get(k) ?? null, setFact: (k, v) => void facts.set(k, v) }, () => {})
   const events: SessionEvent[] = []
@@ -215,6 +215,13 @@ describe('permissions', () => {
     expect(allow).toEqual({ action: 'accept', content: {}, _meta: null })
     const deny = await answerRequest('mcpServer/elicitation/request', appWrite, async () => ({ behavior: 'deny', message: 'no' }))
     expect(deny).toEqual({ action: 'decline', content: null, _meta: null })
+  })
+
+  test('the app tools that needn\'t ask are approved by name, and nothing else of their app is', () => {
+    expect(codexApps({ connector_sound: ['sound.generate_audio', 'sound.extend_audio'], connector_none: [] })).toEqual({
+      'apps.connector_sound': { tools: { 'sound.generate_audio': { approval_mode: 'approve' }, 'sound.extend_audio': { approval_mode: 'approve' } } },
+    })
+    expect(codexApps({})).toEqual({})
   })
 
   test('any other elicitation is declined without asking', async () => {
@@ -430,6 +437,23 @@ await s.connect(new StdioServerTransport())
     await r.turnEnd()
     expect(r.calls).toEqual([{ name: 'reply', args: { text: 'from etc' } }])
     expect(r.stops).toEqual([false])
+  }, 30_000)
+
+  // the exception goes on top of the system config's rule for apps, which stays for all the others
+  test.skipIf(!BWRAP)('an allowed app tool leaves the rule that a write asks in place', async () => {
+    const o = office([{ text: 'ok' }], { system: true })
+    const keep = readdirSync('/etc').flatMap(f => ['--bind', `/etc/${f}`, `/etc/${f}`])
+    // as the command line's config, which config/read shows (it doesn't show a thread's)
+    const app = 'apps.connector_sound={tools={"sound.generate_audio"={approval_mode="approve"}}}'
+    const { transport } = spawnAppServer(['bwrap', '--dev-bind', '/', '/', '--tmpfs', '/etc', ...keep, '--bind', o.etc, '/etc/codex', CODEX!, '-c', app, 'app-server'], process.env, () => {})
+    const r = run(o, { codex: { allowedAppTools: { connector_sound: ['sound.generate_audio'] }, transport: () => transport } })
+    r.host.send('hi')
+    await r.turnEnd()
+    const { config } = await (r.session.raw as Rpc).request<{ config: { apps: Record<string, unknown> } }>('config/read', {})
+    expect(config.apps).toMatchObject({
+      _default: { default_tools_approval_mode: 'writes', approvals_reviewer: 'user' },
+      connector_sound: { enabled: true, default_tools_approval_mode: null, tools: { 'sound.generate_audio': { approval_mode: 'approve' } } },
+    })
   }, 30_000)
 
   test("the agent's memory comes in at the start", async () => {

@@ -97,6 +97,8 @@ mode over the office's.
 {{- $office := dict }}
 {{- with $officeDefaults.model }}{{ $_ := set $office $modelKey . }}{{ end }}
 {{- with $officeDefaults.effort }}{{ $_ := set $office $effortKey . }}{{ end }}
+{{- /* the ChatGPT apps' tools that needn't ask, for Codex agents */}}
+{{- if eq $harness "codex" }}{{ with ($values.codex | default dict).allowedAppTools }}{{ $_ := set $office "WSTACK_CODEX_ALLOWED_APP_TOOLS" (toJson .) }}{{ end }}{{ end }}
 {{- $own := dict }}
 {{- with $agent.model }}{{ $_ := set $own $modelKey . }}{{ end }}
 {{- with $agent.effort }}{{ $_ := set $own $effortKey . }}{{ end }}

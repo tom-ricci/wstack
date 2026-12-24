@@ -61,6 +61,8 @@ export type CodexOptions = {
   subagentDepth?: number
   /** Remote Control (WSTACK_REMOTE_CONTROL): the session can be driven from the ChatGPT app, once a device is paired. */
   remoteControl?: boolean
+  /** ChatGPT apps' tools that write and run without asking the admins (WSTACK_CODEX_ALLOWED_APP_TOOLS). */
+  allowedAppTools?: AllowedAppTools
 }
 
 /** A code that pairs a device (the ChatGPT app) with this agent's Remote Control, typed in the app. */
@@ -72,7 +74,7 @@ type RemoteStatus = { status: 'disabled' | 'connecting' | 'connected' | 'errored
  * A thread's approval and sandbox settings for each permission mode (see StartOptions.permissions).
  * Codex asks only for what leaves its sandbox, so the sandbox decides what gets checked:
  * - bypass: no sandbox, and nothing asks but a ChatGPT app's write (an MCP elicitation, the one
- *   prompt let through).
+ *   prompt let through; codexApps has the exceptions).
  * - auto: the sandbox, and Codex's auto-review decides each step out of it; an app's write still
  *   asks the admins (apps._default.approvals_reviewer "user" in config.toml).
  * - ask: the sandbox, and every step out of it asks the admins.
@@ -104,6 +106,22 @@ export function codexServers(servers: Record<string, ExtraServer>, mode: Permiss
     Object.entries(servers).map(([name, s]) => [
       `mcp_servers.${name}`,
       { ...('url' in s ? { url: s.url, ...(s.headers ? { http_headers: s.headers } : {}) } : s), ...(mode === 'bypass' ? { default_tools_approval_mode: 'approve' } : {}) },
+    ]),
+  )
+}
+
+/** ChatGPT apps' tools that write and needn't ask, by the app's connector id (codex.allowedAppTools in the values). */
+export type AllowedAppTools = Record<string, string[]>
+
+/**
+ * Those tools as a thread's config: approved ahead, over the system config's rule that an app's
+ * write asks. Each is named by itself, so the app's other tools still ask.
+ */
+export function codexApps(allowed: AllowedAppTools): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(allowed).filter(([, tools]) => tools.length > 0).map(([app, tools]) => [
+      `apps.${app}`,
+      { tools: Object.fromEntries(tools.map(t => [t, { approval_mode: 'approve' }])) },
     ]),
   )
 }
@@ -357,6 +375,7 @@ function start(o: StartOptions, options: CodexOptions & { stateDir: string }): H
         ...(options.subagents ? { 'agents.max_concurrent_threads_per_session': options.subagents } : {}),
         ...(options.subagentDepth ? { 'agents.max_depth': options.subagentDepth } : {}),
         ...codexServers(o.mcpServers ?? {}, o.permissions),
+        ...codexApps(options.allowedAppTools ?? {}),
       },
     }
     const saved = savedThread(options.stateDir)
@@ -545,4 +564,5 @@ export const codex: Harness = codexHarness({
   subagents: count(process.env.WSTACK_CODEX_SUBAGENTS),
   subagentDepth: count(process.env.WSTACK_CODEX_SUBAGENT_DEPTH),
   remoteControl: !!process.env.WSTACK_REMOTE_CONTROL,
+  allowedAppTools: JSON.parse(process.env.WSTACK_CODEX_ALLOWED_APP_TOOLS || '{}') as AllowedAppTools,
 })

@@ -217,7 +217,8 @@ it.
   the pod is the agent's sandbox. `auto`: the harness's own reviewer decides each action, Claude
   Code's auto mode (a classifier) or Codex's auto-review of each step out of its sandbox, and
   what it can't decide asks the admins as a card. `ask`: every action asks the admins first. In
-  every mode a ChatGPT app's tool that writes (Codex) asks the admins, and the desk takes
+  every mode a ChatGPT app's tool that writes (Codex) asks the admins, but for those
+  `codex.allowedAppTools` names, and the desk takes
   permission prompts, so the session has every tool an interactive one has: a plan to approve
   goes to the admins as a card, and AskUserQuestion is turned back to be asked on Discord.
 - **A flagged step goes back to the agent first** (`permissionRetries`, 5). Most of what a check

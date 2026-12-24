@@ -8,7 +8,8 @@ check_for_update_on_startup = false
 # ChatGPT apps (connectors on the signed-in account): a tool that writes (not marked read-only)
 # asks first, and the ask goes to a person: the desk makes it a card for the admins, in every
 # permission mode. Other tools (the office's, MCP servers, skills, the shell) follow the agent's
-# permission mode
+# permission mode. codex.allowedAppTools in the chart's values names the tools that needn't ask: they
+# come with each thread (codexApps in codex.ts)
 [apps._default]
 default_tools_approval_mode = "writes"
 approvals_reviewer = "user"

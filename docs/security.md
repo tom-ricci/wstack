@@ -107,7 +107,8 @@ the port, with the header `x-wstack-admin`.)
   classifier, or Codex's auto-review of anything leaving its sandbox: the network, and writes
   outside the agent's home, `/shared` and `/tmp`), and asks the admins what it can't decide.
   `ask` asks the admins before every action. Whatever the mode, a ChatGPT app's tool that writes
-  asks the admins first. A reviewer is a model and can be talked round, so `auto` narrows what an
+  asks the admins first, unless the values name that tool (`codex.allowedAppTools`, empty unless
+  you fill it in). Whether a tool writes is what its app says of it. A reviewer is a model and can be talked round, so `auto` narrows what an
   agent does unasked; it doesn't replace the pod as the boundary.
 - **Trying again never approves anything.** A flagged step goes back to the agent up to
   `permissionRetries` times before an admin is asked, and each new version is checked like any
