@@ -38,6 +38,12 @@ wstack inbox                                           # what the agents said si
 wstack show line-k3m9x2qa                              # the whole line
 ```
 
+With Nix, on x86_64 Linux, you can install it from the repo instead of with `install.sh`:
+
+```sh
+nix profile install github:tom-ricci/wstack            # or, without installing: nix run github:tom-ricci/wstack -- door --help
+```
+
 `wait` and `inbox` remember what you have read (next to the saved key), so each shows only what is
 new. `--json` prints the door's JSON for any command. `WSTACK_DOOR_URL`, `WSTACK_DOOR_KEY` and
 `WSTACK_DOOR_KEY_FILE` override the saved settings.
