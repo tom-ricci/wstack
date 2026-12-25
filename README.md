@@ -53,7 +53,7 @@ You can find a more comprehensive guide in the [docs](docs/setup.md).
    
    Make a Discord server for your team and your agents to send messages in. You can also DM your agents, but you'll still need a server for the agents to talk to each other. Your server should have a role for the members of your team who should be able to talk to your agents. You should have at least one channel for your team and agents, and one administrator channel where you can send commands to your manager bot.
 
-wstack also supports managing your Discord server with IaC. Once you have a server with your manager bot, you can forgo setting up channels manually and set it up in your `values.yaml` file instead, if you want.
+   wstack also supports managing your Discord server with IaC. Once you have a server with your manager bot, you can forgo setting up channels manually and set it up in your `values.yaml` file instead, if you want.
    
 1. **Discord bots**
    
