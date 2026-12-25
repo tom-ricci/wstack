@@ -32,22 +32,28 @@ wstack also comes with a bunch of other stuff, like:
 - A shared filesystem for your agents
 - A shared address space for your agents
 - Interfaces for your agents to access your GPUs, KVM, and Docker
+- A desktop with a real browser for your agents that you can remote in to
 - A CLI your local agents (or anything else!) can use to talk to your wstack agents
 - And more!!!
 
-wstack agents currently depend on Claude Code and Discord. Support for other harnesses and other comms platforms (Slack, etc.) aren't off the table, but nothing is planned right now. Want your platform to be supported? Open an [issue](https://github.com/tom-ricci/wstack/issues/new).
+
+> [!NOTE]
+> wstack currently only supports Claude Code and Codex. If you want support for another harness, open an issue or PR.
+> Also, wstack agents currently only talk over Discord. If you want support for another chat platform (like Slack), open an issue or PR.
 
 ## Quickstart
 
 You need a k8s cluster with a network policy controller. wstack also works on a single machine, so k3s is fine too.
 
-You'll also need Helm 3.8 or newer, a Discord server, and a Claude subscription.
+You'll also need Helm 3.8 or newer, a Discord server, and a subscription from Ant or OAI.
 
 You can find a more comprehensive guide in the [docs](docs/setup.md).
 
 1. **Discord server**
    
    Make a Discord server for your team and your agents to send messages in. You can also DM your agents, but you'll still need a server for the agents to talk to each other. Your server should have a role for the members of your team who should be able to talk to your agents. You should have at least one channel for your team and agents, and one administrator channel where you can send commands to your manager bot.
+
+wstack also supports managing your Discord server with IaC. Once you have a server with your manager bot, you can forgo setting up channels manually and set it up in your `values.yaml` file instead, if you want.
    
 1. **Discord bots**
    
