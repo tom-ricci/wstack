@@ -46,6 +46,14 @@ describe('scoring', () => {
     expect(score({ ...one, expect: { agent: ['Cleo', 'Ada'] }, must: undefined }, everyone).why).toEqual(['Ada and Cleo should reply, and Ada and Ben and Cleo did'])
   })
 
+  test('the last part belongs to one of the two agents asked', () => {
+    const part: LiveCase = { ...one, family: 'own-part', waitFor: undefined, onlyAfter: { at: 40, agent: 'Ben' }, expect: { agent: ['Ada', 'Ben'] } }
+    const both = [{ by: 'Ada', at: 5, text: '12' }, { by: 'Ben', at: 6, text: 'Lima' }]
+    expect(score(part, [...both, { by: 'Ben', at: 45, text: '42' }]).ok).toBe(true)
+    expect(score(part, [...both, { by: 'Ben', at: 45, text: '42' }, { by: 'Ada', at: 46, text: '42' }]).why).toEqual(['Ben alone should reply to the last part, and Ada and Ben did'])
+    expect(score({ ...part, must: undefined }, both).why).toEqual(['Ben alone should reply to the last part, and nobody did'])
+  })
+
   test('a reply to a thank-you is one too many', () => {
     const thanks: LiveCase = { ...one, family: 'thanks', waitFor: undefined, quietAfter: 30, expect: { agent: 'Ada' } }
     expect(score(thanks, [{ by: 'Ada', at: 5, text: '42' }]).ok).toBe(true)
