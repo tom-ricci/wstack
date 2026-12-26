@@ -79,5 +79,5 @@ export const notification = (id: string, repo: string, comment: string) => ({
 export const comment = (authorId: number, login: string, body: string) => ({
   __typename: "IssueComment", databaseId: 9, url: "https://github.com/owner/repo/issues/3#c", body,
   author: { __typename: "User", login, databaseId: authorId }, createdAt: "2026-12-06T12:00:00Z",
-  userContentEdits: { nodes: [] },
+  userContentEdits: { nodes: [] }, issue: { state: "OPEN" }, pullRequest: null,
 });

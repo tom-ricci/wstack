@@ -37,7 +37,7 @@ const fake: GitHubApi = {
   async graphql(query: string, vars: Record<string, string | number>) {
     if (query.includes("reviews(")) {
       expect(vars).toEqual({ owner: "o", name: "r", number: 5 });
-      return { repository: { pullRequest: { reviews: { nodes: reviews } } } };
+      return { repository: { pullRequest: { state: "OPEN", isDraft: true, reviews: { nodes: reviews } } } };
     }
     // The PR itself: written by the bot, not merged — the old path skips it as our own.
     return {
@@ -48,6 +48,8 @@ const fake: GitHubApi = {
         body: "PR body",
         author: { __typename: "Bot", login: "bot", databaseId: BOT },
         merged: false,
+        state: "OPEN",
+        isDraft: true,
         timelineItems: { nodes: [] },
         ...pr,
       },
@@ -129,6 +131,7 @@ describe("pollOnce: reviews on our own PR", () => {
     expect(p.action).toBe("review");
     expect(p.review_state).toBe("CHANGES_REQUESTED");
     expect(p.node_type).toBe("PullRequestReview");
+    expect(p.thread_state).toBe("draft");
     expect(p.author_is_owner).toBe(true);
     expect((e!.content as any).body).toContain("Rename this.");
     expect(calls).toContain("PATCH notifications/threads/t1");

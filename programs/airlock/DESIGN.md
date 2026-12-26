@@ -114,8 +114,15 @@ that platform acted (`programs.airlock.github.owners`, GitHub user ids) and ever
 trusted too; otherwise it is **quarantined**. Unknown platforms are never trusted. Adapters never
 pick a lane or set an envelope's status; they call `ingest`.
 
-Direct envelopes go to the agent at once, as a message written by code: who, where, the link,
-and the owner's own text quoted. Quarantined envelopes go to the intake.
+Direct envelopes go to the agent at once, as a short note written by code, one for each issue or
+PR: who did what, where, its state, why the account was notified, when, the title and the link. It
+holds no text from the thread: the agent reads that on GitHub, so it finds everything new, also
+when several comments came at once. The title may be someone else's, so it is one line with its
+formatting taken out, and the note and the agent's CLAUDE.md say that only the owner's own words
+are a request. What that leaves: the agent reads the thread as it is then, so someone who can edit
+the owner's comment (write access to the repository) could change it after airlock checked it.
+
+Quarantined envelopes go to the intake.
 
 ### 3. The intake (quarantined)
 
