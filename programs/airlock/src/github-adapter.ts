@@ -12,6 +12,9 @@ const ACTOR = "__typename login ... on User { databaseId } ... on Bot { database
 const AUTHOR = `author { ${ACTOR} }`;
 // userContentEdits lists every editor, not just the latest one.
 const EDIT = "createdAt lastEditedAt includesCreatedEdit editor { login } userContentEdits(first: 50) { nodes { editor { login ... on User { databaseId } } } }";
+// what became of the thread itself: open, draft, closed or merged
+const ISSUE_STATE = "issue { state }";
+const PR_STATE = "pullRequest { state isDraft }";
 const STATE_EVENT = (t: string) => `... on ${t} { createdAt actor { ${ACTOR} } }`;
 
 // One query covers every kind of node a notification can point at.
@@ -19,15 +22,15 @@ export const NODE_QUERY = `
 query($id: ID!) {
   node(id: $id) {
     __typename
-    ... on IssueComment { databaseId url body ${AUTHOR} ${EDIT} }
-    ... on PullRequestReviewComment { databaseId url body ${AUTHOR} ${EDIT} }
-    ... on PullRequestReview { databaseId url body ${AUTHOR} ${EDIT} }
+    ... on IssueComment { databaseId url body ${AUTHOR} ${EDIT} ${ISSUE_STATE} ${PR_STATE} }
+    ... on PullRequestReviewComment { databaseId url body ${AUTHOR} ${EDIT} ${PR_STATE} }
+    ... on PullRequestReview { databaseId url body ${AUTHOR} ${EDIT} ${PR_STATE} }
     ... on Issue {
-      number url body ${AUTHOR} ${EDIT}
+      state number url body ${AUTHOR} ${EDIT}
       timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes { __typename ${STATE_EVENT("ClosedEvent")} ${STATE_EVENT("ReopenedEvent")} } }
     }
     ... on PullRequest {
-      number url body ${AUTHOR} ${EDIT}
+      state isDraft number url body ${AUTHOR} ${EDIT}
       merged mergedAt mergedBy { ${ACTOR} }
       timelineItems(last: 1, itemTypes: [CLOSED_EVENT, REOPENED_EVENT]) { nodes { __typename ${STATE_EVENT("ClosedEvent")} ${STATE_EVENT("ReopenedEvent")} } }
     }
@@ -41,6 +44,7 @@ export const REVIEWS_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      state isDraft
       reviews(last: 20) {
         nodes {
           id databaseId url state body submittedAt ${AUTHOR} ${EDIT}
@@ -66,6 +70,8 @@ export interface GithubProvenance {
   action?: "comment" | "body" | "merged" | "closed" | "reopened" | "review";
   /** For a review: APPROVED, CHANGES_REQUESTED or COMMENTED. */
   review_state?: string;
+  /** The issue or PR as it stands: open, draft, closed or merged. */
+  thread_state?: string;
 
   reason: string;
   created_at: string | null;
@@ -127,6 +133,12 @@ export function renderReview(review: any): { body: string; editorIds: (number | 
   return { body: sections.join("\n\n"), editorIds, edited: editorIds.length > 0 || parts.some(isEdited) };
 }
 
+/** Open, draft, closed or merged, from an issue's or PR's own fields. */
+export function threadState(t: { state?: string; isDraft?: boolean } | null | undefined): string | undefined {
+  if (!t?.state) return undefined;
+  return t.state === "OPEN" && t.isDraft ? "draft" : t.state.toLowerCase();
+}
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
@@ -165,6 +177,7 @@ async function ingestReviews(store: Store, cfg: Config, gh: GitHubApi, n: any, r
       created_at: r.submittedAt,
       action: "review",
       review_state: r.state,
+      thread_state: threadState(data.repository.pullRequest),
     };
     const stored = ingest(store, cfg, {
       source: "gh",
@@ -249,6 +262,17 @@ export async function pollOnce(store: Store, cfg: Config, gh: GitHubApi, log = c
       await markRead(threadId); // our own activity
       continue;
     }
+    // Something else brought this thread back (a review, a push): its opening text was there, as it
+    // is now, when the thread was last read, so it isn't news. A few minutes' overlap, as for reviews.
+    // Not when the bot was assigned or asked for a review: that can come long after the text.
+    const asked = reason === "assign" || reason === "review_requested";
+    if (isThread && !change && !asked && n.last_read_at) {
+      const written = Date.parse(node.lastEditedAt ?? node.createdAt);
+      if (written < Date.parse(n.last_read_at) - 5 * MINUTE) {
+        await markRead(threadId);
+        continue;
+      }
+    }
     const editorIds: (number | null)[] = change
       ? []
       : (node.userContentEdits?.nodes ?? []).map((e: any) => e?.editor?.databaseId ?? null);
@@ -268,6 +292,7 @@ export async function pollOnce(store: Store, cfg: Config, gh: GitHubApi, log = c
       reason,
       created_at: change ? change.at : (node.createdAt ?? null),
       action: change ? change.action : isThread ? "body" : "comment",
+      thread_state: threadState(isThread ? node : (node.pullRequest ?? node.issue)),
     };
     const content: GithubContent = { thread_title: subject.title ?? "", body: change ? "" : (node.body ?? "") };
     // Each state change and each edit of a text gets its own envelope.

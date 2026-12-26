@@ -13,6 +13,8 @@ const PR_URL = "https://api.github.com/repos/o/r/pulls/5";
 
 let reviews: any[] = [];
 let lastReadAt: string | null = "2026-12-01T10:00:00Z";
+let pr: Record<string, unknown> = {};
+let reason = "author";
 const calls: string[] = [];
 
 const fake: GitHubApi = {
@@ -21,7 +23,7 @@ const fake: GitHubApi = {
     if (path === "notifications") {
       const n = {
         id: "t1",
-        reason: "author",
+        reason,
         last_read_at: lastReadAt,
         updated_at: "2026-12-01T11:00:00Z",
         repository: { full_name: "o/r" },
@@ -35,7 +37,7 @@ const fake: GitHubApi = {
   async graphql(query: string, vars: Record<string, string | number>) {
     if (query.includes("reviews(")) {
       expect(vars).toEqual({ owner: "o", name: "r", number: 5 });
-      return { repository: { pullRequest: { reviews: { nodes: reviews } } } };
+      return { repository: { pullRequest: { state: "OPEN", isDraft: true, reviews: { nodes: reviews } } } };
     }
     // The PR itself: written by the bot, not merged — the old path skips it as our own.
     return {
@@ -46,7 +48,10 @@ const fake: GitHubApi = {
         body: "PR body",
         author: { __typename: "Bot", login: "bot", databaseId: BOT },
         merged: false,
+        state: "OPEN",
+        isDraft: true,
         timelineItems: { nodes: [] },
+        ...pr,
       },
     };
   },
@@ -57,7 +62,7 @@ const cfg = parseConfig({
   dataDir: "/tmp/unused",
   intake: "http://intake.test:8767",
   admins: ["1"],
-  github: { login: "bot", owners: [42], repos: ["o/*"], reasons: ["author", "mention"] },
+  github: { login: "bot", owners: [42], repos: ["o/*"], reasons: ["author", "mention", "review_requested"] },
 });
 cfg.botUserId = BOT;
 
@@ -92,6 +97,8 @@ beforeEach(() => {
   reviews = [];
   lastReadAt = "2026-12-01T10:00:00Z";
   calls.length = 0;
+  pr = {};
+  reason = "author";
 });
 
 describe("renderReview", () => {
@@ -124,6 +131,7 @@ describe("pollOnce: reviews on our own PR", () => {
     expect(p.action).toBe("review");
     expect(p.review_state).toBe("CHANGES_REQUESTED");
     expect(p.node_type).toBe("PullRequestReview");
+    expect(p.thread_state).toBe("draft");
     expect(p.author_is_owner).toBe(true);
     expect((e!.content as any).body).toContain("Rename this.");
     expect(calls).toContain("PATCH notifications/threads/t1");
@@ -164,5 +172,37 @@ describe("pollOnce: reviews on our own PR", () => {
     reviews = [review({ author: STRANGER })];
     const s = new Store(":memory:");
     expect(await pollOnce(s, cfg, fake, silent)).toEqual({ created: 1, trusted: 0 });
+  });
+});
+
+describe("pollOnce: an owner's PR, with its own text", () => {
+  // read at 10:00, brought back at 11:00
+  const actions = async (over: Record<string, unknown>) => {
+    pr = { author: OWNER, createdAt: "2026-11-30T09:00:00Z", ...over };
+    const s = new Store(":memory:");
+    await pollOnce(s, cfg, fake, silent);
+    return s.inbox().map((e) => (e.provenance as any).action);
+  };
+
+  test("a review of an old PR brings the review, not the PR's old text", async () => {
+    reviews = [review()];
+    expect(await actions({})).toEqual(["review"]);
+    expect(calls).toContain("PATCH notifications/threads/t1");
+  });
+
+  test("a new PR, one edited since, and one never read bring their text", async () => {
+    expect(await actions({ createdAt: "2026-12-01T10:59:00Z" })).toEqual(["body"]);
+    expect(await actions({ lastEditedAt: "2026-12-01T10:59:00Z" })).toEqual(["body"]);
+    lastReadAt = null;
+    expect(await actions({})).toEqual(["body"]);
+  });
+
+  test("being asked for a review brings an old PR's text", async () => {
+    reason = "review_requested";
+    expect(await actions({})).toEqual(["body"]);
+  });
+
+  test("a merge of an old PR still comes through", async () => {
+    expect(await actions({ merged: true, mergedAt: "2026-12-01T10:59:00Z", mergedBy: OWNER })).toEqual(["merged"]);
   });
 });
