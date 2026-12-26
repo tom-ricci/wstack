@@ -249,6 +249,17 @@ export async function pollOnce(store: Store, cfg: Config, gh: GitHubApi, log = c
       await markRead(threadId); // our own activity
       continue;
     }
+    // Something else brought this thread back (a review, a push): its opening text was there, as it
+    // is now, when the thread was last read, so it isn't news. A few minutes' overlap, as for reviews.
+    // Not when the bot was assigned or asked for a review: that can come long after the text.
+    const asked = reason === "assign" || reason === "review_requested";
+    if (isThread && !change && !asked && n.last_read_at) {
+      const written = Date.parse(node.lastEditedAt ?? node.createdAt);
+      if (written < Date.parse(n.last_read_at) - 5 * MINUTE) {
+        await markRead(threadId);
+        continue;
+      }
+    }
     const editorIds: (number | null)[] = change
       ? []
       : (node.userContentEdits?.nodes ?? []).map((e: any) => e?.editor?.databaseId ?? null);
