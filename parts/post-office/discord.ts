@@ -5,7 +5,7 @@
 
 import {
   ActionRowBuilder, ActivityType, AttachmentBuilder, ButtonBuilder, ButtonStyle, ChannelType, Client, ContainerBuilder,
-  FileBuilder, GatewayIntentBits, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, MessageReferenceType, ModalBuilder, Partials, RadioGroupBuilder,
+  FileBuilder, GatewayIntentBits, GuildPremiumTier, LabelBuilder, MediaGalleryBuilder, MediaGalleryItemBuilder, MessageFlags, MessageReferenceType, ModalBuilder, Partials, RadioGroupBuilder,
   RadioGroupOptionBuilder, RESTJSONErrorCodes, Routes, TextDisplayBuilder, TextInputBuilder, TextInputStyle,
   type Attachment, type Channel, type Interaction, type Message, type PartialMessage,
 } from 'discord.js'
@@ -16,8 +16,24 @@ import type {
   ChannelInfo, Part, HistoryQuery, Msg, PermissionRequest, Presence, SendOptions, Transport, TransportHandlers,
 } from '@wstack/common/types.ts'
 
-/** What a bot may upload. Sending only: a download takes whatever Discord let the sender attach. */
-const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
+const MB = 1024 * 1024
+
+/**
+ * The largest file a bot may send: 20 MB, and more in a server boosted to level 2 or 3
+ * (https://docs.discord.com/developers/reference#uploading-files). A DM has no server. Sending
+ * only: a download takes whatever Discord let the sender attach.
+ */
+export function uploadLimit(server?: { premiumTier: number } | null): number {
+  if (server?.premiumTier === GuildPremiumTier.Tier3) return 100 * MB
+  if (server?.premiumTier === GuildPremiumTier.Tier2) return 50 * MB
+  return 20 * MB
+}
+
+/** Says which file is over the limit, by how much, and what the limit is there. */
+export function checkUpload(files: { name: string; size: number }[], limit: number): void {
+  const over = files.find(f => f.size > limit)
+  if (over) throw new Error(`file too large: ${over.name} is ${Math.ceil((over.size / MB) * 10) / 10} MB, and Discord takes at most ${limit / MB} MB (${limit} bytes) a file here`)
+}
 
 export type DiscordOptions = {
   token: string
@@ -429,9 +445,7 @@ export class DiscordTransport implements Transport {
     const channel = await this.textChannel(channelId)
     const files = options.files ?? []
     if (files.length > 10) throw new Error('Discord allows at most 10 attachments per message')
-    for (const file of files) {
-      if (statSync(file).size > MAX_ATTACHMENT_BYTES) throw new Error(`file too large: ${file} (max 25MB)`)
-    }
+    checkUpload(files.map(f => ({ name: basename(f), size: statSync(f).size })), uploadLimit('guild' in channel ? channel.guild : null))
     const reply = options.replyTo ? { reply: { messageReference: options.replyTo, failIfNotExists: false } } : {}
     if (options.parts?.some(p => 'image' in p)) {
       const sent = await channel.send({ ...laidOut(options.parts, files), ...reply })
