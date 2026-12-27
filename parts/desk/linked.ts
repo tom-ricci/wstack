@@ -69,7 +69,7 @@ export type Callbacks = {
 
 type Hello = { agent: string; bot: { id: string; name: string }; tools: ToolDef[]; instructions: string }
 
-/** Files bigger than this together are refused here rather than sent over the link (Discord takes 25 MB a file anyway). */
+/** Files bigger than this together are refused here rather than sent over the link (Discord's own limit is checked where it is sent, discord.ts). */
 const MAX_UPLOAD = 100 * 1024 * 1024
 
 export function linkedSide(config: Config, store: Store, log: (line: string) => void, cb: Callbacks): Side {
