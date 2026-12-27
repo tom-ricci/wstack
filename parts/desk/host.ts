@@ -28,6 +28,7 @@ import { configProblems, loadConfig } from '@wstack/common/config.ts'
 import { BLIND_TOOL_DEFS, BLIND_TOOLS, BlindDesk } from './blind.ts'
 import { claude } from './claude.ts'
 import { codex } from './codex/codex.ts'
+import { diskReader } from './disk.ts'
 import { loadExtras, withSecrets } from './extras.ts'
 import { type Harness, type HarnessSession, permissionsOf } from './harness.ts'
 import { Handoff } from './handoff.ts'
@@ -318,6 +319,9 @@ session = harness.start({
   onCompacted: () => handoff?.onCompacted(),
   log,
 })
+
+// how full the disk under the home is, on every message (disk.ts)
+host.disk = diskReader(process.env.HOME ?? '/home/claude', log)
 
 // how much of the plan is used, on every message (usage.ts): asked of the session every few minutes
 const askUsage = session.usage

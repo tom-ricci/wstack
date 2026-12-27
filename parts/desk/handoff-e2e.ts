@@ -152,6 +152,10 @@ try {
   server.post('admin1', 'general1', '<@botA> hello')
   await until('the first session started its jobs', () => before !== undefined)
   same('running before the handoff', before!, [...(kind === 'claude' ? ['background'] : []), ...DETACHED])
+  const hello = model.requests.flatMap(textsOf).find(t => t.includes('hello') && t.includes('<channel source="discord"'))
+  const disk = /^<channel [^>]* disk="(\d+% used, [^"]+)"/m.exec(hello ?? '')?.[1]
+  if (!disk) throw new Error(`the message did not say how full the disk is: ${hello}`)
+  console.log(`ok: the message said how full the disk is (${disk})`)
   await until('the desk restarted for the handoff', () => log().includes('restarting: handoff'))
   const fresh = () => model.requests.map(r => textsOf(r).join('\n')).find(t => t.includes('fresh session'))
   await until('the next session asked the model', () => fresh() !== undefined)
