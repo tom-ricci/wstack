@@ -58,6 +58,8 @@ describe('the collector, with a store that only remembers', () => {
   test('remembers which rows it has made', async () => {
     await collector.rebuild()
     expect(kept.at(-1)).toEqual({ table: 'wstack.meta', rows: [{ key: 'derived', value: String(DERIVED) }] as never })
+    await collector.scrub()
+    expect(kept.at(-1)).toEqual({ table: 'wstack.meta', rows: [{ key: 'cleaned', value: '1' }] as never })
   })
 })
 
@@ -145,6 +147,25 @@ describe.skipIf(!url)('the store', () => {
     expect(week.why!.find(w => w.name === 'A program was missing')!.agents).toContain(agent)
     expect(week.waits!.find(w => w.agent === agent)).toMatchObject({ messages: 1, waited: 1500, answered: 9000 })
     expect(Object.keys(week)).toEqual(Object.keys(QUESTIONS))
+  }, 60_000)
+
+  test('files kept in lines from before they were left out are taken out, once', async () => {
+    const file = "p/it's old.jsonl"
+    const old = (offset: number, line: string) => ({ agent, harness: 'codex', file, offset, ts: time(offset % 1e9), type: 'response_item', session: 's2', line })
+    const url = `data:image/png;base64,${'QUJD'.repeat(500)}==`
+    await store.insert('wstack.raw', [old(0, JSON.stringify({ image_url: url })), old(1, JSON.stringify({ text: 'x '.repeat(2000) })), old(2e9, JSON.stringify({ a: url, b: url }))])
+    await store.run(`ALTER TABLE wstack.meta DELETE WHERE key = 'cleaned' SETTINGS mutations_sync = 1`)
+    await collector.scrub()
+    const lines = () => ask<{ offset: number; type: string; line: string }>(`SELECT offset, type, line FROM wstack.raw FINAL WHERE agent = $agent AND file = 'p/it\\'s old.jsonl' ORDER BY offset`)
+    // the store deletes the old ones in the background
+    for (let i = 0; i < 100 && (await lines()).length > 3; i++) await Bun.sleep(100)
+    const none = 'data:image/png;base64,[bytes left out]'
+    expect((await lines()).map(l => JSON.parse(l.line))).toEqual([{ image_url: none }, { text: 'x '.repeat(2000) }, { a: none, b: none }])
+    expect(await ask(`SELECT DISTINCT ts, session, type FROM wstack.raw WHERE agent = $agent AND file LIKE '%old.jsonl' AND offset = 2000000000`)).toEqual([{ ts: '2026-12-22 03:00:00.000', session: 's2', type: 'response_item' }])
+    // done: it doesn't look again
+    await store.insert('wstack.raw', [old(3e9, JSON.stringify({ image_url: url }))])
+    await collector.scrub()
+    expect((await lines()).at(-1)!.line).toContain('QUJD')
   }, 60_000)
 
   test('the rows can be made again from the raw lines', async () => {

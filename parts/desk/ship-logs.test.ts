@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { claudeTelemetryEnv, LogShipper, logsConfig, type ShipperOptions } from './ship-logs.ts'
@@ -16,10 +16,11 @@ function office(options: Partial<ShipperOptions> = {}) {
   const dir = join(home, 'projects')
   mkdirSync(join(dir, 'desk'), { recursive: true })
   const got: Piece[] = []
-  const state = { status: 200 }
+  const state = { status: 200, wait: 0 }
   const server = Bun.serve({
     port: 0,
     fetch: async r => {
+      await Bun.sleep(state.wait)
       if (r.headers.get('authorization') !== 'Bearer tok') return new Response('', { status: 401 })
       if (state.status === 200) got.push((await r.json()) as Piece)
       return new Response('{}', { status: state.status })
@@ -27,7 +28,7 @@ function office(options: Partial<ShipperOptions> = {}) {
   })
   servers.push(server)
   const said: string[] = []
-  const shipper = () => new LogShipper({ url: `http://localhost:${server.port}`, token: 'tok', folders: [{ harness: 'claude', dir }, { harness: 'codex', dir: join(home, 'nothing-here') }], stateFile: join(home, 'sent.json'), log: l => said.push(l), ...options })
+  const shipper = (more: Partial<ShipperOptions> = {}) => new LogShipper({ url: `http://localhost:${server.port}`, token: 'tok', folders: [{ harness: 'claude', dir }, { harness: 'codex', dir: join(home, 'nothing-here') }], stateFile: join(home, 'sent.json'), log: l => said.push(l), ...options, ...more })
   return { dir, got, state, said, shipper, file: join(dir, 'desk', 'a.jsonl'), stateFile: join(home, 'sent.json') }
 }
 
@@ -100,6 +101,62 @@ describe('the transcripts, sent to the collector', () => {
     writeFileSync(o.file, '{"n":1}\n')
     await s.stop()
     expect(o.got).toHaveLength(1)
+  })
+})
+
+describe('old transcripts, once a handoff made them so', () => {
+  test('what the collector has is deleted, after sending what is new; nothing else is', async () => {
+    const o = office()
+    const memory = join(o.dir, 'desk', 'memory')
+    mkdirSync(memory)
+    writeFileSync(join(memory, 'MEMORY.md'), 'keep me')
+    writeFileSync(o.file, '{"n":1}\n')
+    const s = o.shipper()
+    await s.once()
+    // since the last look, and a line it was killed in
+    appendFileSync(o.file, '{"n":2}\n{"ha')
+    await s.clear()
+    expect(o.got.map(p => p.text)).toEqual(['{"n":1}', '{"n":2}', '{"ha'])
+    expect(existsSync(o.file)).toBe(false)
+    expect(readFileSync(join(memory, 'MEMORY.md'), 'utf8')).toBe('keep me')
+    expect(JSON.parse(readFileSync(o.stateFile, 'utf8'))).toEqual({})
+    expect(o.said).toEqual(['logs: deleted 1 old transcripts (0 MB)'])
+    // the next session's file is a new one
+    writeFileSync(o.file, '{"n":3}\n')
+    await s.once()
+    expect(o.got.at(-1)).toMatchObject({ offset: 0, text: '{"n":3}' })
+  })
+
+  test('what it doesn’t have stays, while it is down or slow', async () => {
+    const o = office()
+    const sent = join(o.dir, 'desk', 'sent.jsonl')
+    writeFileSync(sent, '{"n":1}\n')
+    const s = o.shipper()
+    await s.once()
+    writeFileSync(o.file, '{"n":2}\n')
+    o.state.status = 503
+    await s.clear()
+    expect([existsSync(sent), existsSync(o.file)]).toEqual([false, true])
+    expect(o.said.at(-1)).toContain('1 stay')
+    o.state.status = 200
+    o.state.wait = 400
+    const start = Date.now()
+    await s.clear(50)
+    expect(Date.now() - start).toBeLessThan(300)
+    expect(existsSync(o.file)).toBe(true)
+    await s.once()
+    await s.clear()
+    expect(existsSync(o.file)).toBe(false)
+  })
+
+  test('a folder to keep is only read', async () => {
+    const o = office()
+    // a blind run may still be writing it
+    writeFileSync(o.file, '{"n":1}\n{"ha')
+    const s = o.shipper({ folders: [{ harness: 'claude', dir: o.dir, keep: true }] })
+    await s.clear()
+    expect(o.got.map(p => p.text)).toEqual(['{"n":1}'])
+    expect(existsSync(o.file)).toBe(true)
   })
 })
 

@@ -6,6 +6,8 @@
  */
 
 import { readdirSync, readFileSync } from 'fs'
+import { homedir } from 'os'
+import { basename } from 'path'
 
 /** The exit code that asks for a fresh session: a handoff was written. agent-entrypoint.sh knows it too. */
 export const RESTART = 75
@@ -27,6 +29,25 @@ export function childrenOf(pid: number): number[] {
     } catch {} // gone meanwhile
   }
   return children
+}
+
+/**
+ * Whether a Claude Code or Codex runs in this home, whoever started it (an agent can, detached). One
+ * with another home writes its transcripts there.
+ */
+export function harnessRuns(home = homedir()): boolean {
+  return readdirSync('/proc').some(name => {
+    if (!/^\d+$/.test(name)) return false
+    try {
+      // itself, or a script its interpreter runs
+      return (
+        readFileSync(`/proc/${name}/cmdline`, 'utf8').split('\0').slice(0, 2).some(arg => /^\.?(claude|codex)(-wrapped)?$/.test(basename(arg))) &&
+        readFileSync(`/proc/${name}/environ`, 'utf8').split('\0').includes(`HOME=${home}`)
+      )
+    } catch {
+      return false // gone meanwhile
+    }
+  })
 }
 
 /**
