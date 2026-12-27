@@ -21,10 +21,19 @@
 import { timingSafeEqual } from 'crypto'
 import { readdirSync, readFileSync } from 'fs'
 import { join } from 'path'
+import { STORED_BASE64 } from './clean.ts'
 import { Clickhouse } from './clickhouse.ts'
 import { addLine, DERIVED, emptyRows, type Rows, telemetryRows } from './rows.ts'
 import { officeRows } from './office-rows.ts'
 import { SCHEMA } from './schema.ts'
+
+/** Raise it when clean.ts takes out more: the collector then takes it out of the lines already kept (scrub). */
+const CLEANED = 1
+
+/** How much of a transcript scrub goes through in one statement. */
+const SCRUB_BYTES = 1_000_000_000
+
+const quote = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
 
 /** A piece of a transcript: whole lines, from `offset` bytes into the file. */
 export type Piece = { harness: string; file: string; offset: number; at: number; text: string }
@@ -110,6 +119,36 @@ export class Collector {
     }
   }
 
+  /**
+   * Takes files as base64 out of the lines kept before clean.ts knew them (Codex's data: URLs, most
+   * of what it wrote). A line's hash is in its key, so it can't be changed in place: each file's
+   * lines go in again without them, and the old ones are deleted at the end. Stopped halfway, it
+   * starts over, and the same lines twice are there once.
+   */
+  async scrub(): Promise<void> {
+    const [had] = await this.store.rows<{ value: string }>(`SELECT value FROM wstack.meta FINAL WHERE key = 'cleaned'`)
+    if (Number(had?.value ?? 0) >= CLEANED) return
+    const has = `length(line) >= 1000 AND match(line, ${quote(STORED_BASE64)})`
+    const columns = 'agent, harness, file, offset, ts, type, session'
+    const files = await this.store.rows<{ agent: string; file: string; last: number }>('SELECT agent, file, max(offset) AS last FROM wstack.raw GROUP BY agent, file')
+    if (files.length) this.log(`taking files out of the lines of ${files.length} transcripts`)
+    for (const { agent, file, last } of files) {
+      // a piece of the file at a time, as a statement has two minutes (clickhouse.ts)
+      for (let from = 0; from <= last; from += SCRUB_BYTES) {
+        const piece = `agent = ${quote(agent)} AND file = ${quote(file)} AND offset >= ${from} AND offset < ${from + SCRUB_BYTES}`
+        await this.store.run(
+          `INSERT INTO wstack.raw (${columns}, line) SELECT ${columns}, replaceRegexpAll(line, ${quote(STORED_BASE64)}, '[bytes left out]') FROM wstack.raw WHERE ${piece} AND ${has}`,
+          // in small blocks: a line can be 64 MB
+          { max_threads: '1', max_block_size: '16', min_insert_block_size_rows: '1000', min_insert_block_size_bytes: '67108864' },
+        )
+      }
+    }
+    // the store does it in the background, and goes on with it after a restart
+    if (files.length) await this.store.run(`ALTER TABLE wstack.raw DELETE WHERE ${has}`)
+    await this.store.insert('wstack.meta', [{ key: 'cleaned', value: String(CLEANED) }])
+    this.log('no files are left in the lines')
+  }
+
   /** Makes the rows again from the raw lines, when what is made of them has changed since (rows.ts, DERIVED). */
   async rebuild(): Promise<void> {
     const [had] = await this.store.rows<{ value: string }>(`SELECT value FROM wstack.meta FINAL WHERE key = 'derived'`)
@@ -127,7 +166,6 @@ export class Collector {
 
   /** Makes one file's rows again from its raw lines. */
   async remake(agent: string, file: string): Promise<void> {
-    const quote = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`
     const page = 2000
     for (let from = 0; ; ) {
       const lines = await this.store.rows<{ harness: string; offset: number; at: number; line: string }>(
@@ -157,4 +195,5 @@ if (import.meta.main) {
   log(`listening on ${port} for ${tokens.size} agents`)
   await collector.start()
   await collector.rebuild().catch(e => log(`could not make the rows again: ${e}`))
+  await collector.scrub().catch(e => log(`could not take the files out of the lines: ${e}`))
 }

@@ -5,10 +5,15 @@
  * it keeps in the state folder. So nothing is lost while the collector is down or the agent
  * restarts, and the first run sends what the home already holds. It never touches the session: a
  * failure is a line in the log, and another try later.
+ *
+ * With handoffs, a session that starts from one has no use for the transcripts before it, and they
+ * grow without end (Codex keeps every image in them). So once the collector has them they are
+ * deleted (clear), before the new session starts. What the collector doesn't have yet stays until
+ * the next time.
  */
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { open, readdir, stat } from 'fs/promises'
+import { open, readdir, rm, stat } from 'fs/promises'
 import { join, relative } from 'path'
 
 export type LogsConfig = { url: string; token: string }
@@ -38,8 +43,8 @@ export function claudeTelemetryEnv(env: Record<string, string | undefined> = pro
 const NEWLINE = 10
 
 export type ShipperOptions = LogsConfig & {
-  /** The transcripts' folders, by the harness that writes them. */
-  folders: { harness: string; dir: string }[]
+  /** The transcripts' folders, by the harness that writes them; keep: clear() leaves them there. */
+  folders: { harness: string; dir: string; keep?: boolean }[]
   /** Where it keeps how far it got in each file. */
   stateFile: string
   log(line: string): void
@@ -50,6 +55,12 @@ export type ShipperOptions = LogsConfig & {
   maxLine?: number
 }
 
+/** The transcripts in a folder, however deep. */
+async function transcripts(dir: string): Promise<string[]> {
+  const names = await readdir(dir, { recursive: true }).catch(() => [] as string[])
+  return names.filter(n => n.endsWith('.jsonl')).map(n => join(dir, n))
+}
+
 export class LogShipper {
   private readonly reached: Record<string, number>
   private failing = false
@@ -57,6 +68,8 @@ export class LogShipper {
   private running: Promise<void> | null = null
   private timer: Timer | null = null
   private stopped = false
+  /** Nothing writes the transcripts now, so a line without an end is whole (clear). */
+  private still = false
 
   constructor(private readonly o: ShipperOptions) {
     let kept: Record<string, number> = {}
@@ -90,16 +103,48 @@ export class LogShipper {
     return this.running
   }
 
+  /**
+   * Deletes the transcripts the collector has all of, after sending what is new, for as long as it
+   * is given. Only when nothing writes them any more: a line without an end is then the last thing
+   * a session wrote before it was killed, and is sent as it is. Only the transcripts themselves go:
+   * what else is in their folders (Claude Code's memory, the outputs it saved) stays.
+   */
+  async clear(ms = 30_000): Promise<void> {
+    const sent = (async () => {
+      await this.running
+      this.still = true
+      await this.once()
+    })()
+    await Promise.race([sent, Bun.sleep(ms)])
+    // out of time: the rest is sent while the new session writes
+    this.still = false
+    let [files, bytes, left] = [0, 0, 0]
+    for (const { dir, keep } of this.o.folders) {
+      if (keep) continue
+      for (const path of await transcripts(dir)) {
+        const info = await stat(path).catch(() => null)
+        if (!info?.isFile()) continue
+        if ((this.reached[path] ?? 0) !== info.size) {
+          left++
+          continue
+        }
+        await rm(path, { force: true })
+        delete this.reached[path]
+        files++
+        bytes += info.size
+      }
+    }
+    this.save()
+    if (files || left) this.o.log(`logs: deleted ${files} old transcripts (${Math.round(bytes / 1e6)} MB)${left ? `; ${left} stay, which the collector doesn't have all of yet` : ''}`)
+  }
+
   private async pass(): Promise<void> {
     try {
       const there = new Set<string>()
-      for (const { harness, dir } of this.o.folders) {
-        const names = await readdir(dir, { recursive: true }).catch(() => [] as string[])
-        for (const name of names) {
-          if (!name.endsWith('.jsonl')) continue
-          const path = join(dir, name)
+      for (const { harness, dir, keep } of this.o.folders) {
+        for (const path of await transcripts(dir)) {
           there.add(path)
-          await this.file(harness, dir, path)
+          await this.file(harness, dir, path, keep)
         }
       }
       let gone = false
@@ -115,17 +160,19 @@ export class LogShipper {
     }
   }
 
-  private async file(harness: string, dir: string, path: string): Promise<void> {
+  private async file(harness: string, dir: string, path: string, keep = false): Promise<void> {
     const info = await stat(path).catch(() => null)
     if (!info?.isFile()) return
     let from = this.reached[path] ?? 0
     // shorter than where it got to: written over, so it is a new file
     if (info.size < from) from = 0
     if (info.size === from) return
-    const handle = await open(path, 'r')
+    const handle = await open(path, 'r').catch(() => null)
+    // deleted since
+    if (!handle) return
     try {
       while (from < info.size) {
-        const piece = await this.read(handle, from, info.size)
+        const piece = await this.read(handle, from, info.size, this.still && !keep)
         // the rest is a line still being written
         if (!piece) return
         await this.send({ harness, file: relative(dir, path), offset: from, at: Math.round(info.mtimeMs), text: piece.bytes.toString('utf8') })
@@ -138,8 +185,11 @@ export class LogShipper {
     }
   }
 
-  /** The whole lines from `from`, without the last newline, and where the next begin; null if there is none yet. */
-  private async read(handle: Awaited<ReturnType<typeof open>>, from: number, size: number): Promise<{ bytes: Buffer; next: number } | null> {
+  /**
+   * The whole lines from `from`, without the last newline, and where the next begin; null if there
+   * is none yet. whole: a line without an end counts as one.
+   */
+  private async read(handle: Awaited<ReturnType<typeof open>>, from: number, size: number, whole: boolean): Promise<{ bytes: Buffer; next: number } | null> {
     const max = this.o.maxLine ?? 64 * 1024 * 1024
     for (let want = this.o.pieceBytes ?? 2 * 1024 * 1024; ; want *= 4) {
       const length = Math.min(want, max, size - from)
@@ -147,7 +197,7 @@ export class LogShipper {
       const read = buffer.subarray(0, bytesRead)
       const end = read.lastIndexOf(NEWLINE)
       if (end >= 0) return { bytes: read.subarray(0, end), next: from + end + 1 }
-      if (bytesRead < length || from + length >= size) return null
+      if (bytesRead < length || from + length >= size) return whole && bytesRead ? { bytes: read, next: from + bytesRead } : null
       if (length >= max) {
         // no transcript has lines this long; it goes in pieces rather than hold up the rest
         this.o.log(`logs: a line of more than ${max} bytes is sent in parts`)

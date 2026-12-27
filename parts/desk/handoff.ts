@@ -139,7 +139,7 @@ export class Handoff {
   }
 
   /** Whether the last session ended by writing the latest note. */
-  private planned(): boolean {
+  planned(): boolean {
     const file = this.latest()
     return file !== null && existsSync(this.plannedMarker) && readFileSync(this.plannedMarker, 'utf8').trim() === file
   }

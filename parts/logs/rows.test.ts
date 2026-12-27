@@ -77,6 +77,15 @@ describe('what is left out', () => {
     expect(JSON.parse(clean(line))).toEqual({ image: { type: 'base64', data: '[1500 bytes left out]' }, block: { signature: '' }, out: 'token [credential left out] and\n[credential left out]' })
   })
 
+  test('files however Codex has them: a data: URL, a tool’s output as text, the middle of a line too long to send whole', () => {
+    const file = 'QUJD'.repeat(500)
+    const line = JSON.stringify({ output: [{ type: 'input_image', image_url: `data:image/png;base64,${file}==` }, { type: 'input_text', text: `{"audio":{"data":"${file}"}} done.` }] })
+    expect(JSON.parse(clean(line))).toEqual({
+      output: [{ type: 'input_image', image_url: 'data:image/png;base64,[1501 bytes left out]' }, { type: 'input_text', text: '{"audio":{"data":"[1500 bytes left out]"}} done.' }],
+    })
+    expect(clean(`${file}"}]}`)).toBe('[1500 bytes left out]"}]}')
+  })
+
   test('ordinary text is left alone', () => {
     const line = JSON.stringify({ text: 'a disk-usage-report-of-a-very-long-name-that-goes-on-and-on, sha256:c52c6d004b4aa8e198b915b142604d6cd1f54a7507c8f506b8b22432b9c56507' })
     expect(clean(line)).toBe(line)

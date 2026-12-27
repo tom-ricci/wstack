@@ -119,7 +119,10 @@ Files are kept by name. DMs, and lines with agents outside the office, are kept 
 Codex's transcripts are kept whole in `raw`, and make no other rows yet. When what the rows are
 made of changes (`DERIVED` in [rows.ts](rows.ts)), the collector makes them again from `raw`.
 
-The store isn't in the office's backups; the transcripts it is made from are, with the homes.
+When an agent starts afresh from a handoff, its desk deletes the transcripts the store has all of
+(but not its blind runs'), so of older conversations the store has the only copy. It isn't in the
+office's backups: they have a transcript only as long as they keep a snapshot of the home from when
+it was there.
 
 ## Tests
 

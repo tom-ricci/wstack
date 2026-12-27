@@ -11,7 +11,8 @@
  * agent's container, in a home of its own. The first session starts jobs in several ways, and goes
  * on to a long command as its conversation gets too long. It has to be stopped and asked for its
  * handoff, and the next session has to start in the same container: what was started detached still
- * runs, and what belonged to the session has ended.
+ * runs, and what belonged to the session has ended. The office keeps logs here, so the first
+ * session's transcript has to be gone too, and with the log collector whole.
  */
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
@@ -58,6 +59,8 @@ await office.start()
 const JOBS = { background: 3001, detached: 3002, nohup: 3003, daemon: 3004, foreground: 3005 }
 /** What outlives the command that started it: Codex ends a command's whole process group with it. */
 const DETACHED = kind === 'claude' ? ['detached', 'nohup', 'daemon'] : ['daemon']
+/** What runs once the jobs are started. */
+const BEFORE = [...(kind === 'claude' ? ['background'] : []), ...DETACHED]
 const shell = (command: string, extra: object = {}): Step =>
   kind === 'claude' ? { tool: 'Bash', args: { command, ...extra } } : { tool: 'exec_command', args: { cmd: command } }
 const startJobs = [
@@ -76,7 +79,11 @@ const steps = [
   // the conversation is past the length at which the desk asks for a handoff; the desk may stop this
   // command before it has even started
   () => {
-    before = running()
+    // Codex ends what a command left in its process group a moment after the command
+    for (let i = 0; i < 40 && before?.join() !== BEFORE.join(); i++) {
+      if (i) Bun.sleepSync(50)
+      before = running()
+    }
     return { ...shell(`sleep ${JOBS.foreground}`), tokens: kind === 'claude' ? 365_000 : 236_000 }
   },
   (request: object) => shell(`echo ${NOTE} > '${/write your handoff \S+ to (\S+\.md)/.exec(textsOf(request).join('\n'))?.[1]}'`),
@@ -100,6 +107,23 @@ requires_openai_auth = false
 supports_websockets = false
 `)
 }
+/** The log collector: what it was sent of each transcript. */
+const logged = new Map<string, string>()
+const collector = Bun.serve({
+  port: 0,
+  hostname: '127.0.0.1',
+  fetch: async r => {
+    if (new URL(r.url).pathname === '/lines') {
+      const { file, text } = (await r.json()) as { file: string; text: string }
+      logged.set(file, `${logged.get(file) ?? ''}${text}\n`)
+    }
+    return Response.json({})
+  },
+})
+const transcripts = () => {
+  const folder = join(home, kind === 'claude' ? '.claude/projects' : '.codex/sessions')
+  return existsSync(folder) ? (readdirSync(folder, { recursive: true }) as string[]).filter(f => f.endsWith('.jsonl')).map(f => ({ file: f, text: readFileSync(join(folder, f), 'utf8') })) : []
+}
 const configFile = join(dir, 'agent.json')
 writeFileSync(configFile, JSON.stringify({ ...harness, stateDir: join(home, '.local/state/wstack'), postOffice: `ws://127.0.0.1:${http.port}/link` }))
 const logFile = join(dir, 'log')
@@ -111,6 +135,7 @@ Bun.spawn(['sh', join(import.meta.dir, 'agent-entrypoint.sh')], {
     PATH: `${bin}:${process.env.PATH}`, HOME: home, TMPDIR: dir, IS_SANDBOX: '1', DISABLE_AUTOUPDATER: '1',
     WSTACK_HARNESS: kind, WSTACK_AGENT_ID: 'ada', WSTACK_CONFIG: configFile, WSTACK_LINK_TOKEN: linkToken,
     WSTACK_INTRODUCTION: join(dir, 'none'), WSTACK_RUN_DIR: join(dir, 'none'), WSTACK_ETC_DIR: join(dir, 'none'),
+    WSTACK_LOGS_URL: `http://127.0.0.1:${collector.port}`, WSTACK_LOGS_TOKEN: 'tok',
     ...(kind === 'claude'
       ? { ANTHROPIC_BASE_URL: model.url, ANTHROPIC_API_KEY: 'sk-fake-000000000000000000000', ANTHROPIC_MODEL: 'claude-opus-5-6' }
       : { CODEX_BIN: real }),
@@ -151,11 +176,13 @@ try {
   await until('the agent signed in', () => office.mailboxes.get('ada')!.link.connected)
   server.post('admin1', 'general1', '<@botA> hello')
   await until('the first session started its jobs', () => before !== undefined)
-  same('running before the handoff', before!, [...(kind === 'claude' ? ['background'] : []), ...DETACHED])
+  same('running before the handoff', before!, BEFORE)
   const hello = model.requests.flatMap(textsOf).find(t => t.includes('hello') && t.includes('<channel source="discord"'))
   const disk = /^<channel [^>]* disk="(\d+% used, [^"]+)"/m.exec(hello ?? '')?.[1]
   if (!disk) throw new Error(`the message did not say how full the disk is: ${hello}`)
   console.log(`ok: the message said how full the disk is (${disk})`)
+  const first = transcripts().map(t => t.file)
+  if (!first.length) throw new Error('the first session has no transcript')
   await until('the desk restarted for the handoff', () => log().includes('restarting: handoff'))
   const fresh = () => model.requests.map(r => textsOf(r).join('\n')).find(t => t.includes('fresh session'))
   await until('the next session asked the model', () => fresh() !== undefined)
@@ -166,6 +193,10 @@ try {
   const notes = readdirSync(handoffs).filter(f => f.endsWith('.md'))
   if (!notes.some(f => readFileSync(join(handoffs, f), 'utf8').includes(NOTE) && fresh()!.includes(f))) throw new Error(`the next session was not pointed at the handoff (${notes.join(', ') || 'none written'})`)
   console.log('ok: it was pointed at the handoff')
+  same('left of the first session’s transcripts', transcripts().map(t => t.file).filter(f => first.includes(f)), [])
+  // Codex writes a command into its transcript as JSON inside a string
+  if (!first.some(f => logged.get(f)?.includes(NOTE))) throw new Error('the collector doesn’t have the first session to its end')
+  console.log('ok: the collector has the first session to its end')
 } catch (e) {
   failed = true
   console.error(String(e))
@@ -179,6 +210,7 @@ for (const { pid } of processes().sort((a, b) => a.pid - b.pid)) {
 }
 await office.stop()
 http.stop(true)
+collector.stop(true)
 model.stop()
 if (!failed) rmSync(dir, { recursive: true, force: true })
 process.exit(failed ? 1 : 0)

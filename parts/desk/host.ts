@@ -36,7 +36,7 @@ import { linkedSide, type Side } from './linked.ts'
 import { markPlannedExit, startNotices } from './notices.ts'
 import { PermissionTries, retriesOf } from './permission-tries.ts'
 import { enableRemoteControl } from './remote-control.ts'
-import { childrenOf, ended, KEPT_RUNNING, RESTART } from './restart.ts'
+import { childrenOf, ended, harnessRuns, KEPT_RUNNING, RESTART } from './restart.ts'
 import { channelTag, SessionHost } from './session-host.ts'
 import { LogShipper, logsConfig } from './ship-logs.ts'
 import { storedUsage, UsageWatch } from './usage.ts'
@@ -156,8 +156,9 @@ const shipper = logsTo
       folders: [
         { harness: 'claude', dir: join(home, '.claude', 'projects') },
         { harness: 'codex', dir: join(process.env.CODEX_HOME ?? join(home, '.codex'), 'sessions') },
-        // its blind runs' (blind.ts), which are agents of its own kind
-        { harness: process.env.WSTACK_HARNESS === 'codex' ? 'codex' : 'claude', dir: join(home, 'blind') },
+        // its blind runs' (blind.ts), which are agents of its own kind. The agent is told where they
+        // are, beside their reports, so they stay
+        { harness: process.env.WSTACK_HARNESS === 'codex' ? 'codex' : 'claude', dir: join(home, 'blind'), keep: true },
       ],
       stateFile: join(config.stateDir, 'logs-sent.json'),
       log,
@@ -251,6 +252,14 @@ if (fresh !== null) rmSync(freshMarker, { force: true })
 // with handoffs, a restart that did not come from one resumes the conversation once, to have its
 // handoff written before anything is lost (see handoff.ts)
 const resume = handoff?.shouldResume(hasConversation(process.cwd()), fresh !== null) ?? false
+
+// the last session ended by writing its handoff, so nothing goes back to its conversation: the old
+// transcripts go, once the office's logs have them (ship-logs.ts). A session the agent started
+// itself and left running may still be writing one; they then wait for the next handoff
+if (shipper && handoff?.planned()) {
+  if (harnessRuns()) log('logs: a session the agent started still runs, so the old transcripts stay for now')
+  else await shipper.clear().catch(e => log(`logs: could not delete the old transcripts (${e})`))
+}
 
 // not connected within two minutes (the post office not up, or DNS down at start, found when the
 // cluster's DNS was restarting): exit, so the container starts again, rather than
