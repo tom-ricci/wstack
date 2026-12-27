@@ -111,7 +111,8 @@ programs:
   airlock:
     enabled: false
     # the id of a Discord channel the agents hear, for airlock alone (not the ops channel): the
-    # office bot posts the work there, and the router picks the agent
+    # office bot posts the work there, and the router picks the agent. Agents can't post there:
+    # they answer on GitHub, and mark the message or pass it on
     channel: ""
     # or an agent's id: everything goes to it, as a message through the post office
     agent: ""
@@ -134,7 +135,7 @@ programs:
 # scope. /wstack is registered in servers and in the servers of opsChannel and announcements.
 # opsChannel: where notices, what admins did, and programs' cards that name no one go.
 # announcements: where patch notes for people go, once each: the changelog of each version the
-# office moves to, and the office's own patchNotes (below)
+# office moves to, and the office's own patchNotes (below). Agents can't post there
 bot:
   enabled: false
   opsChannel: ""

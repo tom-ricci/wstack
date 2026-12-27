@@ -104,6 +104,11 @@ export type Config = {
   servers: string[]
   /** Channel ids listened in, with their threads and forum posts. */
   channels: string[]
+  /**
+   * Channel ids agents can't post in, nor in their threads: they read what is there, react, and
+   * mark or pass a message on. For channels that are a program's or the office's own.
+   */
+  readOnly: string[]
   timing: Timing
   features: Features
   reactions: Reactions
@@ -203,6 +208,7 @@ export function fromFile(path: string, env: NodeJS.ProcessEnv): Config {
     agents: strings(raw.agents),
     servers: strings(raw.servers),
     channels: strings(raw.channels),
+    readOnly: strings(raw.readOnly),
     timing: { ...DEFAULT_TIMING, ...((raw.timing as Partial<Timing> | undefined) ?? {}) },
     features: { ...DEFAULT_FEATURES, ...((raw.features as Partial<Features> | undefined) ?? {}) },
     reactions: { ...DEFAULT_REACTIONS, ...((raw.reactions as Partial<Reactions> | undefined) ?? {}) },

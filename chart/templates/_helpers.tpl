@@ -29,6 +29,11 @@ post office, and the agent's own config adds where the post office is.
   "router" (printf "http://manager.%s.svc:8765" .root.Release.Namespace)
 -}}
 {{- with $values.paperCuts }}{{ $_ := set $config "paperCuts" . }}{{ end -}}
+{{- /* the channels that are the office bot's alone: agents read them, and mark or pass on what is there */ -}}
+{{- $readOnly := list -}}
+{{- with ($values.bot | default dict).announcements }}{{ $readOnly = append $readOnly . }}{{ end -}}
+{{- with (($values.programs | default dict).airlock | default dict) }}{{ if and .enabled .channel }}{{ $readOnly = append $readOnly .channel }}{{ end }}{{ end -}}
+{{- with $readOnly }}{{ $_ := set $config "readOnly" . }}{{ end -}}
 {{- range $key := list "timing" "features" "reactions" "intents" }}{{ with index $values $key }}{{ $_ := set $config $key . }}{{ end }}{{ end -}}
 {{- toJson $config -}}
 {{- end }}

@@ -284,7 +284,7 @@ export class Store {
     return this.db
       .query(
         `SELECT ${COLUMNS} FROM messages WHERE deleted = 0 AND (outcome IS NULL OR outcome != 'failed')
-           AND ((addressed = 'you' AND kind IN ('admin', 'member')) OR kind = 'self')
+           AND ((kind IN ('admin', 'member') AND (addressed = 'you' OR state = 'delivered' OR outcome IN ('replied', 'done'))) OR kind = 'self')
          ORDER BY created_at DESC, id DESC LIMIT ?`,
       )
       .all(limit) as Row[]

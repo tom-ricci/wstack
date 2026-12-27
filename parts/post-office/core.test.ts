@@ -1549,12 +1549,50 @@ describe('plain history', () => {
   })
 })
 
+describe('a channel agents can\'t post in', () => {
+  const readOnly = { config: { readOnly: [GENERAL] } }
+
+  test('refuses a reply, an edit and a thread, there and in its threads; reading, reacting and marking work', async () => {
+    const w = world(['agentA'], undefined, readOnly)
+    w.server.addChannel({ id: 'thread1', kind: 'thread', name: 'more', parentId: GENERAL, serverId: 's1', serverName: 'Workshop' })
+    await w.start()
+    const asked = w.server.post(ADMIN, GENERAL, '<@agentA> please check the build')
+    await w.settle()
+    const { core, store } = w.agents.agentA!
+    const before = w.server.messages.length
+    await expect(core.reply(GENERAL, 'done', asked.id)).rejects.toThrow("agents can't post in #general, so nothing was sent")
+    await expect(core.reply('thread1', 'done')).rejects.toThrow("can't post")
+    await expect(core.editMessage(GENERAL, asked.id, 'x')).rejects.toThrow("can't post")
+    await expect(core.createThread(GENERAL, 'x')).rejects.toThrow("can't post")
+    expect(w.server.messages).toHaveLength(before)
+    expect(store.open()).toHaveLength(1)
+    expect(await core.fetchMessages(GENERAL, {})).toContain('please check the build')
+    expect(await core.react(GENERAL, asked.id, '👀')).toBe('reacted')
+    expect(await core.mark(GENERAL, 'done')).toBe('marked 1 message done')
+    // a DM is still open to it
+    const dm = (await core.openDm(ADMIN)).match(/chat: ([^)]+)/)![1]!
+    expect(await core.reply(dm, 'the build is fine')).toStartWith('sent')
+  })
+
+  test('the router hears what an agent took on there, which the channel no longer shows', async () => {
+    const asked: string[][] = []
+    const w = world(['agentA'], async r => (asked.push(r.agent.work ?? []), { wake: ['agentA'] }), readOnly)
+    await w.start()
+    w.server.post(MEMBER, GENERAL, 'the owner commented on pull 12')
+    await w.settle()
+    await w.agents.agentA!.core.mark(GENERAL, 'done')
+    w.server.post(MEMBER, GENERAL, 'the owner commented on pull 12 again')
+    await w.settle()
+    expect(asked.at(-1)!.join()).toContain('was asked by Robin in #general: the owner commented on pull 12')
+  })
+})
+
 describe('passing a message on', () => {
   const config: RouterConfig = {
     port: 0, model: 'test',
     agents: [{ id: 'agentA', name: 'Ada' }, { id: 'agentB', name: 'Bo' }, { id: 'agentC', name: 'Cy' }],
   }
-  function setup(answer = '{"wake": ["agentA"]}', timing: Partial<Timing> = {}) {
+  function setup(answer = '{"wake": ["agentA"]}', timing: Partial<Timing> = {}, extra: Extra = {}) {
     const router = createRouter(config, async () => answer, 0)
     let w: ReturnType<typeof world>
     const passer = (_id: string): Passer => async request => {
@@ -1563,7 +1601,7 @@ describe('passing a message on', () => {
       for (const id of Object.keys(w.agents)) for (const h of router.handovers(id)) await w.agents[id]!.core.onHandover(h.message, h.from, h.reason)
       return result
     }
-    w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { features: {}, timing, passer })
+    w = world(undefined, async r => ({ wake: (await router.select(r)).wake }), { features: {}, timing, passer, ...extra })
     return { w, router }
   }
 
@@ -1633,6 +1671,25 @@ describe('passing a message on', () => {
     expect(told).toHaveLength(1)
     expect(told[0]!.content).toContain('Ada: not me')
     expect(told[0]!.content).toContain('nor me')
+  })
+
+  test('where agents can\'t post, the admins hear in a DM that nobody took it, with a link', async () => {
+    const { w } = setup('{"wake": ["agentA"]}', {}, { config: { readOnly: [GENERAL] } })
+    await w.start()
+    w.server.post(ADMIN, GENERAL, 'who has the key?')
+    await w.settle()
+    const id = w.agents.agentA!.got[0]!.meta.message_id!
+    for (let left = Object.values(w.agents); left.length > 0; ) {
+      const holder = left.find(a => a.store.open().length === 1)!
+      await holder.core.pass(GENERAL, id, 'not me')
+      await w.settle()
+      left = left.filter(a => a !== holder)
+    }
+    const told = w.server.messages.filter(m => m.content.startsWith('(automatic) None of us'))
+    expect(told).toHaveLength(1)
+    expect(w.server.channels.get(told[0]!.channelId)).toMatchObject({ kind: 'dm' })
+    expect(told[0]!.content).toContain(`https://discord.com/channels/s1/${GENERAL}/${id}`)
+    expect(w.server.messages.filter(m => m.channelId === GENERAL)).toHaveLength(1)
   })
 
   test('silence counts as passing, but not while the agent is working', async () => {

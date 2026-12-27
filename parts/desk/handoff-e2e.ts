@@ -40,7 +40,7 @@ server.addUser('admin1', 'Sam')
 server.addUser('botA', 'Ada', true)
 server.addChannel({ id: 'general1', kind: 'text', name: 'general', serverId: 's1', serverName: 'Workshop' })
 const harness: Omit<Config, 'stateDir' | 'token'> = {
-  admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general1'],
+  admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general1'], readOnly: [],
   timing: { ...DEFAULT_TIMING }, features: { handoff: true },
   reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
 }

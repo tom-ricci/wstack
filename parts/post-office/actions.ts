@@ -101,6 +101,15 @@ export class Actions {
     return channel
   }
 
+  /** allowed, for something that posts: not in a channel that is read-only for agents. */
+  private async writable(chatId: string): Promise<void> {
+    const channel = await this.allowed(chatId)
+    if (!this.outbox.readOnly(channel)) return
+    throw new Error(
+      `agents can't post in ${place(channel)}, so nothing was sent. Say it where the work is (GitHub work: on the issue or PR itself), or in a DM to the person who needs it. Then give the message here its outcome with mark${this.passer ? ', or pass it on' : ''}.`,
+    )
+  }
+
   /**
    * Turns "@Name" into a real mention for the people and agents this agent knows, so that
    * naming someone the way one would in writing actually reaches them.
@@ -150,7 +159,7 @@ export class Actions {
    * settles everything open in the chat, since the agent has now spoken there.
    */
   async reply(chatId: string, text: string, replyTo?: string, files: string[] = []): Promise<string> {
-    await this.allowed(chatId)
+    await this.writable(chatId)
     if (!text.trim() && files.length === 0) throw new Error('nothing to send')
     for (const file of files) this.sendable(file)
     // what a person sees before pressing send: anything said here since they last looked.
@@ -217,8 +226,8 @@ export class Actions {
     if (answer.stillHeld) return 'every agent has had it, and another agent still has it open, so it is left with them'
     // every agent has had it: the person who asked hears so, and why, instead of silence
     const lines = answer.reasons.map(r => `- ${r}`)
-    await this.outbox.send(row.channelId, {
-      text: `(automatic) None of us took this on. What each agent said:\n${lines.join('\n')}`.slice(0, 1900),
+    await this.outbox.notice(row.channelId, {
+      text: `(automatic) None of us took this on. What each agent said:\n${lines.join('\n')}`.slice(0, 1800),
       replyTo: row.id,
     })
     return 'every agent has passed it, so the sender has been told nobody took it, with the reasons'
@@ -252,7 +261,7 @@ export class Actions {
   }
 
   async editMessage(chatId: string, messageId: string, text: string): Promise<string> {
-    await this.allowed(chatId)
+    await this.writable(chatId)
     const laid = await compose(text, t => this.withMentions(t), { log: this.log })
     if (laid.length !== 1) throw new Error(`too long for one message (${text.length} characters, max ${MESSAGE_LIMIT}): shorten it, or send the rest as a reply`)
     try {
@@ -356,7 +365,7 @@ export class Actions {
   }
 
   async createThread(chatId: string, name: string, messageId?: string): Promise<string> {
-    await this.allowed(chatId)
+    await this.writable(chatId)
     const id = await this.transport.createThread(chatId, name, messageId)
     const info = await this.transport.channel(id)
     if (info) this.store.saveChannel(info)
@@ -364,7 +373,7 @@ export class Actions {
   }
 
   async createForumPost(chatId: string, title: string, text: string, tags: string[] = []): Promise<string> {
-    await this.allowed(chatId)
+    await this.writable(chatId)
     // a forum post opens with plain text, so its tables are code blocks however wide they are
     const parts = (await compose(text, t => this.withMentions(t), { images: false })).map(p => p.text)
     const id = await this.transport.createForumPost(chatId, title, parts[0] ?? '', tags)
