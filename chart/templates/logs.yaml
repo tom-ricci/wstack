@@ -5,10 +5,14 @@
 {{- $old := ($existing.data | default dict) -}}
 {{- $ids := list }}{{ range .Values.agents }}{{ $ids = append $ids .id }}{{ end -}}
 {{- range $logs.readers }}{{ if not (has . $ids) }}{{ fail (printf "logs.readers: there is no agent %s" .) }}{{ end }}{{ end -}}
+{{- /* what an agent may ask about itself: the tables, each filtered by its agent column, and the views made of them */ -}}
+{{- $own := list "raw" "blocks" "tool_calls" "tool_starts" "tool_results" "prompts" "events" "messages" -}}
+{{- $views := list "responses" "tools" "missing_programs" "nix_packages" "turns" "answers" }}
 # the office's logs (parts/logs): what every agent's session writes down, kept in ClickHouse. The
-# agents reach only the collector, each with a token of its own, and it alone writes to the store.
+# agents send to the collector, each with a token of its own, and it alone writes to the store.
 # The manager sends what the office itself does, with a token that only it has.
-# The agents in logs.readers may also ask the store, as a user that can only read.
+# Every agent may ask the store too, for its own rows alone, as a user of its own whose password is
+# that token. The agents in logs.readers read everyone's, as a user that can only read.
 # The tokens and the store's two passwords are made here, and kept across upgrades
 apiVersion: v1
 kind: Secret
@@ -51,8 +55,10 @@ data:
       <{{ . }} remove="1"/>
       {{- end }}
     </clickhouse>
-  # no default user: the collector, which owns the one database, and the readers, who only read it
-  # (nor can they reach files or the network from a query: that needs grants they don't have)
+  # no default user: the collector, which owns the one database, the readers, who only read it, and
+  # each agent, which only reads the rows that are its own (nor can they reach files or the network
+  # from a query: that needs grants they don't have). A view reads its tables as whoever asks, so the
+  # filters hold there too. A new table is out of an agent's reach until it is listed above
   users.xml: |
     <clickhouse>
       <profiles>
@@ -77,6 +83,24 @@ data:
           <quota>default</quota>
           <grants><query>GRANT SELECT ON wstack.*</query></grants>
         </reader>
+        {{- range $id := $ids }}
+        <agent-{{ $id }}>
+          <password from_env="AGENT_{{ $id }}"/>
+          <networks><ip>::/0</ip></networks>
+          <profile>reader</profile>
+          <quota>default</quota>
+          <grants>
+            {{- range concat $own $views }}
+            <query>GRANT SELECT ON wstack.{{ . }}</query>
+            {{- end }}
+          </grants>
+          <databases><wstack>
+            {{- range $own }}
+            <{{ . }}><filter>agent = '{{ $id }}'</filter></{{ . }}>
+            {{- end }}
+          </wstack></databases>
+        </agent-{{ $id }}>
+        {{- end }}
       </users>
     </clickhouse>
 ---
@@ -99,7 +123,7 @@ spec:
         {{- include "wstack.labels" (dict "role" "logs-store") | nindent 8 }}
       annotations:
         # raise it when the config above changes, to restart the store with it
-        wstack/config: "1"
+        wstack/config: "2"
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -122,6 +146,10 @@ spec:
               valueFrom: { secretKeyRef: { name: logs, key: store.collector } }
             - name: READER_PASSWORD
               valueFrom: { secretKeyRef: { name: logs, key: store.reader } }
+            {{- range $ids }}
+            - name: AGENT_{{ . }}
+              valueFrom: { secretKeyRef: { name: logs, key: {{ . }} } }
+            {{- end }}
           ports:
             - containerPort: 8123
           readinessProbe:
@@ -298,7 +326,7 @@ spec:
         - port: 53
           protocol: TCP
 ---
-# the store: the collector and the readers reach it, and it reaches nothing
+# the store: the collector and the agents reach it, and it reaches nothing
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -317,12 +345,11 @@ spec:
         - podSelector:
             matchLabels:
               wstack/role: agent
-              wstack/reads-logs: "true"
       ports:
         - port: 8123
   egress: []
 ---
-# every agent's way to the collector
+# every agent's way to the collector, and to the store (as itself, or as a reader)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -340,6 +367,12 @@ spec:
               wstack/role: logs
       ports:
         - port: 8770
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: logs-store
+      ports:
+        - port: 8123
 ---
 # the manager's
 apiVersion: networking.k8s.io/v1
@@ -359,24 +392,4 @@ spec:
               wstack/role: logs
       ports:
         - port: 8770
----
-# the readers' way to the store
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: agents-read-logs
-  namespace: {{ $ns }}
-spec:
-  podSelector:
-    matchLabels:
-      wstack/role: agent
-      wstack/reads-logs: "true"
-  policyTypes: [Egress]
-  egress:
-    - to:
-        - podSelector:
-            matchLabels:
-              wstack/role: logs-store
-      ports:
-        - port: 8123
 {{- end }}

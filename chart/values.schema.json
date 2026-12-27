@@ -379,7 +379,7 @@
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean", "description": "keep every agent's transcripts and telemetry in a store of the office's own" },
-        "readers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "ids of the agents that may read everyone's logs" },
+        "readers": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true, "description": "ids of the agents that may read everyone's logs, not only their own" },
         "storage": { "type": "string", "minLength": 1, "description": "the size of the store's volume (default 50Gi)" },
         "image": { "type": "string", "minLength": 1, "description": "the store's image (ClickHouse)" },
         "resources": { "type": "object", "description": "what the store may use (raw Kubernetes resources)" },

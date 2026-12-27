@@ -68,10 +68,11 @@ mode over the office's.
   value: http://logs.{{ .root.Release.Namespace }}.svc:8770
 - name: WSTACK_LOGS_TOKEN
   valueFrom: { secretKeyRef: { name: logs, key: {{ $agent.id }} } }
-{{- if has $agent.id ($logs.readers | default list) }}
-# and it may read everyone's (wstack-logs)
+# where it may read them again (wstack-logs): its own, with the same token
 - name: WSTACK_LOGS_STORE
   value: http://logs-store.{{ .root.Release.Namespace }}.svc:8123
+{{- if has $agent.id ($logs.readers | default list) }}
+# and it may read everyone's
 - name: WSTACK_LOGS_STORE_PASSWORD
   valueFrom: { secretKeyRef: { name: logs, key: store.reader } }
 {{- end }}

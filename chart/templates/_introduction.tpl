@@ -82,7 +82,8 @@ CLAUDE.md (/etc/claude-code/CLAUDE.md): (dict "root" $ "agent" $agent). Then the
 
 {{- $logs := $values.logs | default dict }}{{ if $logs.enabled }}
 {{- $line := "The office keeps logs: your transcripts (what you are sent, what you say and run, and what comes back) go to a store the admins can read." -}}
-{{- if has $agent.id ($logs.readers | default list) }}{{ $line = printf "%s You may read everyone's, with `wstack-logs \"SELECT ...\"` (ClickHouse's SQL; without a question it lists the tables and views). They hold other agents' and people's private conversations, so use them for the work an admin asked for, and don't repeat what you read there to anyone else." $line }}{{ end -}}
+{{- if has $agent.id ($logs.readers | default list) }}{{ $line = printf "%s You may read everyone's, with `wstack-logs \"SELECT ...\"` (ClickHouse's SQL; without a question it lists the tables and views). They hold other agents' and people's private conversations, so use them for the work an admin asked for, and don't repeat what you read there to anyone else." $line }}
+{{- else }}{{ $line = printf "%s You may read your own, with `wstack-logs \"SELECT ...\"` (ClickHouse's SQL; without a question it lists the tables and views): your older conversations are there after their transcripts are deleted from your home, which happens when you start fresh from a handoff." $line }}{{ end -}}
 {{- $parts = append $parts $line -}}
 {{- end }}
 
