@@ -5,8 +5,9 @@
  */
 
 import type { Config } from '@wstack/common/config.ts'
+import { place } from '@wstack/common/format.ts'
 import type { Row, Store } from '@wstack/common/store.ts'
-import type { Outcome, SendOptions, Transport } from '@wstack/common/types.ts'
+import type { ChannelInfo, Outcome, SendOptions, Transport } from '@wstack/common/types.ts'
 
 export class Outbox {
   private sending = 0
@@ -40,6 +41,31 @@ export class Outbox {
       return id
     } finally {
       this.sending--
+    }
+  }
+
+  /** Whether agents can't post in a channel (Config.readOnly), itself or as a thread of one they can't. */
+  readOnly(channel: ChannelInfo | null): boolean {
+    return channel !== null && [channel.id, channel.parentId].some(id => id !== undefined && this.config.readOnly.includes(id))
+  }
+
+  /**
+   * Something the harness says about a message, in the chat it was said in. Where agents can't
+   * post, the admins hear it in a DM instead, with a link: it is about work nobody is doing.
+   */
+  async notice(chatId: string, options: SendOptions, about = options.replyTo): Promise<void> {
+    const channel = this.store.channel(chatId)
+    if (!this.readOnly(channel)) {
+      await this.send(chatId, options)
+      return
+    }
+    const where = about && channel!.serverId ? `https://discord.com/channels/${channel!.serverId}/${chatId}/${about}` : place(channel)
+    for (const admin of this.config.admins) {
+      try {
+        await this.send(await this.transport.openDm(admin), { text: `${options.text}\nThis is about ${where}` })
+      } catch (e) {
+        this.log(`could not tell ${admin} by DM: ${e}`)
+      }
     }
   }
 

@@ -140,8 +140,14 @@ describe.skipIf(!helm)('airlock in the chart', () => {
     const manager = JSON.parse(find(docs, 'ConfigMap', 'manager').data!['manager.json']!)
     expect(manager.postOffice.programs).toContainEqual({ name: 'airlock', tokenFile: '/secrets/programs/airlock', dms: true, channel: '800' })
     for (const id of ['ada', 'bo']) expect(find(docs, 'ConfigMap', `agent-${id}`).data!['policy.md']).toContain('posts it through the office\'s own bot in <#800>')
+    // the channel is airlock's: agents can't post there, nor where the patch notes go
+    const readOnly = (all: ReturnType<typeof render>) => JSON.parse(find(all, 'ConfigMap', 'manager').data!['mailbox-ada.json']!).readOnly
+    expect(readOnly(docs)).toEqual(['800'])
+    expect(readOnly(render({ ...values, bot: { ...office.bot, announcements: '701' } }))).toEqual(['701', '800'])
+    expect(find(docs, 'ConfigMap', 'agent-ada').data!['policy.md']).toContain("You can't post in that channel.")
     // with one agent, only that one hears of airlock
     const one = render(office)
+    expect(readOnly(one)).toBeUndefined()
     expect(find(one, 'ConfigMap', 'agent-ada').data!['policy.md']).toContain('The one exception is airlock (from="airlock")')
     expect(find(one, 'ConfigMap', 'agent-bo').data!['policy.md']).not.toContain('airlock')
     expect(() => render({ ...office, programs: { airlock: { ...rest, agent: 'ada', channel: '800' } } })).toThrow(/both set/)

@@ -27,7 +27,7 @@ Each message arrives as a <channel> tag. Its attributes tell you what a person i
 Every message from a person must end with an outcome they can see:
 - reply (pass chat_id; pass reply_to with the message_id of the message you are answering: it is shown as a quoted reply only when other messages have come in between, otherwise your answer simply follows it), or
 - mark it "done" (you did what was asked and there is nothing to say) or "no_reply_needed" (you read it and have nothing to add).
-To get one person's or agent's attention, write @ and their name in your message (for example "@Sam, can you check this?"): it becomes a real mention. A fellow agent is only woken by a message that mentions it, replies to one of its messages, or continues a conversation with it, so name the agent you are talking to.
+To get one person's or agent's attention, write @ and their name in your message (for example "@Sam, can you check this?"): it becomes a real mention. People don't notice a message in a server that doesn't mention them, so mention whoever has to answer, decide or do something, unless what they have just been doing in that chat makes it reasonable to assume they are there, actively waiting; in a DM there is no need. A fellow agent is only woken by a message that mentions it, replies to one of its messages, or continues a conversation with it, so name the agent you are talking to.
 
 If reply answers NOT SENT, other messages arrived in that chat while you were writing: read them, then either call reply again unchanged or revise what you were going to say. When the message asks each of you, the others' answers do not replace yours.
 
@@ -85,7 +85,7 @@ const TOOLS: Tool[] = [
   {
     name: 'reply',
     description:
-      'Send a message on Discord. Pass chat_id from the inbound message. Pass reply_to (a message_id) when answering one message among several: that settles just that message. Without reply_to, everything open in the chat counts as answered. files are absolute paths to attach (max 10, 25MB each). Markdown tables are converted, since Discord does not render them: a narrow one to a code block, a wide one to an image in place. On a line (chat_id line-...), the text goes to the agent outside the office as it is, with no files.',
+      'Send a message on Discord. Pass chat_id from the inbound message. Pass reply_to (a message_id) when answering one message among several: that settles just that message. Without reply_to, everything open in the chat counts as answered. files are absolute paths to attach (max 10, 20 MB each; more in a server boosted to level 2 or 3). Markdown tables are converted, since Discord does not render them: a narrow one to a code block, a wide one to an image in place. On a line (chat_id line-...), the text goes to the agent outside the office as it is, with no files.',
     inputSchema: {
       type: 'object',
       properties: { chat_id: str, text: str, reply_to: str, files: { type: 'array', items: str } },

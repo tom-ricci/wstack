@@ -189,7 +189,7 @@ Type: object.
 | `programs.backup.volumeMounts` | array | `[]` |  |
 | `programs.airlock` | object |  | airlock: GitHub notifications for the agents, safely. An owner's own activity goes straight to them; anyone else's goes to the intake (a locked model with no tools), which can propose work on a card from the office bot. Only an admin's answer to a card sends anything, and the agent gets exactly the prompt the admin approved (Review lets them edit it). It goes to a channel, where the router gives it to whichever agent fits, or all to one agent: set one of the two. The admins also chat with the intake by DMing the office bot. Needs the office bot (bot.enabled) and admins. The account's token is the Secret github.secret (key GH_TOKEN); the intake uses claude-login |
 | `programs.airlock.enabled` | boolean | `false` | run airlock and its intake |
-| `programs.airlock.channel` | string | `""` | the id of a Discord channel the agents hear, for airlock alone (not the ops channel): the office bot posts the work there, and the router picks the agent |
+| `programs.airlock.channel` | string | `""` | the id of a Discord channel the agents hear, for airlock alone (not the ops channel): the office bot posts the work there, and the router picks the agent. Agents can't post there: they answer on GitHub, and mark the message or pass it on |
 | `programs.airlock.agent` | string | `""` | or an agent's id: everything goes to it, as a message through the post office |
 | `programs.airlock.github.login` | string | `""` | the account whose notifications airlock reads: the token's own (checked at start) |
 | `programs.airlock.github.secret` | string | `airlock-github` | the Secret holding that account's token, as GH_TOKEN |
@@ -199,7 +199,7 @@ Type: object.
 
 ## bot
 
-the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| pair|signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. /wstack is registered in servers and in the servers of opsChannel and announcements. opsChannel: where notices, what admins did, and programs' cards that name no one go. announcements: where patch notes for people go, once each: the changelog of each version the office moves to, and the office's own patchNotes (below)
+the office bot (wstack), the manager's own: /wstack status|restart|fresh|stop|start|logs|login| pair|signing-keys for the admins (only they see the answers), notices with buttons in the ops channel, and the one way programs ask people anything: cards with buttons, and what admins DM it (parts/post-office/README.md, "Programs asking people"). Needs the Secret manager-bot (DISCORD_BOT_TOKEN), a bot of its own, invited to the servers with the applications.commands scope. /wstack is registered in servers and in the servers of opsChannel and announcements. opsChannel: where notices, what admins did, and programs' cards that name no one go. announcements: where patch notes for people go, once each: the changelog of each version the office moves to, and the office's own patchNotes (below). Agents can't post there
 
 Type: object.
 

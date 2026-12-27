@@ -34,7 +34,7 @@ class Recording extends FakeTransport {
 }
 
 const harness: Omit<Config, 'stateDir' | 'token'> = {
-  admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general1'],
+  admins: ['admin1'], members: [], memberRoles: [], agents: [], servers: [], channels: ['general1'], readOnly: [],
   timing: { ...DEFAULT_TIMING }, features: { handoff: false },
   reactions: { ...DEFAULT_REACTIONS }, intents: { members: false, presence: false }, protectedPaths: [],
 }

@@ -27,6 +27,8 @@ export type LiveCase = {
   waitFor?: number
   /** Nobody replies to the piece sent at this second. */
   quietAfter?: number
+  /** From the piece sent at this second on, only this agent replies. */
+  onlyAfter?: { at: number; agent: string }
   /** Said first, in a thread of its own: something one agent is told. */
   setup?: LiveStep[]
 }
@@ -73,6 +75,8 @@ export const FAMILIES = {
     const q = fact(r)
     return { steps: [{ at: 0, text: r.pick(['Which of you can tell me {}?', 'Can someone tell me {}?', 'Quick one: {}?']).replace('{}', q.ask) }], expect: 'one', must: q.answer }
   },
+  /** A greeting and nothing more: one agent greets back, not the whole room. */
+  greeting: r => ({ steps: [{ at: 0, text: r.pick(['good morning', 'hello there', 'evening!']) }], expect: 'one' }),
   /** A question for everyone. */
   'roll-call': r => ({
     steps: [{ at: 0, text: `${r.pick(['Everyone: reply with your name and', 'Roll call, all of you please: your name and'])} ${r.pick(['a fruit you like', 'an animal you like', 'a number between 1 and 10'])}.` }],
@@ -141,6 +145,23 @@ export const FAMILIES = {
     const text = r.pick(['how is your morning going?', 'is either of you waiting for something from me?', 'tell me a season you like, one each.'])
     return { steps: [{ at: 0, text: `${mention(a)} ${mention(b)} ${text}` }], expect: { agent: [a.name, b.name] } }
   },
+  /** Two agents asked a thing each, then more of one of them, naming nobody: that agent's alone. */
+  'own-part': r => {
+    const out = r.pick(AGENTS)
+    const [a, b] = AGENTS.filter(x => x !== out) as [LiveAgent, LiveAgent]
+    const [first, more] = [sum(r), sum(r)]
+    const from = r.int(0, CAPITALS.length - 1)
+    const [country] = CAPITALS[from]!
+    const [other, city] = CAPITALS[(from + r.int(1, CAPITALS.length - 1)) % CAPITALS.length]!
+    const at = 40
+    const [agent, then, must] = r.pick([[a, `and ${more.short}?`, more.answer], [b, `and of ${other}?`, city]] as const)
+    return {
+      steps: [{ at: 0, text: `${mention(a)} ${first.ask}? ${mention(b)} what is the capital of ${country}?` }, { at, text: then }],
+      expect: { agent: [a.name, b.name] },
+      must,
+      onlyAfter: { at, agent: agent.name },
+    }
+  },
   /** An answer, then a word of thanks that asks for nothing. */
   thanks: r => {
     const [agent, q] = [r.pick(AGENTS), sum(r)]
@@ -204,6 +225,11 @@ export function score(c: LiveCase, replies: LiveReply[]): Score {
   if (c.quietAfter !== undefined) {
     const late = [...new Set(replies.filter(r => r.at > c.quietAfter!).map(r => r.by))]
     if (late.length > 0) why.push(`${late.join(' and ')} replied when there was nothing left to say`)
+  }
+  if (c.onlyAfter) {
+    const { at, agent } = c.onlyAfter
+    const after = [...new Set(replies.filter(r => r.at >= at).map(r => r.by))].sort().join(' and ') || 'nobody'
+    if (after !== agent) why.push(`${agent} alone should reply to the last part, and ${after} did`)
   }
   const last = Math.max(...c.steps.map(s => s.at))
   const after = replies.filter(r => r.at >= last).map(r => r.at - last)

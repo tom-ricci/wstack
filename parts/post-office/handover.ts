@@ -306,13 +306,15 @@ export class Handover {
       if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
       if (saidIn.includes(last.chatId)) return
       if (out) {
-        await this.outbox.send(last.chatId, { text: signedOutText(this.office) })
+        await this.outbox.notice(last.chatId, { text: signedOutText(this.office) }, last.messageId)
         this.store.setFact('signed_out_said', [...new Set(['manager', ...saidIn, last.chatId])].join(' '))
         return
       }
-      await this.outbox.send(last.chatId, {
-        text: `(automatic) My last turn ended in an error before I finished${session.error ? `: ${excerpt(session.error, 200)}` : ''}. ${this.report ? 'I have stopped. If a new session will cure it, I will be given one shortly and will say so here.' : 'I have stopped and will not continue on my own. Send me a message to have me try again.'}`,
-      })
+      await this.outbox.notice(
+        last.chatId,
+        { text: `(automatic) My last turn ended in an error before I finished${session.error ? `: ${excerpt(session.error, 200)}` : ''}. ${this.report ? 'I have stopped. If a new session will cure it, I will be given one shortly and will say so here.' : 'I have stopped and will not continue on my own. Send me a message to have me try again.'}` },
+        last.messageId,
+      )
     } catch (e) {
       this.log(`could not report a failed turn: ${e}`)
     }
@@ -335,7 +337,7 @@ export class Handover {
     try {
       const row = this.store.get(last.messageId)
       if (row && row.kind !== 'self') await this.transport.react(last.chatId, last.messageId, '⚠️')
-      await this.outbox.send(last.chatId, { text })
+      await this.outbox.notice(last.chatId, { text }, last.messageId)
     } catch (e) {
       this.log(`could not report a stuck session: ${e}`)
     }
@@ -350,12 +352,14 @@ export class Handover {
     this.store.setFact('fresh_announced', marker)
     const raw = this.store.getFact('last_delivery')
     if (!raw) return
-    const last = JSON.parse(raw) as { chatId: string }
+    const last = JSON.parse(raw) as { chatId: string; messageId: string }
     const reason = marker.slice(marker.indexOf(':') + 1) || 'a restart'
     try {
-      await this.outbox.send(last.chatId, {
-        text: `(automatic) I am back with a fresh session, started because ${reason}. I no longer remember our earlier conversation; the record of messages is intact, and the message that stopped me is marked ⚠️ and will not be retried. Ask again if you were waiting on me.`,
-      })
+      await this.outbox.notice(
+        last.chatId,
+        { text: `(automatic) I am back with a fresh session, started because ${reason}. I no longer remember our earlier conversation; the record of messages is intact, and the message that stopped me is marked ⚠️ and will not be retried. Ask again if you were waiting on me.` },
+        last.messageId,
+      )
     } catch (e) {
       this.log(`could not announce the fresh start: ${e}`)
     }
