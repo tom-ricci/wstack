@@ -37,6 +37,10 @@ The agent asks for a person with `desktop_help` and for an OK with `desktop_conf
 keyboard: while an admin does, `screen-relay click`, `type` and `key` are refused, and agent-browser
 still works.
 
+On a phone, the button with a keyboard on it opens the phone's keyboard: what is typed or pasted in its
+field goes to whatever has the focus on the desktop. "Hide text" covers it, for a password. The button is
+ours, a patch on screen-relay ([nix/screen-relay-phone-keyboard.patch](../../nix/screen-relay-phone-keyboard.patch)).
+
 There is no sound. A program that only speaks X11 runs through XWayland, from the desktop's side:
 `swaymsg exec <program>`, or `foot` on the screen.
 

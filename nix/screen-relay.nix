@@ -32,6 +32,10 @@ buildNpmPackage rec {
     rev = "v${version}";
     hash = "sha256-JLxdaekLeCFzu5/hZixrjhyjYIxnd4w+QkhHWXBf8ws=";
   };
+  # a keyboard button for phones, and typed text that reaches Chromium: it ignores most of the spare keys
+  # that screen-relay types capitals and symbols with, so those went missing. Drop each part once
+  # screen-relay has it
+  patches = [ ./screen-relay-phone-keyboard.patch ];
   npmDepsHash = "sha256-xV+2xbEVA2vUDR2uSCDUP0ZyjmKYT9nbYG6HjSyxB3o=";
   npmFlags = [ "--ignore-scripts" ];
   nativeBuildInputs = [

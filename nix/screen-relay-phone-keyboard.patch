@@ -1,0 +1,255 @@
+diff --git a/src/engine/backends/linux/wayland/input.cpp b/src/engine/backends/linux/wayland/input.cpp
+index 3a979d0..1c6ec12 100644
+--- a/src/engine/backends/linux/wayland/input.cpp
++++ b/src/engine/backends/linux/wayland/input.cpp
+@@ -423,13 +423,15 @@ class WaylandInput final : public InputBackend {
+     sendModifiers();
+   }
+ 
+-  void type(uint32_t key) {
++  void type(uint32_t key, bool shift = false) {
+     std::vector<uint32_t> lifted;
+     for (const auto held : held_)
+       if (held == key || modifierKeys_.count(held)) lifted.push_back(held);
+     for (const auto modifier : lifted) emitKey(modifier, false);
++    if (shift) emitKey(KEY_LEFTSHIFT, true);
+     emitKey(key, true);
+     emitKey(key, false);
++    if (shift) emitKey(KEY_LEFTSHIFT, false);
+     for (auto modifier = lifted.rbegin(); modifier != lifted.rend(); ++modifier) emitKey(*modifier, true);
+   }
+ 
+@@ -446,6 +448,10 @@ class WaylandInput final : public InputBackend {
+         emitKey(job.code, job.press);
+         break;
+       case InputJob::Kind::text: {
++        if (const uint32_t shifted = keymap_->shifted(job.codepoint)) {
++          type(shifted, true);
++          break;
++        }
+         bool changed = false;
+         const uint32_t key = keymap_->assign(job.codepoint, changed);
+         if (!key) throw std::runtime_error("Wayland keymap could not assign the queued codepoint");
+diff --git a/src/engine/backends/linux/wayland/keymap.cpp b/src/engine/backends/linux/wayland/keymap.cpp
+index 769d7db..860afd0 100644
+--- a/src/engine/backends/linux/wayland/keymap.cpp
++++ b/src/engine/backends/linux/wayland/keymap.cpp
+@@ -1,7 +1,9 @@
+ #include "backends/linux/wayland/keymap.hpp"
+ #include "backends/linux/wayland/wayland.hpp"
++#include <algorithm>
+ #include <cstdlib>
+ #include <cstring>
++#include <linux/input-event-codes.h>
+ #include <stdexcept>
+ 
+ namespace relay::wayland {
+@@ -15,6 +17,8 @@ bool hasSymbols(xkb_keymap* keymap, xkb_keycode_t keycode) {
+     if (xkb_keymap_num_levels_for_key(keymap, keycode, layout) > 0) return true;
+   return false;
+ }
++/** Whether Chromium reads this evdev keycode: it drops the keys it has no DOM code for, whatever they type. Of the usual spare keys only IntlRo and IntlYen have one that types. */
++bool chromiumReads(uint32_t key) { return key == 89 || key == 124; }
+ /** Offset of the closing brace of the keymap's symbols section, where spare key definitions are written. */
+ size_t symbolsEnd(const std::string& text) {
+   const size_t section = text.find("xkb_symbols");
+@@ -69,16 +73,30 @@ Keymap::Keymap(const std::string& base) {
+     if (xkb_keymap_key_get_syms_by_level(keymap.get(), keycode, 0, 0, &symbols) != 1) continue;
+     direct.emplace(symbols[0], keycode - 8);
+   }
++  XkbState state(xkb_state_new(keymap.get()));
++  require(bool(state), "libxkbcommon cannot create state for the keymap");
++  xkb_state_update_key(state.get(), KEY_LEFTSHIFT + 8, XKB_KEY_DOWN);
++  for (uint32_t keycode = 9; keycode <= 255; ++keycode) {
++    const xkb_keysym_t symbol = xkb_state_key_get_one_sym(state.get(), keycode);
++    if (symbol && !direct.count(symbol)) withShift.emplace(symbol, keycode - 8);
++  }
+   for (uint32_t keycode = 9; keycode <= 255 && slots.size() < spareSlots; ++keycode) {
+     if (hasSymbols(keymap.get(), keycode)) continue;
+     const char* name = xkb_keymap_key_get_name(keymap.get(), keycode);
+     if (!shortName(name)) continue;
+     slots.push_back(Slot{keycode - 8, name, 0, 0, 0});
+   }
++  if (std::any_of(slots.begin(), slots.end(), [](const Slot& slot) { return chromiumReads(slot.keycode); }))
++    slots.erase(std::remove_if(slots.begin(), slots.end(), [](const Slot& slot) { return !chromiumReads(slot.keycode); }), slots.end());
+   insertAt = symbolsEnd(original);
+   current = original;
+ }
+ 
++uint32_t Keymap::shifted(uint32_t codepoint) const {
++  const auto found = withShift.find(textKeysym(codepoint));
++  return found == withShift.end() ? 0 : found->second;
++}
++
+ uint32_t Keymap::assign(uint32_t codepoint, bool& changed) {
+   changed = false;
+   const xkb_keysym_t symbol = textKeysym(codepoint);
+diff --git a/src/engine/backends/linux/wayland/keymap.hpp b/src/engine/backends/linux/wayland/keymap.hpp
+index 039c885..a7df9f1 100644
+--- a/src/engine/backends/linux/wayland/keymap.hpp
++++ b/src/engine/backends/linux/wayland/keymap.hpp
+@@ -30,6 +30,8 @@ class Keymap {
+  public:
+   /** Takes an XKB text v1 keymap; throws std::runtime_error if libxkbcommon cannot compile it. */
+   explicit Keymap(const std::string& base);
++  /** Returns the evdev keycode that types codepoint with Shift held, or 0 when it isn't one of the layout's shifted characters. */
++  uint32_t shifted(uint32_t codepoint) const;
+   /** Returns the evdev keycode that types codepoint. Sets changed when text() needs re-upload and returns 0 when no keysym exists. */
+   uint32_t assign(uint32_t codepoint, bool& changed);
+   /** Current XKB text v1 keymap, NUL-free. */
+@@ -47,6 +49,7 @@ class Keymap {
+   std::string original;
+   std::string current;
+   std::map<uint32_t, uint32_t> direct;
++  std::map<uint32_t, uint32_t> withShift;
+   std::vector<Slot> slots;
+   size_t insertAt = 0;
+   uint64_t typed = 0;
+diff --git a/viewer/index.html b/viewer/index.html
+index 0cec5a5..12d5355 100644
+--- a/viewer/index.html
++++ b/viewer/index.html
+@@ -42,6 +42,18 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;strok
+ .panel label{padding:0 2px 0 4px;color:#a1a1a1}
+ #access-token{width:22ch;padding:6px 8px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:rgba(255,255,255,.06);color:#ededed;font:inherit}
+ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #3b82f6;outline-offset:2px}
++#type-toggle{display:none}
++@media (any-pointer:coarse){
++  #type-toggle:not([hidden]){display:grid;width:40px;height:32px}
++  .bar{max-width:96vw;border-radius:20px}
++  #toolbar-actions{flex-wrap:wrap;justify-content:center}
++}
++/* the phone's keyboard covers the lower half */
++@media (orientation:portrait){body.typing #screen{margin-top:156px}}
++#type-panel{width:min(94vw,440px);flex-wrap:wrap}
++/* 16px: a phone zooms in on a field with smaller text */
++#type-text{flex:1 0 100%;min-width:0;padding:8px 10px;border:1px solid rgba(255,255,255,.14);border-radius:8px;background:rgba(255,255,255,.06);color:#ededed;font:16px/1.2 system-ui,sans-serif}
++#type-panel button{flex:1;padding:10px 0}
+ #stats{position:fixed;left:8px;bottom:8px;z-index:2;padding:5px 8px;border-radius:6px;background:rgba(12,12,12,.8);
+   color:#d4d4d4;font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none}
+ .mic-indicator{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;color:#ededed;
+@@ -81,6 +93,7 @@ input[type=checkbox]{accent-color:#3b82f6}
+ <nav id="toolbar" aria-label="Viewer controls">
+   <div class="bar">
+     <button id="toolbar-toggle" type="button" aria-expanded="false" aria-controls="toolbar-actions" aria-label="Viewer controls"><span id="dot" class="dot"></span></button>
++    <button id="type-toggle" type="button" data-action="type" aria-expanded="false" aria-controls="type-panel" aria-label="Keyboard" title="Keyboard"><svg viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg></button>
+     <span id="mic-indicator" class="mic-indicator" role="status" aria-live="polite" hidden><span class="mic-dot"></span><span id="mic-indicator-label">Mic live</span></span>
+     <div id="toolbar-actions" hidden>
+       <span id="status" role="status" aria-live="polite">Connecting…</span>
+@@ -96,6 +109,13 @@ input[type=checkbox]{accent-color:#3b82f6}
+       <button type="button" data-action="connection" aria-expanded="false" aria-controls="connection-panel" aria-label="Connection" title="Connection"><svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></svg></button>
+     </div>
+   </div>
++  <form id="type-panel" class="panel" hidden>
++    <input id="type-text" type="text" placeholder="Type or paste" aria-label="Text for the desktop" enterkeyhint="go" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
++    <button type="button" id="type-hide" aria-pressed="false">Hide text</button>
++    <button type="button" data-type-key="Tab">Tab</button>
++    <button type="button" data-type-key="Backspace" aria-label="Delete">⌫</button>
++    <button type="submit">Enter</button>
++  </form>
+   <div id="keys-panel" class="panel" hidden>
+     <button type="button" data-hold="ControlLeft" aria-pressed="false" aria-label="Hold Ctrl" title="Hold Ctrl">Ctrl</button>
+     <button type="button" data-hold="AltLeft" aria-pressed="false" aria-label="Hold Alt" title="Hold Alt">Alt</button>
+diff --git a/viewer/main.ts b/viewer/main.ts
+index 30ce7e0..5a7d08e 100644
+--- a/viewer/main.ts
++++ b/viewer/main.ts
+@@ -1899,8 +1899,11 @@ function bindSurface(surface: HTMLElement) {
+     const button = buttonMap[e.button];
+     if (!button) return;
+     e.preventDefault();
+-    showPanel(null);
+-    surface.focus();
++    // a tap picks the next field to type in, so the phone's keyboard stays up
++    if (panels.type.hidden) {
++      showPanel(null);
++      surface.focus();
++    } else startTyping();
+     retryPendingRemoteCopy();
+     position(e);
+     buttons |= 1 << (button - 1);
+@@ -2132,12 +2135,75 @@ const toolbar = document.querySelector('#toolbar')!,
+ panels.scale = document.querySelector('#scale-panel') as HTMLElement;
+ panels.clipboard = document.querySelector('#clipboard-panel') as HTMLElement;
+ panels.audio = document.querySelector('#audio-panel') as HTMLElement;
++panels.type = document.querySelector('#type-panel') as HTMLElement;
+ function showPanel(name: string | null, open = panels[name!]?.hidden) {
+   for (const [key, panel] of Object.entries(panels)) {
+     panel.hidden = !(key === name && open);
+     toolbar.querySelector(`[data-action="${key}"]`)!.setAttribute('aria-expanded', String(!panel.hidden));
+   }
++  document.body.classList.toggle('typing', !panels.type.hidden);
++  // what was typed may be a password
++  if (panels.type.hidden) typeText.value = '';
+ }
++/**
++ * Typing with a phone's keyboard, which only opens for a field of the page's own. Its key events say
++ * nothing useful, so what changed in the field is what gets typed: characters added, and a Backspace for
++ * each one gone. That covers paste, autofill and corrections too.
++ */
++const typeToggle = toolbar.querySelector('#type-toggle') as HTMLElement;
++const typeText = document.querySelector('#type-text') as HTMLInputElement;
++const typeHide = document.querySelector('#type-hide') as HTMLElement;
++let typed: string[] = [];
++function startTyping() {
++  typeText.value = '';
++  typed = [];
++  typeText.focus({ preventScroll: true });
++}
++function tapKey(code: number) {
++  if (holdKey(code)) releaseKey(code);
++}
++function typeChanges() {
++  const now = Array.from(typeText.value);
++  let same = 0;
++  while (same < now.length && same < typed.length && now[same] === typed[same]) same++;
++  if (!inputOpen() || viewOnly) return setStatus('Not typed · no control of the desktop');
++  for (let i = same; i < typed.length; i++) tapKey(keys.Backspace);
++  for (const character of now.slice(same)) transmit({ type: 'text', codepoint: character.codePointAt(0)! });
++  typed = now;
++}
++typeText.addEventListener('input', typeChanges);
++/** Keeps the field focused when one of the buttons beside it is pressed, and with it the keyboard open. */
++function keepTyping(e: Event) {
++  if ((e.target as Element).closest('button')) e.preventDefault();
++}
++panels.type.addEventListener('pointerdown', keepTyping);
++panels.type.addEventListener('mousedown', keepTyping);
++typeToggle.addEventListener('click', () => {
++  showPanel('type');
++  if (panels.type.hidden) focusSurface();
++  else startTyping();
++});
++panels.type.addEventListener('submit', (e) => {
++  e.preventDefault();
++  tapKey(keys.Enter);
++  startTyping();
++});
++panels.type.addEventListener('click', (e) => {
++  const button = (e.target as Element).closest('button');
++  if (button === typeHide) {
++    const hide = typeText.type === 'text';
++    typeText.type = hide ? 'password' : 'text';
++    typeHide.setAttribute('aria-pressed', String(hide));
++    typeText.focus({ preventScroll: true });
++  } else if (button?.dataset.typeKey === 'Backspace' && typeText.value) {
++    typeText.value = typed.slice(0, -1).join('');
++    typeChanges();
++    typeText.focus({ preventScroll: true });
++  } else if (button?.dataset.typeKey) {
++    tapKey(keys[button.dataset.typeKey]);
++    startTyping();
++  }
++});
+ function setExpanded(open: boolean) {
+   actions.hidden = !open;
+   toolbar.classList.toggle('open', open);
+@@ -2154,6 +2220,8 @@ function applyControl() {
+   const clipboard = actions.querySelector('[data-action="clipboard"]') as HTMLElement;
+   clipboard.hidden = viewOnly || !clipboardAvailable || !navigator.clipboard;
+   if (clipboard.hidden && !panels.clipboard.hidden) showPanel(null);
++  typeToggle.hidden = viewOnly;
++  if (viewOnly && !panels.type.hidden) showPanel(null);
+   const input = viewOnly ? 'viewing' : 'controlling';
+   if (audio.input !== input) dispatchAudio({ type: 'input', input });
+ }
