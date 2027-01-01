@@ -22,7 +22,8 @@ scores who replied and what they said.
 ## The cases
 
 Each family in [cases.ts](cases.ts) is one habit of people in a chat: a question for nobody in
-particular, a bare greeting, "everyone" sent as an afterthought, one question over three messages, a
+particular, a bare greeting, "everyone" sent as an afterthought, "the same for all of you" after one
+agent was asked, one question over three messages, a question and then the reason for it, a
 correction, a follow-up that names nobody, more of what one of two agents was asked, something only
 one agent was told. `--seed` makes others, and the same seed always makes the same ones, so a change
 can be compared with what was there before it:
