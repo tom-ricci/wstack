@@ -11,6 +11,8 @@
   "client" "/opt/wstack/dist/wstack.mjs"
 -}}
 {{- $_ := set $config "keysFile" (ternary (list "/config/keys.json" "/keys/keys.json") (list "/config/keys.json") (not (empty $fd.keysSecret))) -}}
+{{- $connector := dig "connector" "publicUrl" "" $fd -}}
+{{- if $connector }}{{ $_ := set $config "connector" (dict "port" 8781 "publicUrl" $connector) }}{{ end -}}
 {{- $keys := list -}}
 {{- range $name, $hash := ($fd.keys | default dict) }}{{ $keys = append $keys (dict "name" $name "hash" $hash) }}{{ end -}}
 {{- range $name, $hash := ($fd.computers | default dict) }}{{ $keys = append $keys (dict "name" $name "hash" $hash "kind" "computer") }}{{ end -}}
@@ -83,6 +85,9 @@ spec:
                   key: front-door
           ports:
             - containerPort: 8780
+            {{- if $connector }}
+            - containerPort: 8781
+            {{- end }}
           readinessProbe:
             httpGet:
               path: /healthz
@@ -120,7 +125,7 @@ spec:
                 path: keys.json
         {{- end }}
 ---
-# the door's one port. With frontDoor.from it is served on every node's address to those addresses
+# the door's own port. With frontDoor.from it is served on every node's address to those addresses
 # only, like an agent's served port (ports.yaml): k3s's ServiceLB holds it and lets in only the
 # source ranges. Without, it is inside the cluster only, for a tunnel or an ingress to point at
 apiVersion: v1
@@ -138,10 +143,25 @@ spec:
     {{- include "wstack.labels" (dict "role" "program" "id" "front-door") | nindent 4 }}
   ports:
     - port: 8780
+{{- if $connector }}
 ---
-# into the door, on its port only (the programs' rule lets nothing else in): from frontDoor.from and
+# the connector for apps (frontDoor.connector), for a tunnel or an ingress to put on the internet. A
+# Service of its own, since the door's other port stays with frontDoor.from
+apiVersion: v1
+kind: Service
+metadata:
+  name: front-door-connector
+  namespace: {{ $ns }}
+spec:
+  selector:
+    {{- include "wstack.labels" (dict "role" "program" "id" "front-door") | nindent 4 }}
+  ports:
+    - port: 8781
+{{- end }}
+---
+# into the door, on its ports only (the programs' rule lets nothing else in): from frontDoor.from and
 # the ServiceLB pods that forward it (with their own address), or from anywhere in the cluster's
-# reach for a tunnel or an ingress. Out of it: the manager only (the programs' rule)
+# reach for a tunnel or an ingress, as always for the connector's. Out of it: the manager only (the programs' rule)
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -170,5 +190,9 @@ spec:
     {{- else }}
     - ports:
         - port: 8780
+    {{- end }}
+    {{- if $connector }}
+    - ports:
+        - port: 8781
     {{- end }}
 {{- end }}

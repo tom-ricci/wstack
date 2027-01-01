@@ -214,6 +214,13 @@ frontDoor:
   # or a Secret with keys.json, keys the host hands in (from sops, say):
   # [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key}
   keysSecret: ""
+  # the connector: apps like Claude and ChatGPT, by text or by voice, send the agents messages and read
+  # their answers (parts/front-door/README.md). The apps call it from the internet, so it has a port and a
+  # Service of its own, front-door-connector on 8781, with nothing else of the door's. A person signs
+  # an app in with a front door key
+  connector:
+    # its https address, without a path, where a tunnel or an ingress serves that Service. Empty: no connector
+    publicUrl: ""
 # web_read (parts/post-office/web.ts): an agent reads a public page its own fetch couldn't get
 # (blocked, a captcha, a page JavaScript builds) through context.dev. The post office holds the
 # key and agents never see it. Without keySecret, agents don't get the tool

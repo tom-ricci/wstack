@@ -58,10 +58,48 @@ No client at all? The API is plain JSON over HTTP, `Authorization: Bearer <key>`
 | `POST /v1/lines/<id>` `{ text }` | writes on it: `{ message, line }` |
 | `GET /v1/lines/<id>?after=<cursor>&timeout=<s>` | the line, with what changed after the cursor; waits up to 50 s for the agent to write or mark |
 | `GET /v1/lines?after=<cursor>&timeout=<s>` | `{ lines, cursor }`: your lines with something new from their agents |
+| `GET /v1/lines?latest=<n>` | `{ lines, cursor }`: your `n` latest lines, each with its last message only |
 
 A line's `status` is `waiting` (you spoke last, nothing done with it yet), `seen` (the agent has
 it), `answered` (it wrote after your latest message), or `done` / `no_reply_needed` (it marked your
 latest message without writing).
+
+## For Claude and ChatGPT: the connector
+
+An app you talk to can be a caller too. The connector ([connector.ts](connector.ts)) is the same lines
+as an MCP server, so that Claude or ChatGPT can send the agents a message and read what they say, by
+text or by voice:
+
+| Tool | What |
+| --- | --- |
+| `list_agents` | who there is |
+| `send_message` | `wstack ask`: a message on a new line with an agent (`to`), or on one there is (`line`) |
+| `check_messages` | `wstack inbox`: what the agents said since you last looked, and your latest lines. Waits up to 50 s if asked |
+| `read_line` | `wstack show`: one whole line |
+
+Neither app is told by itself when an agent answers: ask it to check. It sees its own lines and nothing
+else, no Discord. To the agents it is a `cli` like any caller, so what it says is never an approval.
+
+**Turning it on.** The apps call from their own servers, so the connector has to be on the internet. It
+therefore has a port of its own, 8781, where none of the rest of the door is. Give
+`frontDoor.connector.publicUrl` an https address, and point a tunnel or an ingress for it at the Service
+`front-door-connector`. Put no other login in front of it: the apps couldn't get past one.
+
+**Adding it to an app.** Make a key for each app (`wstack door keys add "claude app"`): the agents see its
+name, and revoking it signs that app out. Then add a custom connector with the address
+`<publicUrl>/mcp` in the app's settings on the web, call it `wstack`, and paste the key on the page that
+opens. ChatGPT only lets some plans and workspaces add one. On other devices it is there once it is added.
+
+The name matters in Claude, because an agent signed in to the same Claude account gets that account's
+connectors too. With this one it could write to the others as you, and mark your answers as read. So
+wstack takes the connector named `wstack` out of an agent's session ([claude.ts](../desk/claude.ts)). It
+stays in a `claude` that an agent starts itself. What comes through it is still a `cli`'s, never an approval.
+
+**Signing in** ([oauth.ts](oauth.ts)) is OAuth, with the door as its own small server. The app registers
+itself and sends you to the page, and the key you paste there gets it tokens: one for an hour at a time,
+and one to renew it, which changes at every use and ends after 90 days without one. Only Claude,
+ChatGPT and apps on your own computer can be sent back to with a code. A client that can send a header needs none
+of that: a front door key works as its `Bearer` token.
 
 ## For a person's computer
 
@@ -116,7 +154,8 @@ WSTACK_FRONT_DOOR=door.json WSTACK_POST_OFFICE=http://manager:8765 WSTACK_PROGRA
   bun parts/front-door/frontdoor.ts
 ```
 
-with `door.json` as `{ "db": "keys.sqlite", "publicUrl": "...", "port": 8780, "keysFile": "...", "client": "dist/wstack.mjs" }`.
+with `door.json` as `{ "db": "keys.sqlite", "publicUrl": "...", "port": 8780, "keysFile": "...", "client": "dist/wstack.mjs" }`,
+and `"connector": { "port": 8781, "publicUrl": "https://..." }` for the connector.
 
 ```sh
 bun test parts/front-door parts/cli parts/post-office/lines.test.ts

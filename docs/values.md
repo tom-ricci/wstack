@@ -300,6 +300,8 @@ Type: object.
 | `frontDoor.keys` | map of string | `{}` | callers' keys by name, each as its SHA-256, so the key itself is never here. A change takes effect within a minute or two, with no restart. Make one: `key="sbk_$(head -c 20 /dev/urandom \| od -An -tx1 \| tr -d ' \n')"; echo "$key"; printf %s "$key" \| sha256sum` |
 | `frontDoor.computers` | map of string | `{}` | keys of people's own computers, where agents may run commands (parts/daemon), by the computer's name and as the SHA-256 too. The same line makes one, with wck_ in place of sbk_ |
 | `frontDoor.keysSecret` | string | `""` | or a Secret with keys.json, keys the host hands in (from sops, say): [{"name": "laptop claude", "key": "sbk_..."}] or {"name", "hash": sha256 of the key} |
+| `frontDoor.connector` | object |  | the connector: apps like Claude and ChatGPT, by text or by voice, send the agents messages and read their answers (parts/front-door/README.md). The apps call it from the internet, so it has a port and a Service of its own, front-door-connector on 8781, with nothing else of the door's. A person signs an app in with a front door key |
+| `frontDoor.connector.publicUrl` | string | `""` | its https address, without a path, where a tunnel or an ingress serves that Service. Empty: no connector |
 
 ## webRead
 
