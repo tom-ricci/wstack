@@ -1,11 +1,13 @@
 #!/usr/bin/env bun
 /**
- * wstack-logs: asks the office's logs a question, in SQL (ClickHouse's). Only for the agents the
- * chart lets read them (logs.readers), who have the store's address and its read-only password.
+ * wstack-logs: asks the office's logs a question, in SQL (ClickHouse's). Every agent reads its own
+ * rows, as a user of its own the store shows nothing else (chart/templates/logs.yaml). The agents
+ * the chart lets read everyone's (logs.readers) have the password of the user that may.
  *
  *   wstack-logs "SELECT model, count() FROM responses GROUP BY model"
  *   wstack-logs --json "SELECT ..."     a JSON object per row
  *   wstack-logs                         the tables and views, and their columns
+ * and for those who read everyone's:
  *   wstack-logs report [name] > x.html  the last weeks as a page of charts, with a name for the office
  *   wstack-logs sweep [days] [most]     moments in the shared chats worth a test case (7 days, 25 moments), and how to write one
  *   wstack-logs leaks < x               looks in a new case, or a diff that adds one, for anything the office said
@@ -15,17 +17,23 @@ import { Clickhouse } from '@wstack/logs/clickhouse.ts'
 import { answers, page } from '@wstack/logs/report.ts'
 import { addedLines, decisionRows, messageRows, moments, Office, sweepText } from '@wstack/logs/sweep.ts'
 
-const { WSTACK_LOGS_STORE: address, WSTACK_LOGS_STORE_PASSWORD: password } = process.env
-if (!address || !password) {
-  console.error("this agent doesn't read the office's logs (logs.readers in the chart)")
+const { WSTACK_LOGS_STORE: address, WSTACK_LOGS_STORE_PASSWORD: everyones, WSTACK_LOGS_TOKEN: token, WSTACK_AGENT_ID: id } = process.env
+const login = everyones ? { user: 'reader', password: everyones } : id && token ? { user: `agent-${id}`, password: token } : null
+if (!address || !login) {
+  console.error('this office keeps no logs (logs.enabled in the chart)')
   process.exit(1)
 }
 const url = new URL(address)
 url.searchParams.set('database', 'wstack')
-const store = new Clickhouse({ url: url.href, user: 'reader', password })
+const store = new Clickhouse({ url: url.href, ...login })
 const args = process.argv.slice(2)
 const json = args[0] === '--json'
 if (json) args.shift()
+// about the whole office: with one agent's rows they would be wrong, and leaks would miss what others said
+if (!everyones && ['report', 'sweep', 'leaks'].includes(args[0] ?? '')) {
+  console.error(`wstack-logs ${args[0]} needs everyone's logs, and this agent reads only its own (logs.readers in the chart)`)
+  process.exit(1)
+}
 
 /** What a new case has of the office's, in words. Fails when something must go. */
 async function leaks(): Promise<string> {

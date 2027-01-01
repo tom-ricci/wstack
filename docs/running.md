@@ -180,8 +180,8 @@ the office too, since without it the backups can't be read.
 With `logs.enabled`, the office keeps what every agent's session writes down (what it was sent,
 said, ran and got back, with tokens, speed, cost and errors) in a ClickHouse of its own, and what
 the office itself does: each message and what became of it, and the router's decisions. What is
-already in the agents' homes and the post office's record goes in on the first start. The agents in `logs.readers` ask it with
-`wstack-logs`, and so can you:
+already in the agents' homes and the post office's record goes in on the first start. Each agent asks it about
+itself with `wstack-logs`. Those in `logs.readers` ask about everyone, and so can you, in the pod of one:
 
 ```sh
 kubectl -n wstack exec -it agent-ada-0 -- wstack-logs "SELECT model, count() AS responses, round(avg(tokens_per_second)) AS speed FROM responses GROUP BY model"

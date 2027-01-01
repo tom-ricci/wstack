@@ -71,7 +71,7 @@ cluster (k3s has one); without one they do nothing.
 | **airlock** | the watched account's GitHub token, its program token, its database | the manager, its intake, HTTPS on the internet | nothing |
 | **airlock's intake** | the Claude token, its one conversation | the egress proxy and DNS | only airlock |
 | **logs** (the collector) | a token per agent and the manager's, to know whose lines it is sent; the store's writing password | the store on 8123, DNS | the agents and the manager, on 8770 |
-| **logs' store** (ClickHouse) | every agent's transcripts: what each was sent, said, ran and got back; every mailbox's messages, and what the office did | nothing at all | the collector and the agents in `logs.readers`, on 8123 |
+| **logs' store** (ClickHouse) | every agent's transcripts: what each was sent, said, ran and got back; every mailbox's messages, and what the office did | nothing at all | the collector and the agents, on 8123: each agent as a user that sees only its own rows, those in `logs.readers` everyone's |
 | **backup** | the restic password and repository keys; every home, `/shared` and the post office's volume mounted | anywhere (its repository) | nothing |
 
 **Kubernetes credentials.** No agent, program or service gets any, and their pods mount no
@@ -216,8 +216,9 @@ processes, so the container is there for its image, not as a wall.
   conversations with them (DMs, and lines with agents outside the office), every message in the
   channels they are in, private code, and any secret one printed. Well-known kinds of
   credentials are taken out before a line is kept, which is a net and not a promise. An agent
-  sends only as itself and reads nothing back; one in `logs.readers` reads everyone's, so a
-  steered reader can leak everyone's. Name few, or none.
+  sends only as itself and reads only its own back, which the store itself sees to (a user and row
+  policies per agent). One in `logs.readers` reads everyone's, so a steered reader can leak
+  everyone's. Name few, or none.
 - **Cluster administrators** can read everything; an office is as safe as its cluster.
 
 ## Reporting a vulnerability

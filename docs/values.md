@@ -334,14 +334,14 @@ Type: object.
 
 ## logs
 
-the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, and what the office itself does (messages, the router's decisions), in a ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails and why, which programs agents reach for and don't have, how long a message waits. What the agents' homes and the post office's record already hold goes in on the first start. When an agent then starts afresh from a handoff, the transcripts the store has all of are deleted from its home. The logs hold everything the agents see and say, private conversations and any secret one printed among it (well-known kinds of credentials are taken out, which isn't all of them), so nobody reads them but whoever runs the cluster and the agents in readers
+the office's logs (parts/logs): every agent's transcripts and its harness's telemetry, and what the office itself does (messages, the router's decisions), in a ClickHouse of the office's own, to ask about later: tokens, speed and cost by model, what fails and why, which programs agents reach for and don't have, how long a message waits. What the agents' homes and the post office's record already hold goes in on the first start. When an agent then starts afresh from a handoff, the transcripts the store has all of are deleted from its home, and it reads them again with wstack-logs, which shows each agent its own. The logs hold everything the agents see and say, private conversations and any secret one printed among it (well-known kinds of credentials are taken out, which isn't all of them), so nobody reads everyone's but whoever runs the cluster and the agents in readers
 
 Type: object.
 
 | Key | Type | Default | What |
 | --- | --- | --- | --- |
 | `logs.enabled` | boolean | `false` | keep every agent's transcripts and telemetry in a store of the office's own |
-| `logs.readers` | list of string | `[]` | ids of the agents that may read everyone's logs, with wstack-logs |
+| `logs.readers` | list of string | `[]` | ids of the agents that may read everyone's logs with wstack-logs, not only their own |
 | `logs.storage` | string | `50Gi` | the store's volume: ten busy agents make about 5 GB a year |
 | `logs.image` | string | `"docker.io/clickhouse/clickhouse-server:26.12.3.7@sha256:c52c6d004b4aa8e198b915b142604d6cd1f54a7507c8f506b8b22432b9c56507"` | the store's image (ClickHouse) |
 | `logs.resources` | object | `{ requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 2Gi } }` | what the store and the collector may use (raw Kubernetes resources). They give way to the office's essential parts on a full node, and catch up afterwards |

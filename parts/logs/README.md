@@ -6,7 +6,7 @@ reach for and don't have, how long a message waits, and whom the router woke for
 Off by default: `logs.enabled` in the chart.
 
 ```
-desk (each agent's pod) ── transcripts ──▶ collector ──▶ ClickHouse ◀── wstack-logs (logs.readers)
+desk (each agent's pod) ── transcripts ──▶ collector ──▶ ClickHouse ◀── wstack-logs (each agent its own)
 session ────────────────── telemetry ────▶
 manager ── messages, events ─────────────▶
 ```
@@ -34,8 +34,16 @@ would stop when it did.
 
 ## Asking
 
-`wstack-logs "SELECT ..."` in the pod of an agent in `logs.readers`, or without a question for
-the tables and their columns.
+`wstack-logs "SELECT ..."` in an agent's pod, or without a question for the tables and their
+columns. An agent sees its own rows: the store has a user for each, and filters every table by it, so
+the views show no more either. One in `logs.readers` sees everyone's, which `report`, `sweep` and
+`leaks` need, and so do `decisions` and `meta`. In an agent's own older conversations:
+
+```sql
+-- what was said about something, and when
+SELECT ts, sender, text FROM prompts FINAL WHERE text ILIKE '%backup%' ORDER BY ts DESC LIMIT 20;
+SELECT ts, text FROM blocks FINAL WHERE kind = 'text' AND text ILIKE '%backup%' ORDER BY ts DESC LIMIT 20;
+```
 
 `wstack-logs report "Our office" > logs.html` makes a page of the last 7, 30 and 90 days
 ([report.ts](report.ts)): tokens and cost, the models side by side, what fails and why, missing
