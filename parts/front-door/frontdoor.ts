@@ -23,6 +23,7 @@
 import { readFileSync } from 'node:fs'
 import { createConnector, MCP_PATH } from './connector.ts'
 import { followKeysFiles, Keys } from './keys.ts'
+import { SignIn } from './oauth.ts'
 import { JOB_ID, LINE_ID, MAX_OUTPUT, MAX_TEXT, MAX_WAIT_SECONDS } from './protocol.ts'
 
 export type Config = {
@@ -36,8 +37,8 @@ export type Config = {
   keysFile?: string | string[]
   /** The built wstack CLI (dist/wstack.mjs), handed out at /wstack.mjs. */
   client?: string
-  /** The connector for apps (connector.ts), on a port of its own; without it there is none. */
-  connector?: { port?: number }
+  /** The connector for apps (connector.ts), on a port of its own, and where the apps reach it; without it there is none. */
+  connector?: { port?: number; publicUrl: string }
 }
 
 /** The post office, as this program reaches it: its address and the program token. */
@@ -187,16 +188,21 @@ export function createApp(config: Config, deps: Deps) {
     },
   })
 
+  const signIn = config.connector ? new SignIn({ publicUrl: config.connector.publicUrl, keys, now, log }) : null
+
   return {
     /** What the connector's port serves. */
     async connect(req: Request): Promise<Response> {
       const path = new URL(req.url).pathname
       if (path === '/healthz') return new Response('ok\n')
-      if (path !== MCP_PATH) return fail(404, 'nothing here')
-      const caller = keys.whoIs(bearer(req))
-      if (!caller) return new Response(JSON.stringify({ error: 'a front door key is needed' }), { status: 401, headers: { 'content-type': 'application/json', 'www-authenticate': 'Bearer' } })
-      if (!take(`r:${caller}`, RATES.requests)) return fail(429, 'too many requests; slow down')
+      if (!signIn) return fail(404, 'this door has no connector')
       try {
+        if (path !== MCP_PATH) return (await signIn.fetch(req)) ?? fail(404, 'nothing here')
+        // an app that signed in brings a token; one that can be given a key may just send that
+        const token = bearer(req)
+        const caller = keys.whoIs(token) ?? signIn.whoIs(token)
+        if (!caller) return Response.json({ error: 'sign in, or send a front door key' }, { status: 401, headers: { 'www-authenticate': signIn.challenge(token !== '') } })
+        if (!take(`r:${caller}`, RATES.requests)) return fail(429, 'too many requests; slow down')
         return await connector.fetch(req, caller)
       } catch (e) {
         log(`connector: ${String(e)}`)

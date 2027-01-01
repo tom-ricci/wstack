@@ -18,7 +18,7 @@ function office() {
   lines.setAgents(() => [{ id: 'ada', name: 'Ada', botId: 'botA' }, { id: 'bo', name: 'Bo', botId: 'botB' }])
   const keys = new Keys(join(dir, 'keys.sqlite'))
   const postOffice = (async (input: string | URL | Request, init?: RequestInit) => (await lines.fetch(new Request(input, init), 'front-door'))!) as typeof fetch
-  const app = createApp({ db: '', publicUrl: 'http://door.test', connector: {} }, { keys, log: () => {}, postOffice: { url: 'http://po', token: 't', fetch: postOffice } })
+  const app = createApp({ db: '', publicUrl: 'http://door.test', connector: { publicUrl: 'https://connect.test' } }, { keys, log: () => {}, postOffice: { url: 'http://po', token: 't', fetch: postOffice } })
   const server = Bun.serve({ port: 0, fetch: app.connect })
   open.push(server)
   const url = new URL(`http://localhost:${server.port}/mcp`)
