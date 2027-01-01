@@ -25,7 +25,7 @@ import type {
 /** A line's id: "line-" and 8 lowercase letters or digits. */
 export const LINE_ID = /^line-[a-z0-9]{8}$/
 /** A caller's name: what a person would call that agent. */
-export const CALLER = /^[\w .·@()-]{1,60}$/
+export const CALLER = /^[\w .·@()+-]{1,60}$/
 /** The id a caller's messages have as their author, so the harness knows them (classify.ts). */
 export const callerId = (name: string) => `cli:${name}`
 export const isCallerId = (id: string) => id.startsWith('cli:')

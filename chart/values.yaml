@@ -217,10 +217,19 @@ frontDoor:
   # the connector: apps like Claude and ChatGPT, by text or by voice, send the agents messages and read
   # their answers (parts/front-door/README.md). The apps call it from the internet, so it has a port and a
   # Service of its own, front-door-connector on 8781, with nothing else of the door's. A person signs
-  # an app in with a front door key
+  # an app in with a front door key, or through Cloudflare Access (access)
   connector:
     # its https address, without a path, where a tunnel or an ingress serves that Service. Empty: no connector
     publicUrl: ""
+    # with an Access application with Managed OAuth in front of that address, a person signs in there, and
+    # the connector takes nothing but Access's signed token: no front door key. Set both or neither. The
+    # application's policy says who gets in, and each person's email is their name to the agents
+    access:
+      # the Zero Trust team's domain, such as example.cloudflareaccess.com. The egress proxy then lets
+      # the door fetch Access's signing keys from it
+      team: ""
+      # the application's AUD tag (64 hex digits)
+      audience: ""
 # web_read (parts/post-office/web.ts): an agent reads a public page its own fetch couldn't get
 # (blocked, a captcha, a page JavaScript builds) through context.dev. The post office holds the
 # key and agents never see it. Without keySecret, agents don't get the tool

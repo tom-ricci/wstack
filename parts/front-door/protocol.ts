@@ -14,7 +14,7 @@ export const LINE_ID = /^line-[a-z0-9]{8}$/
 export const KEY = /^sbk_[A-Za-z0-9]{40}$/
 
 /** A key's name: the caller's name, as the office's agents see it ("a line with <name>"). */
-export const NAME = /^[\w .·@()-]{1,60}$/
+export const NAME = /^[\w .·@()+-]{1,60}$/
 
 export const MAX_TEXT = 16_000
 

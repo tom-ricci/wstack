@@ -218,6 +218,35 @@ describe.skipIf(!helm)('the Helm chart', () => {
     for (const publicUrl of ['http://connect.test', 'https://connect.test/mcp']) expect(() => connected({ publicUrl })).toThrow()
   })
 
+  test('the connector behind Cloudflare Access: what checks its tokens, and the way to its signing keys', () => {
+    const publicUrl = 'https://connect.test'
+    const access = { team: 'example.cloudflareaccess.com', audience: 'ab'.repeat(32) }
+    const connected = (connector: object, enabled = true) => render({ ...team, frontDoor: { enabled, publicUrl: 'https://door.test', connector } })
+    const allowed = (docs: any[]) => find(docs, 'ConfigMap', 'egress-proxy').data!['allow']!.trim().split('\n').map((l: string) => l.trim())
+    const atProxy = (docs: any[]) => find(docs, 'NetworkPolicy', 'egress-proxy').spec.ingress[0].from.map((f: any) => f.podSelector.matchLabels)
+    const door = { 'wstack/role': 'program', 'wstack/agent': 'front-door' }
+
+    const docs = connected({ publicUrl, access })
+    expect(JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!).connector.access).toEqual({ ...access, proxy: 'http://egress-proxy.crew.svc:3128' })
+    expect(allowed(docs)).toEqual(['^api\\.anthropic\\.com:443$', '^example\\.cloudflareaccess\\.com:443$'])
+    expect(atProxy(docs)).toEqual([{ 'wstack/egress': 'anthropic' }, door])
+    const out = find(docs, 'NetworkPolicy', 'front-door-access').spec
+    expect(out.podSelector.matchLabels).toEqual(door)
+    expect(find(docs, 'Deployment', 'front-door').spec.template.metadata.labels).toMatchObject(door)
+    expect(out.egress).toEqual([{ to: [{ podSelector: { matchLabels: { 'wstack/role': 'egress-proxy' } } }], ports: [{ port: 3128 }] }])
+
+    // without it, or without a connector for it, the door has no way out and the proxy lets through nothing more
+    for (const off of [connected({ publicUrl }), connected({ publicUrl: '', access }), connected({ publicUrl, access }, false)]) {
+      expect(allowed(off)).toEqual(['^api\\.anthropic\\.com:443$'])
+      expect(atProxy(off)).toEqual([{ 'wstack/egress': 'anthropic' }])
+      expect(off.some(d => d.metadata.name === 'front-door-access')).toBe(false)
+    }
+    // half of it would check nobody
+    expect(() => connected({ publicUrl, access: { team: access.team } })).toThrow(/team and audience/)
+    expect(() => connected({ publicUrl, access: { audience: access.audience } })).toThrow(/team and audience/)
+    expect(() => connected({ publicUrl, access: { ...access, team: 'example.com' } })).toThrow()
+  })
+
   test("the front door's keys from the values: by hash, and a change doesn't restart it", () => {
     const door = (keys?: object) => render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://door.test', ...(keys ? { keys } : {}) } })
     const hash = 'ab'.repeat(32)
