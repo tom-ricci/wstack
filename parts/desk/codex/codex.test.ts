@@ -257,13 +257,15 @@ describe.skipIf(!CODEX)('the Codex harness, with codex app-server', () => {
     r.host.send('hello')
     // every request carries the whole conversation: each output once
     const outputs = () => [...new Set(o.fake.requests.flatMap(q => ((q as { input?: { type?: string; output?: unknown }[] }).input ?? []).filter(i => i.type === 'function_call_output').map(i => JSON.stringify(i.output))))]
-    for (let i = 0; i < 100 && !outputs().some(x => x.includes('limit')); i++) await Bun.sleep(100)
+    // who was offered spawn_agent, request by request
+    const offers = () => o.fake.requests.map(q => JSON.stringify((q as { tools?: unknown }).tools ?? []).includes('spawn_agent'))
+    // the subagent's own request may come after the refusal: wait for both
+    for (let i = 0; i < 100 && !(outputs().some(x => x.includes('limit')) && offers().includes(false)); i++) await Bun.sleep(100)
     // the second at once is refused
     expect(outputs().filter(x => x.includes('agent_id'))).toHaveLength(1)
     expect(outputs().some(x => x.includes('agent thread limit reached'))).toBe(true)
     // depth 1: the subagent is offered no spawn_agent of its own
-    const offers = o.fake.requests.map(q => JSON.stringify((q as { tools?: unknown }).tools ?? []).includes('spawn_agent'))
-    expect(offers).toContain(false)
+    expect(offers()).toContain(false)
   }, 30_000)
 
   test('without fast mode, no service tier', async () => {
