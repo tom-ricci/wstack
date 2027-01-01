@@ -196,6 +196,28 @@ describe.skipIf(!helm)('the Helm chart', () => {
     expect(JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!).keysFile).toEqual(['/config/keys.json'])
   })
 
+  test('the connector for apps: a port and a Service of its own, off without an address', () => {
+    const connected = (connector: object) => render({ ...team, frontDoor: { enabled: true, publicUrl: 'http://100.64.0.5:8780', from: ['100.64.0.0/10'], connector } })
+    const docs = connected({ publicUrl: 'https://connect.test' })
+    expect(JSON.parse(find(docs, 'ConfigMap', 'front-door').data!['front-door.json']!).connector).toEqual({ port: 8781, publicUrl: 'https://connect.test' })
+    expect(find(docs, 'Deployment', 'front-door').spec.template.spec.containers[0].ports).toEqual([{ containerPort: 8780 }, { containerPort: 8781 }])
+    const service = find(docs, 'Service', 'front-door-connector').spec
+    expect(service.ports).toEqual([{ port: 8781 }])
+    expect(service.type).toBeUndefined()
+    expect(service.selector).toEqual(find(docs, 'Service', 'front-door').spec.selector)
+    // the door's own port stays where it was: the VPN only, and not through the connector's Service
+    expect(find(docs, 'Service', 'front-door').spec.ports).toEqual([{ port: 8780 }])
+    const ingress = find(docs, 'NetworkPolicy', 'front-door').spec.ingress
+    expect(ingress[0]).toMatchObject({ from: [{ ipBlock: { cidr: '100.64.0.0/10' } }, {}], ports: [{ port: 8780 }] })
+    expect(ingress.slice(1)).toEqual([{ ports: [{ port: 8781 }] }])
+
+    const off = connected({ publicUrl: '' })
+    expect(JSON.parse(find(off, 'ConfigMap', 'front-door').data!['front-door.json']!).connector).toBeUndefined()
+    expect(off.some(d => d.metadata.name === 'front-door-connector')).toBe(false)
+    expect(find(off, 'NetworkPolicy', 'front-door').spec.ingress).toHaveLength(1)
+    for (const publicUrl of ['http://connect.test', 'https://connect.test/mcp']) expect(() => connected({ publicUrl })).toThrow()
+  })
+
   test("the front door's keys from the values: by hash, and a change doesn't restart it", () => {
     const door = (keys?: object) => render({ ...team, frontDoor: { enabled: true, publicUrl: 'https://door.test', ...(keys ? { keys } : {}) } })
     const hash = 'ab'.repeat(32)

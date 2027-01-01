@@ -97,6 +97,10 @@ function start(o: StartOptions): HarnessSession {
       // goes to the admins as a card, and a question for a person is turned back to be asked on
       // Discord
       ...MODES[o.permissions],
+      // the connectors of the Claude account an agent is signed in to come with it. wstack's own
+      // (parts/front-door/connector.ts) is how that account's person talks to the office: an agent
+      // would speak as them there, and mark their answers as read. It has the office's own tools
+      disallowedTools: ['mcp__claude_ai_wstack'],
       ...(o.resume ? { continue: true } : {}),
       // fast mode (the chart's fast): quicker answers, which use the plan's limits faster
       ...(process.env.WSTACK_FAST === '1' ? { extraArgs: { 'fast-mode': 'on' } } : {}),

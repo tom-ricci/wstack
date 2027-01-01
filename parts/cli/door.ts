@@ -9,7 +9,8 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { API, KEY, LINE_ID, MAX_WAIT_SECONDS, type Inbox, type Line, type LineMessage, type Me } from '@wstack/front-door/protocol.ts'
+import { API, KEY, LINE_ID, MAX_WAIT_SECONDS, type Inbox, type Line, type Me } from '@wstack/front-door/protocol.ts'
+import { news, showLine, STATUS } from '@wstack/front-door/words.ts'
 
 export const HELP = `talk to an office's agents through its front door, each on a line of your own
 
@@ -118,27 +119,6 @@ async function call<T>(s: { url: string; key: string }, method: string, path: st
   return data as T
 }
 
-const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
-
-function said(m: LineMessage): string {
-  if (m.from === 'caller') return m.outcome === 'done' || m.outcome === 'no_reply_needed' ? `[${stamp(m.at)}] you (marked ${m.outcome === 'done' ? 'done' : 'no reply needed'}):\n${m.text}` : `[${stamp(m.at)}] you:\n${m.text}`
-  return `[${stamp(m.at)}] ${m.author}${m.edited ? ' (edited)' : ''}:\n${m.text}`
-}
-
-const STATUS: Record<Line['status'], string> = {
-  waiting: 'waiting: the agent has not taken it up yet',
-  seen: 'seen: the agent is on it',
-  answered: 'answered',
-  done: 'marked done, with nothing to say',
-  no_reply_needed: 'marked as needing no reply',
-}
-
-function showLine(line: Line, all = false): string {
-  const head = `${line.id}: a line with ${line.agentName}, ${STATUS[line.status]}${all ? `, opened ${stamp(line.created)}` : ''}`
-  const news = all ? line.messages : line.messages.filter(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
-  return [head, ...news.map(said)].join('\n\n')
-}
-
 /** Where this caller has read up to: on each line, and in the inbox. */
 type Cursors = { inbox?: number; lines?: Record<string, number> }
 const cursorPath = () => join(dirname(configPath()), 'lines.json')
@@ -167,8 +147,8 @@ async function waitOn(s: { url: string; key: string }, id: string, seconds: numb
   for (;;) {
     const chunk = Math.min(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)), MAX_WAIT_SECONDS)
     const line = await call<Line>(s, 'GET', `/lines/${id}?${new URLSearchParams({ after: String(after), timeout: String(chunk) })}`, undefined, (chunk + 20) * 1000)
-    const news = line.messages.some(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
-    if (news || Date.now() >= deadline) return line
+    const found = line.messages.some(news)
+    if (found || Date.now() >= deadline) return line
   }
 }
 
@@ -191,10 +171,10 @@ export async function main(argv: string[], print: (s: string) => void = s => con
   const answer = async (s: { url: string; key: string }, line: Line, seconds: number): Promise<number> => {
     const after = readCursors().lines?.[line.id] ?? line.cursor
     const got = await waitOn(s, line.id, seconds, after)
-    const news = got.messages.some(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
-    if (news) readLine(got)
-    emit(got, news ? showLine(got) : `nothing from ${got.agentName} yet (${STATUS[got.status]}). keep waiting: wstack wait ${got.id}`)
-    return news ? 0 : 3
+    const found = got.messages.some(news)
+    if (found) readLine(got)
+    emit(got, found ? showLine(got) : `nothing from ${got.agentName} yet (${STATUS[got.status]}). keep waiting: wstack wait ${got.id}`)
+    return found ? 0 : 3
   }
 
   try {
@@ -267,10 +247,10 @@ export async function main(argv: string[], print: (s: string) => void = s => con
         const after = flags.after !== undefined ? Number(flags.after) : (readCursors().lines?.[id] ?? 0)
         if (!Number.isInteger(after)) throw new Usage('--after takes a cursor')
         const got = await waitOn(s, id, waitSeconds(flags.timeout), after)
-        const news = got.messages.some(m => m.from === 'agent' || m.outcome === 'done' || m.outcome === 'no_reply_needed')
-        if (news) readLine(got)
-        emit(got, news ? showLine(got) : `nothing from ${got.agentName} yet (${STATUS[got.status]}). keep waiting: wstack wait ${id}`)
-        return news ? 0 : 3
+        const found = got.messages.some(news)
+        if (found) readLine(got)
+        emit(got, found ? showLine(got) : `nothing from ${got.agentName} yet (${STATUS[got.status]}). keep waiting: wstack wait ${id}`)
+        return found ? 0 : 3
       }
 
       case 'inbox': {

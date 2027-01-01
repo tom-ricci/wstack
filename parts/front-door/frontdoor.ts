@@ -13,12 +13,17 @@
  *   bun frontdoor.ts keys list | revoke <name>
  *                                         with --computer, a computer's key instead
  *
+ * With `connector`, it also serves its lines as an MCP server for apps like Claude and ChatGPT, on a
+ * port of its own, so that only that can be put on the internet (connector.ts).
+ *
  * The keys verbs are what `wstack door keys` runs, through kubectl exec: whoever may exec into
  * this pod is an admin.
  */
 
 import { readFileSync } from 'node:fs'
+import { createConnector, MCP_PATH } from './connector.ts'
 import { followKeysFiles, Keys } from './keys.ts'
+import { SignIn } from './oauth.ts'
 import { JOB_ID, LINE_ID, MAX_OUTPUT, MAX_TEXT, MAX_WAIT_SECONDS } from './protocol.ts'
 
 export type Config = {
@@ -32,6 +37,8 @@ export type Config = {
   keysFile?: string | string[]
   /** The built wstack CLI (dist/wstack.mjs), handed out at /wstack.mjs. */
   client?: string
+  /** The connector for apps (connector.ts), on a port of its own, and where the apps reach it; without it there is none. */
+  connector?: { port?: number; publicUrl: string }
 }
 
 /** The post office, as this program reaches it: its address and the program token. */
@@ -52,6 +59,7 @@ const RATES = { requests: { size: 120, perMs: 60_000 }, messages: { size: 60, pe
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
 const fail = (status: number, error: string) => json({ error }, status)
+const bearer = (req: Request) => /^Bearer +(\S+)\s*$/i.exec(req.headers.get('authorization') ?? '')?.[1] ?? ''
 
 export function installScript(publicUrl: string): string {
   const url = publicUrl.replace(/\/+$/, '')
@@ -121,6 +129,8 @@ export function createApp(config: Config, deps: Deps) {
 
   const waitQuery = (url: URL) => {
     const q: Record<string, string> = {}
+    const latest = url.searchParams.get('latest')
+    if (latest && /^\d+$/.test(latest)) q.latest = latest
     const after = url.searchParams.get('after')
     if (after && /^\d+$/.test(after)) q.after = after
     const timeout = Number(url.searchParams.get('timeout') ?? 0)
@@ -168,7 +178,38 @@ export function createApp(config: Config, deps: Deps) {
     return fail(404, 'no such endpoint')
   }
 
+  const connector = createConnector({
+    db: keys.db,
+    now,
+    call: (caller, method, path, sent) => {
+      const url = new URL(path, 'http://door')
+      const req = new Request(url, { method, ...(sent === undefined ? {} : { body: JSON.stringify(sent) }) })
+      return handle(req, url, caller, url.pathname.split('/').filter(Boolean))
+    },
+  })
+
+  const signIn = config.connector ? new SignIn({ publicUrl: config.connector.publicUrl, keys, now, log }) : null
+
   return {
+    /** What the connector's port serves. */
+    async connect(req: Request): Promise<Response> {
+      const path = new URL(req.url).pathname
+      if (path === '/healthz') return new Response('ok\n')
+      if (!signIn) return fail(404, 'this door has no connector')
+      try {
+        if (path !== MCP_PATH) return (await signIn.fetch(req)) ?? fail(404, 'nothing here')
+        // an app that signed in brings a token; one that can be given a key may just send that
+        const token = bearer(req)
+        const caller = keys.whoIs(token) ?? signIn.whoIs(token)
+        if (!caller) return Response.json({ error: 'sign in, or send a front door key' }, { status: 401, headers: { 'www-authenticate': signIn.challenge(token !== '') } })
+        if (!take(`r:${caller}`, RATES.requests)) return fail(429, 'too many requests; slow down')
+        return await connector.fetch(req, caller)
+      } catch (e) {
+        log(`connector: ${String(e)}`)
+        return fail(500, 'the door failed; try again')
+      }
+    },
+
     async fetch(req: Request): Promise<Response> {
       const url = new URL(req.url)
       const path = url.pathname.replace(/\/+$/, '') || '/'
@@ -187,8 +228,7 @@ export function createApp(config: Config, deps: Deps) {
       }
       const parts = path.split('/').filter(Boolean).map(decodeURIComponent)
       if (parts[0] !== 'v1') return fail(404, 'no such endpoint')
-      const auth = req.headers.get('authorization') ?? ''
-      const key = auth.startsWith('Bearer ') ? auth.slice(7).trim() : ''
+      const key = bearer(req)
       if (parts[1] === 'computer') {
         const name = key ? keys.whoIs(key, 'computer') : null
         if (!name) return fail(401, "a computer's key is needed: Authorization: Bearer wck_...")
@@ -250,4 +290,8 @@ if (import.meta.main) {
   const app = createApp(config, { keys, postOffice: { url, token } })
   const server = Bun.serve({ hostname: config.host ?? '0.0.0.0', port: config.port ?? 8780, idleTimeout: MAX_WAIT_SECONDS + 20, fetch: app.fetch })
   console.error(`wstack front door: listening on ${server.hostname}:${server.port}, for the post office at ${url}`)
+  if (config.connector) {
+    const apps = Bun.serve({ hostname: config.host ?? '0.0.0.0', port: config.connector.port ?? 8781, idleTimeout: MAX_WAIT_SECONDS + 20, maxRequestBodySize: 256 * 1024, fetch: app.connect })
+    console.error(`wstack front door: the connector for apps is on ${apps.hostname}:${apps.port}`)
+  }
 }

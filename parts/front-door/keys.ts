@@ -100,7 +100,11 @@ export class Keys {
   whoIs(key: string, kind: KeyKind = 'caller'): string | null {
     // a hash can be of anything, a key made wrong (sbk_ and nothing after it) too
     if (!FORMAT[kind].test(key)) return null
-    const hash = hashKey(key)
+    return this.whoHas(hashKey(key), kind)
+  }
+
+  /** The same by a key's hash, for what was handed out on a key (oauth.ts). */
+  whoHas(hash: string, kind: KeyKind = 'caller'): string | null {
     const file = this.fileKeys.get(hash)
     if (file) return kindOf(file) === kind ? file.name : null
     return (this.db.query(`SELECT name FROM ${TABLE[kind]} WHERE hash = ?`).get(hash) as { name: string } | null)?.name ?? null
