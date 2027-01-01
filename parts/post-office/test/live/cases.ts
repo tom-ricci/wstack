@@ -90,6 +90,14 @@ export const FAMILIES = {
     ],
     expect: 'all',
   }),
+  /** One agent is asked, and then everyone is told to do the same: the others have to find out what. */
+  'same-for-all': r => ({
+    steps: [
+      { at: 0, text: `${mention(r.pick(AGENTS))} ${r.pick(['tea or coffee?', 'which season suits you best?', 'name a city worth a visit.'])}` },
+      { at: 30, text: r.pick(['Same for the rest of you', 'Now all of you, same thing', 'and everybody else too please']) },
+    ],
+    expect: 'all',
+  }),
   /** A greeting first and the question after it. */
   'split-question': r => {
     const [q, at] = [fact(r), r.pick([2, 4, 8])]
@@ -126,6 +134,18 @@ export const FAMILIES = {
       ['Cleo', 'Is it a bad idea to deploy on a Friday afternoon?'],
     ] as const)
     return { steps: [{ at: 0, text }], expect: { agent } }
+  },
+  /** A question, then why it was asked: the reason asks for nothing, so it is no second agent's work. */
+  reason: r => {
+    const [agent, text, why] = r.pick([
+      ['Ada', 'Does a foreign key come with an index of its own?', 'I have a migration to write after lunch'],
+      ['Ada', 'Is it fine to store prices as floats?', 'because the import gives me decimals'],
+      ['Ben', 'Should a link look different from a button?', 'then I know what to draw for the help page'],
+      ['Ben', 'Is light grey text on white readable enough?', "it's for the small print under the form"],
+      ['Cleo', 'Do I need to restart nginx after a new certificate?', "tonight's checklist has a gap there"],
+      ['Cleo', 'Can I test a backup without touching the live server?', "I'd like to try one this week"],
+    ] as const)
+    return { steps: [{ at: 0, text }, { at: r.pick([3, 6, 10]), text: why }], expect: { agent } }
   },
   /** Only the agent that was told something can answer it. */
   knowledge: r => {
