@@ -279,6 +279,8 @@ export class Lines {
       if (m === 'POST' && path === '/lines') return json(this.open(program, await body(request)), 201)
       if (m === 'GET' && path === '/lines') {
         const caller = checkCaller(url.searchParams.get('caller'))
+        const latest = Number(url.searchParams.get('latest') ?? 0)
+        if (latest > 0) return json({ lines: this.latest(program, caller, Math.min(Math.floor(latest), 50)) })
         return json(await this.inbox(program, caller, Number(url.searchParams.get('after') ?? 0), seconds(url)))
       }
       if (m === 'GET' && path === '/lines/agents') return json({ agents: this.agents().map(a => ({ id: a.id, name: a.name })) })
@@ -344,6 +346,17 @@ export class Lines {
     const found = (await this.until(fresh, timeout)) ?? []
     const cursor = Math.max(after, ...lines().map(l => this.view(l).cursor))
     return { lines: found, cursor }
+  }
+
+  /** A caller's lines that something was last said on, newest first, each with only its last message. */
+  private latest(program: string, caller: string, limit: number): LineView[] {
+    const rows = this.db
+      .query('SELECT l.* FROM lines l JOIN messages m ON m.line = l.id WHERE l.program = ? AND l.caller = ? GROUP BY l.id ORDER BY MAX(m.seq) DESC LIMIT ?')
+      .all(program, caller, limit) as LineRow[]
+    return rows.map(l => {
+      const view = this.view(l)
+      return { ...view, messages: view.messages.slice(-1) }
+    })
   }
 
   private async until<T>(check: () => T | null, timeout: number): Promise<T | null> {
