@@ -44,11 +44,17 @@ export class Access {
     })
   }
 
+  /** Who a request is from. The log says why one is refused, which the app's person doesn't get to see; never the token. */
   async whoIs(req: Request): Promise<Who> {
+    const refuse = (status: 401 | 403, error: string, why: string): Who => {
+      this.deps.log(`connector: refused a request: ${why}`)
+      return { status, error }
+    }
     const token = req.headers.get(ASSERTION)
-    if (!token) return { status: 401, error: 'sign in through Cloudflare Access' }
-    if (token.length > MAX_TOKEN) return { status: 401, error: "the Access token isn't valid" }
+    if (!token) return refuse(401, 'sign in through Cloudflare Access', 'no Access token, so it has not come through Access')
+    if (token.length > MAX_TOKEN) return refuse(401, "the Access token isn't valid", 'its Access token is too long')
     let email: unknown
+    let claims: string[]
     try {
       const { payload } = await jwtVerify(token, this.signers, {
         issuer: `https://${this.config.team}`,
@@ -59,15 +65,19 @@ export class Access {
         currentDate: new Date(this.deps.now()),
       })
       email = payload.email
+      claims = Object.keys(payload)
     } catch (e) {
       // what jose itself finds wrong is the token's fault, but for keys it couldn't get
-      if (e instanceof errors.JOSEError && !(e instanceof errors.JWKSTimeout) && e.code !== 'ERR_JOSE_GENERIC') return { status: 401, error: "the Access token isn't valid" }
+      if (e instanceof errors.JOSEError && !(e instanceof errors.JWKSTimeout) && e.code !== 'ERR_JOSE_GENERIC') {
+        const claim = e instanceof errors.JWTClaimValidationFailed || e instanceof errors.JWTExpired ? ` (${e.claim}: ${e.reason})` : ''
+        return refuse(401, "the Access token isn't valid", `its Access token isn't valid: ${e.code}${claim}`)
+      }
       this.deps.log(`connector: Access's signing keys could not be fetched: ${e instanceof Error ? e.message : e}`)
       return { status: 503, error: "the Access token can't be checked right now; try again" }
     }
     // a service token has no email: it is a machine's, and this is for people's apps
     const caller = typeof email === 'string' ? email.toLowerCase() : ''
-    if (!caller.includes('@') || !NAME.test(caller)) return { status: 403, error: 'the Access token names no person' }
+    if (!caller.includes('@') || !NAME.test(caller)) return refuse(403, 'the Access token names no person', `its Access token has no email to call it by, only ${claims.join(', ')}`)
     return { caller }
   }
 }

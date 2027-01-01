@@ -59,7 +59,7 @@ describe('the connector behind Cloudflare Access', () => {
   })
 
   test('without a good token nobody gets in, and the post office hears nothing', async () => {
-    const { ask, callers } = connector()
+    const { ask, callers, logged } = connector()
     const none = await ask({})
     expect(none.status).toBe(401)
     // where to sign in is for Access to say, which stands in front
@@ -75,14 +75,21 @@ describe('the connector behind Cloudflare Access', () => {
     }
     for (const [what, value] of Object.entries(bad)) expect([what, (await ask({ [ASSERTION]: value })).status]).toEqual([what, 401])
     expect(callers).toEqual([])
+    // the log says what was wrong, and never the token
+    expect(logged[0]).toContain('no Access token')
+    expect(logged.join('\n')).toContain('ERR_JWT_CLAIM_VALIDATION_FAILED (aud: check_failed)')
+    expect(logged.join('\n')).toContain('ERR_JWT_EXPIRED (exp: check_failed)')
+    for (const value of Object.values(bad)) expect(logged.join('\n')).not.toContain(value.slice(0, 40))
   })
 
   test('a token without a person is refused: a service token is a machine', async () => {
-    const { ask, callers } = connector()
+    const { ask, callers, logged } = connector()
     for (const claims of [{ email: undefined, common_name: 'abc.access' }, { email: '' }, { email: 'kim' }, { email: ['kim@example.com'] }, { email: 'kim@example.com\nadmin' }]) {
       expect((await ask({ [ASSERTION]: await token({ claims }) })).status).toBe(403)
     }
     expect(callers).toEqual([])
+    expect(logged[0]).toContain('common_name')
+    expect(logged[0]).not.toContain('abc.access')
   })
 
   test("a front door key doesn't work, and there is no sign-in of the door's own", async () => {
