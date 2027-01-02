@@ -83,7 +83,8 @@ else, no Discord. To the agents it is a `cli` like any caller, so what it says i
 **Turning it on.** The apps call from their own servers, so the connector has to be on the internet. It
 therefore has a port of its own, 8781, where none of the rest of the door is. Give
 `frontDoor.connector.publicUrl` an https address, and point a tunnel or an ingress for it at the Service
-`front-door-connector`. Put no other login in front of it: the apps couldn't get past one.
+`front-door-connector`. Put no login in front of it that the apps couldn't get past. The one they can is
+Cloudflare Access with Managed OAuth, and the connector has to know of it ([below](#with-cloudflare-access)).
 
 **Adding it to an app.** Make a key for each app (`wstack door keys add "claude app"`): the agents see its
 name, and revoking it signs that app out. Then add a custom connector with the address
@@ -100,6 +101,29 @@ itself and sends you to the page, and the key you paste there gets it tokens: on
 and one to renew it, which changes at every use and ends after 90 days without one. Only Claude,
 ChatGPT and apps on your own computer can be sent back to with a code. A client that can send a header needs none
 of that: a front door key works as its `Bearer` token.
+
+### With Cloudflare Access
+
+In place of a key, a person can sign in to the connector through [Cloudflare
+Access](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/).
+With its Managed OAuth, Access is the OAuth server: nobody it doesn't let in reaches the connector at
+all, and there is no key to make or paste.
+
+1. Make a self-hosted Access application for the connector's address, with a policy that allows the
+   emails that may come in, and turn on Managed OAuth. Allow the apps' redirect URIs there
+   (`https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback` for Claude),
+   or they can't register. The grant's session is how long an app stays signed in.
+2. Give the chart `frontDoor.connector.access`: your team's domain (`team`) and the application's AUD tag
+   (`audience`).
+
+The connector then checks the token Access signs for every request ([access.ts](access.ts)), and takes
+nothing else: no front door key, and none of its own sign-in. The agents see a person's email as the
+caller's name. A service token gets in nowhere, since it names no person. Access's policy alone says who
+gets in, so taking someone out of it is how they are kept out.
+
+The keys Access signs with come from your team's domain, through the office's egress proxy, which lets
+that host through for it. The proxy has one list for everyone who uses it, so the door could then reach
+the model services' hosts too.
 
 ## For a person's computer
 

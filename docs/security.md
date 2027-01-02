@@ -41,7 +41,8 @@ pod). Nothing else is: not members, not the agents, not the models.
   written on their own lines. What they write reaches an agent as a `cli`'s: a peer's request,
   never an approval, under the same loop check and hourly limit as agents talking among themselves.
   An app signed in to the [connector](../parts/front-door/README.md#for-claude-and-chatgpt-the-connector)
-  is such a caller. Its company sees what goes over its lines.
+  is such a caller, also when its person signed in through Cloudflare Access: their email is then the
+  caller's name, and no more than that. Its company sees what goes over its lines.
 - **A computer's key** (`wck_`, for its [daemon](../parts/daemon/README.md)) lets its holder pose as
   that computer: see the commands agents send it, with the admins' messages that go along, and answer
   them. It can't open lines.
@@ -63,10 +64,10 @@ cluster (k3s has one); without one they do nothing.
 | --- | --- | --- | --- |
 | **agent** (`agent-<id>-0`) | its link token, the office's Claude token (or its own full login, for Remote Control), its GitHub token, its `secrets-<id>` files, its signing key, its home and `/shared` | the manager's link port, DNS, the internet except private ranges; with `network.lan`, private ranges too; with `network.coworkers`, the other coworkers on any port. 100.64/10 (meshes) stays reachable | coworkers (with `network.coworkers`), and the `from` ranges of its `ports` |
 | **manager** (post office, office bot) | every agent's bot token and link token, the programs' tokens, the office bot's token, every mailbox's record and the lines, and with `logs.enabled` its token for the logs. No Claude login | the router, the converter, the logs' collector on 8770, DNS, HTTPS anywhere (Discord, and the Kubernetes API) | agents and programs on 8765 |
-| **front door** | the callers' and computers' keys and the connector's tokens (hashes), and its program token. No bot token, no Claude login | the manager's 8765, DNS | on 8780: `frontDoor.from` (and k3s's ServiceLB pods), or anywhere in the cluster without it. With `frontDoor.connector`, also on 8781 (its MCP server and sign-in only): the internet, through your tunnel or ingress |
+| **front door** | the callers' and computers' keys and the connector's tokens (hashes), and its program token. No bot token, no Claude login | the manager's 8765, DNS; with `frontDoor.connector.access`, the egress proxy, for Access's signing keys | on 8780: `frontDoor.from` (and k3s's ServiceLB pods), or anywhere in the cluster without it. With `frontDoor.connector`, also on 8781 (its MCP server and sign-in only): the internet, through your tunnel or ingress |
 | **converter** | nothing of its own: the files it is handed | nothing at all (not even DNS) | only the manager, on 8767 |
 | **router** | the Claude token | the egress proxy and DNS | only the manager |
-| **egress proxy** | nothing | HTTPS (CONNECT on 443) to `egressProxy.allow`, and DNS | only pods labelled `wstack/egress: anthropic` |
+| **egress proxy** | nothing | HTTPS (CONNECT on 443) to `egressProxy.allow` (and the Access team's domain, with `frontDoor.connector.access`), and DNS | pods labelled `wstack/egress: anthropic`, and the front door with `frontDoor.connector.access` |
 | **programs** (idle nudge, schedule) | their program token | the manager's port and DNS | nothing |
 | **airlock** | the watched account's GitHub token, its program token, its database | the manager, its intake, HTTPS on the internet | nothing |
 | **airlock's intake** | the Claude token, its one conversation | the egress proxy and DNS | only airlock |

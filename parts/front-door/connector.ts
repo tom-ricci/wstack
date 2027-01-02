@@ -7,7 +7,7 @@
  * listens on a port of its own, where there is nothing else of the door's: not the API, not what a
  * computer's daemon asks.
  *
- * It keeps no sessions: every request carries its key, and is answered by itself.
+ * It keeps no sessions: every request says who it is from (oauth.ts, access.ts), and is answered by itself.
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'

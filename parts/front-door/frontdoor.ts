@@ -20,7 +20,9 @@
  * this pod is an admin.
  */
 
+import type { JWTVerifyGetKey } from 'jose'
 import { readFileSync } from 'node:fs'
+import { Access, type AccessConfig } from './access.ts'
 import { createConnector, MCP_PATH } from './connector.ts'
 import { followKeysFiles, Keys } from './keys.ts'
 import { SignIn } from './oauth.ts'
@@ -37,8 +39,12 @@ export type Config = {
   keysFile?: string | string[]
   /** The built wstack CLI (dist/wstack.mjs), handed out at /wstack.mjs. */
   client?: string
-  /** The connector for apps (connector.ts), on a port of its own, and where the apps reach it; without it there is none. */
-  connector?: { port?: number; publicUrl: string }
+  /**
+   * The connector for apps (connector.ts), on a port of its own, and where the apps reach it; without it
+   * there is none. People sign in to it with a front door key (oauth.ts) or, with `access`, through
+   * Cloudflare Access and nothing else (access.ts).
+   */
+  connector?: { port?: number; publicUrl: string; access?: AccessConfig }
 }
 
 /** The post office, as this program reaches it: its address and the program token. */
@@ -49,6 +55,8 @@ export type Deps = {
   postOffice: PostOffice
   now?: () => number
   log?: (line: string) => void
+  /** Cloudflare Access's signing keys, for a test that has its own. */
+  accessSigners?: JWTVerifyGetKey
 }
 
 /**
@@ -188,22 +196,34 @@ export function createApp(config: Config, deps: Deps) {
     },
   })
 
-  const signIn = config.connector ? new SignIn({ publicUrl: config.connector.publicUrl, keys, now, log }) : null
+  // one way in to the connector or the other, never both
+  const access = config.connector?.access ? new Access(config.connector.access, { now, log, signers: deps.accessSigners }) : null
+  const signIn = config.connector && !access ? new SignIn({ publicUrl: config.connector.publicUrl, keys, now, log }) : null
+
+  async function asApp(req: Request, caller: string): Promise<Response> {
+    if (!take(`r:${caller}`, RATES.requests)) return fail(429, 'too many requests; slow down')
+    return connector.fetch(req, caller)
+  }
 
   return {
     /** What the connector's port serves. */
     async connect(req: Request): Promise<Response> {
       const path = new URL(req.url).pathname
       if (path === '/healthz') return new Response('ok\n')
-      if (!signIn) return fail(404, 'this door has no connector')
       try {
+        if (access) {
+          // Access serves the sign-in's pages itself, so there is nothing here but the connector
+          if (path !== MCP_PATH) return fail(404, 'nothing here')
+          const who = await access.whoIs(req)
+          return 'caller' in who ? await asApp(req, who.caller) : fail(who.status, who.error)
+        }
+        if (!signIn) return fail(404, 'this door has no connector')
         if (path !== MCP_PATH) return (await signIn.fetch(req)) ?? fail(404, 'nothing here')
         // an app that signed in brings a token; one that can be given a key may just send that
         const token = bearer(req)
         const caller = keys.whoIs(token) ?? signIn.whoIs(token)
         if (!caller) return Response.json({ error: 'sign in, or send a front door key' }, { status: 401, headers: { 'www-authenticate': signIn.challenge(token !== '') } })
-        if (!take(`r:${caller}`, RATES.requests)) return fail(429, 'too many requests; slow down')
-        return await connector.fetch(req, caller)
+        return await asApp(req, caller)
       } catch (e) {
         log(`connector: ${String(e)}`)
         return fail(500, 'the door failed; try again')

@@ -112,7 +112,7 @@ export class Keys {
 
   /** Makes a key and returns it: the only time it is ever seen. Names are unique among their kind. */
   add(name: string, kind: KeyKind = 'caller', now = new Date()): string {
-    if (!NAME.test(name)) throw new Error('a name is letters, digits, spaces and . · @ ( ) - _, up to 60')
+    if (!NAME.test(name)) throw new Error('a name is letters, digits, spaces and . · @ ( ) + - _, up to 60')
     if (this.taken(name, kind)) throw new Error(`${name} has a key already: revoke it first`)
     const key = newKey(kind)
     this.db.query(`INSERT INTO ${TABLE[kind]} (hash, name, created) VALUES (?, ?, ?)`).run(hashKey(key), name, now.toISOString())

@@ -168,7 +168,8 @@ Notes:
 - **The front door.** Keys for callers, made with `wstack door keys add <name>`, or handed in
   through `frontDoor.keysSecret`: `keys.json`, `[{"name": "laptop claude", "key": "sbk_..."}]` (or
   `"hash"`, the key's SHA-256). See [the front door](../parts/front-door/README.md), also for letting
-  Claude and ChatGPT write to the agents (`frontDoor.connector`).
+  Claude and ChatGPT write to the agents (`frontDoor.connector`), which can also do without a key,
+  behind Cloudflare Access.
 - **`manager-admin`** lets a caller with the secret (the header `x-wstack-admin`) use the
   manager's admin paths over its port. Nothing in wstack needs it, since the `wstack` command reaches
   the admin socket through `kubectl exec`.

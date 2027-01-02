@@ -12,7 +12,14 @@
 -}}
 {{- $_ := set $config "keysFile" (ternary (list "/config/keys.json" "/keys/keys.json") (list "/config/keys.json") (not (empty $fd.keysSecret))) -}}
 {{- $connector := dig "connector" "publicUrl" "" $fd -}}
-{{- if $connector }}{{ $_ := set $config "connector" (dict "port" 8781 "publicUrl" $connector) }}{{ end -}}
+{{- $team := dig "connector" "access" "team" "" $fd -}}
+{{- $audience := dig "connector" "access" "audience" "" $fd -}}
+{{- if ne (empty $team) (empty $audience) }}{{ fail "frontDoor.connector.access needs both team and audience: with one of them nobody could be checked" }}{{ end -}}
+{{- if $connector }}
+{{- $served := dict "port" 8781 "publicUrl" $connector -}}
+{{- if $team }}{{ $_ := set $served "access" (dict "team" $team "audience" $audience "proxy" (printf "http://egress-proxy.%s.svc:3128" $ns)) }}{{ end -}}
+{{- $_ := set $config "connector" $served -}}
+{{- end -}}
 {{- $keys := list -}}
 {{- range $name, $hash := ($fd.keys | default dict) }}{{ $keys = append $keys (dict "name" $name "hash" $hash) }}{{ end -}}
 {{- range $name, $hash := ($fd.computers | default dict) }}{{ $keys = append $keys (dict "name" $name "hash" $hash "kind" "computer") }}{{ end -}}
@@ -161,7 +168,8 @@ spec:
 ---
 # into the door, on its ports only (the programs' rule lets nothing else in): from frontDoor.from and
 # the ServiceLB pods that forward it (with their own address), or from anywhere in the cluster's
-# reach for a tunnel or an ingress, as always for the connector's. Out of it: the manager only (the programs' rule)
+# reach for a tunnel or an ingress, as always for the connector's. Out of it: the
+# manager only (the programs' rule), and the egress proxy with frontDoor.connector.access
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -195,4 +203,26 @@ spec:
     - ports:
         - port: 8781
     {{- end }}
+{{- if and $connector $team }}
+---
+# out of the door, besides the manager: the egress proxy, for Cloudflare Access's signing keys
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: front-door-access
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels:
+      wstack/role: program
+      wstack/agent: front-door
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              wstack/role: egress-proxy
+      ports:
+        - port: 3128
+{{- end }}
 {{- end }}

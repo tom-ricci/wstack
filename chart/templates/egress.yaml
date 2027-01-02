@@ -1,11 +1,15 @@
 {{- $ns := .Release.Namespace -}}
 {{- $proxy := .Values.egressProxy | default dict -}}
 {{- $allow := $proxy.allow | default (list "api.anthropic.com") -}}
+{{- $door := .Values.frontDoor | default dict -}}
+{{- $team := and $door.enabled (dig "connector" "publicUrl" "" $door) (dig "connector" "access" "team" "" $door) -}}
+{{- if $team }}{{ $allow = append $allow $team }}{{ end -}}
 {{- $filter := list -}}
 {{- range $allow }}{{ $filter = append $filter (printf "^%s:443$" (regexQuoteMeta .)) }}{{ end -}}
 # The egress proxy: the model services' (the router's) one way out. A pod with the label
 # wstack/egress: anthropic reaches only this proxy and DNS, and the proxy lets through CONNECT to
-# the hosts in egressProxy.allow on 443 and nothing else; plain http is refused, to those hosts too
+# the hosts in egressProxy.allow on 443 and nothing else; plain http is refused, to those hosts too.
+# With frontDoor.connector.access the front door uses it as well, and its team's host is let through
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -103,6 +107,13 @@ spec:
         - podSelector:
             matchLabels:
               wstack/egress: anthropic
+        {{- if $team }}
+        # the front door, for the signing keys of Cloudflare Access (frontDoor.connector.access)
+        - podSelector:
+            matchLabels:
+              wstack/role: program
+              wstack/agent: front-door
+        {{- end }}
       ports:
         - port: 3128
   egress:
